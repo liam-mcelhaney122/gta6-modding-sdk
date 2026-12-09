@@ -1981,14 +1981,14 @@
    "params": [
     {
      "name": "p0",
-     "type": "const char*",
-     "code": "s"
+     "type": "Hash",
+     "code": "u"
     }
    ],
    "return_type": "void",
    "typed": true,
    "vector_layout": null,
-   "sig": "s>n"
+   "sig": "u>n"
   },
   {
    "hash": "0xFE5C6177064BD390",
@@ -5159,14 +5159,14 @@
     },
     {
      "name": "value",
-     "type": "const char*",
-     "code": "s"
+     "type": "Hash",
+     "code": "u"
     }
    ],
    "return_type": "BOOL",
    "typed": true,
    "vector_layout": null,
-   "sig": "eus>b"
+   "sig": "euu>b"
   },
   {
    "hash": "0x4587374F88B7F6C2",
@@ -9943,8 +9943,8 @@
     },
     {
      "name": "dofName",
-     "type": "const char*",
-     "code": "s"
+     "type": "Hash",
+     "code": "u"
     },
     {
      "name": "fillState",
@@ -9955,7 +9955,7 @@
    "return_type": "void",
    "typed": true,
    "vector_layout": null,
-   "sig": "eisf>n"
+   "sig": "eiuf>n"
   },
   {
    "hash": "0xD2B9C78537ED5759",
@@ -12775,14 +12775,14 @@
    "params": [
     {
      "name": "fxName",
-     "type": "const char*",
-     "code": "s"
+     "type": "Hash",
+     "code": "u"
     }
    ],
    "return_type": "void",
    "typed": true,
    "vector_layout": null,
-   "sig": "s>n"
+   "sig": "u>n"
   },
   {
    "hash": "0x38D9D50F2085E9B3",
@@ -13296,14 +13296,14 @@
    "params": [
     {
      "name": "effectName",
-     "type": "const char*",
-     "code": "s"
+     "type": "Hash",
+     "code": "u"
     }
    ],
    "return_type": "void",
    "typed": true,
    "vector_layout": null,
-   "sig": "s>n"
+   "sig": "u>n"
   },
   {
    "hash": "0x50C14328119E1DD1",
@@ -20692,14 +20692,14 @@
     },
     {
      "name": "string",
-     "type": "const char*",
-     "code": "s"
+     "type": "Hash",
+     "code": "u"
     }
    ],
    "return_type": "void",
    "typed": true,
    "vector_layout": null,
-   "sig": "es>n"
+   "sig": "eu>n"
   },
   {
    "hash": "0xA2D5A26208421426",
@@ -34450,8 +34450,8 @@
     },
     {
      "name": "value",
-     "type": "const char*",
-     "code": "s"
+     "type": "Hash",
+     "code": "u"
     },
     {
      "name": "removeTimer",
@@ -34462,7 +34462,7 @@
    "return_type": "void",
    "typed": true,
    "vector_layout": null,
-   "sig": "eusi>n"
+   "sig": "euui>n"
   },
   {
    "hash": "0x5F53010C4C3F6BAF",
@@ -126112,19 +126112,6 @@
    "sig": ">n"
   },
   {
-   "hash": "0xB6969AE552C6E537",
-   "namespace": "RAW",
-   "name": "N_B6969AE552C6E537",
-   "status": "observed",
-   "source": "",
-   "handler_rva": 72140144,
-   "params": [],
-   "return_type": "int",
-   "typed": true,
-   "vector_layout": null,
-   "sig": ">i"
-  },
-  {
    "hash": "0xB697DC995E15E684",
    "namespace": "RAW",
    "name": "N_B697DC995E15E684",
@@ -169007,8 +168994,8 @@
     },
     {
      "name": "reactionName",
-     "type": "const char*",
-     "code": "s"
+     "type": "Hash",
+     "code": "u"
     },
     {
      "name": "p6",
@@ -169029,7 +169016,7 @@
    "return_type": "void",
    "typed": true,
    "vector_layout": "packed",
-   "sig": "eewsffi>n"
+   "sig": "eewuffi>n"
   },
   {
    "hash": "0x62D2916F56B9CD2D",
@@ -173973,6 +173960,19 @@
    "typed": true,
    "vector_layout": null,
    "sig": ">n"
+  },
+  {
+   "hash": "0xB6969AE552C6E537",
+   "namespace": "UILOG",
+   "name": "_UILOG_IS_CACHED_OBJECTIVE_DISPLAYED",
+   "status": "observed",
+   "source": "",
+   "handler_rva": 72140144,
+   "params": [],
+   "return_type": "BOOL",
+   "typed": true,
+   "vector_layout": null,
+   "sig": ">b"
   },
   {
    "hash": "0xE9990552DEC71600",

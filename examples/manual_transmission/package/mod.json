@@ -1,0 +1,16 @@
+{
+  "format": 1,
+  "id": "manual_transmission",
+  "name": "Manual Transmission",
+  "version": "0.1.0",
+  "authors": ["VXNQR"],
+  "description": "Forza-style manual gearbox with an optional clutch, plus speedometer and tachometer gauges.",
+  "license": "MIT",
+  "game": { "builds": ["1.0.2.1"] },
+  "requires": {
+    "api": { "major": 0, "minor": 8 }
+  },
+  "components": [
+    { "type": "plugin", "path": "bin/manual_transmission.dll" }
+  ]
+}

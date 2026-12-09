@@ -1,0 +1,145 @@
+{
+  "format": 1,
+  "groups": [
+    {
+      "id": "gearbox",
+      "label": "Gearbox"
+    },
+    {
+      "id": "assists",
+      "label": "Assists"
+    },
+    {
+      "id": "keys",
+      "label": "Controls"
+    },
+    {
+      "id": "gauges",
+      "label": "Gauges"
+    }
+  ],
+  "settings": [
+    {
+      "key": "mode",
+      "type": "enum",
+      "label": "Gearbox mode",
+      "description": "Automatic, manual, or manual with a clutch you press yourself.",
+      "group": "gearbox",
+      "default": "manual",
+      "options": [
+        {
+          "value": "auto",
+          "label": "Automatic"
+        },
+        {
+          "value": "manual",
+          "label": "Manual"
+        },
+        {
+          "value": "manual_clutch",
+          "label": "Manual with clutch"
+        }
+      ]
+    },
+    {
+      "key": "shift_time_ms",
+      "type": "int",
+      "label": "Shift time",
+      "description": "How long the power is cut during a gear change.",
+      "group": "gearbox",
+      "default": 180,
+      "min": 50,
+      "max": 600,
+      "step": 10,
+      "unit": "ms"
+    },
+    {
+      "key": "rev_match",
+      "type": "bool",
+      "label": "Rev matching on downshift",
+      "group": "assists",
+      "default": true
+    },
+    {
+      "key": "stall",
+      "type": "bool",
+      "label": "Engine can stall",
+      "group": "assists",
+      "default": false,
+      "visible_if": {
+        "key": "mode",
+        "equals": "manual_clutch"
+      }
+    },
+    {
+      "key": "shift_up",
+      "type": "keybind",
+      "label": "Shift up",
+      "description": "One gear up: a key and an Xbox button.",
+      "group": "keys",
+      "default": {
+        "key": "E",
+        "button": "B"
+      }
+    },
+    {
+      "key": "shift_down",
+      "type": "keybind",
+      "label": "Shift down",
+      "description": "One gear down: a key and an Xbox button.",
+      "group": "keys",
+      "default": {
+        "key": "Q",
+        "button": "X"
+      }
+    },
+    {
+      "key": "clutch",
+      "type": "keybind",
+      "label": "Clutch",
+      "description": "Hold to open the clutch.",
+      "group": "keys",
+      "default": {
+        "key": "LSHIFT",
+        "button": "LB"
+      },
+      "visible_if": {
+        "key": "mode",
+        "equals": "manual_clutch"
+      }
+    },
+    {
+      "key": "show_gauges",
+      "type": "bool",
+      "label": "Show gauges",
+      "group": "gauges",
+      "default": true
+    },
+    {
+      "key": "gauge_scale",
+      "type": "float",
+      "label": "Gauge size",
+      "group": "gauges",
+      "default": 1.0,
+      "min": 0.5,
+      "max": 2.0,
+      "step": 0.05,
+      "decimals": 2,
+      "visible_if": {
+        "key": "show_gauges",
+        "equals": true
+      }
+    },
+    {
+      "key": "needle_color",
+      "type": "color",
+      "label": "Needle colour",
+      "group": "gauges",
+      "default": "#FF6A00",
+      "visible_if": {
+        "key": "show_gauges",
+        "equals": true
+      }
+    }
+  ]
+}

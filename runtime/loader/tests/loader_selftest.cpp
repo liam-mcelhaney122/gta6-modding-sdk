@@ -6,6 +6,8 @@
 
 #include <algorithm>
 #include <atomic>
+#include <cmath>
+#include <cstddef>
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
@@ -15,6 +17,8 @@
 #include <vector>
 
 #include "g6rt_test_api.h"
+#include "drivetrain_logic.hpp"   // the runtime's target rules, compared with the mock car's (g6_vehicle_sim.h)
+#include "g6_vehicle_sim.h"
 #include "gta6mod/patterns.hpp"
 #include "gta6mod/script_objects.h"
 
@@ -527,6 +531,12 @@ static void G6_CALL tick_ui(const g6_ui_frame*, void*) {}
 
 static void test_sched() {
     CHECK(H && H->size == sizeof(g6_host_api) && H->version_major == G6_API_VERSION_MAJOR, "host api table");
+    {   // API 0.8 settings table (behaviour: settings_test.exe); no package around the test exe
+        const g6_settings_api* st = g6_settings_get(H);
+        CHECK(st && st->abi_major == G6_SETTINGS_ABI_MAJOR && st->size == sizeof(g6_settings_api), "settings table");
+        g6_settings none = nullptr;
+        CHECK(st && st->open_dir("Z:\\no\\such\\package", &none) == G6_E_NOT_FOUND && !none, "settings: missing package");
+    }
     {   // API 0.3 UI table without the overlay ([ui] overlay=0, no game): present, every call refused or a no-op
         const g6_ui_api* ui = g6_ui_get(H);
         CHECK(ui && ui->abi_major == G6_UI_ABI_MAJOR && ui->size == sizeof(g6_ui_api), "ui table reachable through g6_ui_get");
@@ -1129,7 +1139,651 @@ static void test_objects() {
     CHECK(T->objects_call(nullptr, nullptr, 0, &c, obj_fn, &o4) == G6_OK && o4.s0 == hello, "API 0.3 call: masks ignored");
 }
 
+// ------------------------------------------------------------------ UI content overrides (G-119)
+// RBF0 documents built token by token (the gta6mod.formats.rbf rules).
+struct RbfB {
+    std::vector<uint8_t> b;
+    std::vector<std::string> names;
+    bool wide = true;
+    explicit RbfB(bool version = true) : wide(version) {
+        b = { 'R', 'B', 'F', '0' };
+        if (version) b.insert(b.end(), { 0xFB, 0xFF, 0x01, 0x00 });
+    }
+    void u16(uint16_t v) { b.push_back(static_cast<uint8_t>(v)); b.push_back(static_cast<uint8_t>(v >> 8)); }
+    void head(const std::string& n, uint8_t typ) {
+        for (size_t i = 0; i < names.size(); ++i)
+            if (names[i] == n) { b.push_back(static_cast<uint8_t>(i)); b.push_back(typ); return; }
+        b.push_back(static_cast<uint8_t>(names.size())); b.push_back(typ);
+        names.push_back(n);
+        u16(static_cast<uint16_t>(n.size()));
+        b.insert(b.end(), n.begin(), n.end());
+    }
+    RbfB& elem(const std::string& n, uint16_t nattr) { head(n, 0x00); u16(0); u16(0); u16(nattr); return *this; }
+    RbfB& integer(const std::string& n, int64_t v) {
+        head(n, 0x10);
+        for (size_t i = 0; i < (wide ? 8u : 4u); ++i) b.push_back(static_cast<uint8_t>(static_cast<uint64_t>(v) >> (8 * i)));
+        return *this;
+    }
+    RbfB& str(const std::string& n, const std::string& v) { head(n, 0x60); u16(static_cast<uint16_t>(v.size())); b.insert(b.end(), v.begin(), v.end()); return *this; }
+    RbfB& flag(const std::string& n, bool v) { head(n, v ? 0x20 : 0x30); return *this; }
+    RbfB& text(const std::string& t) {
+        b.push_back(0xFD); b.push_back(0xFF);
+        const uint32_t k = static_cast<uint32_t>(t.size() + 1);
+        for (int i = 0; i < 4; ++i) b.push_back(static_cast<uint8_t>(k >> (8 * i)));
+        b.insert(b.end(), t.begin(), t.end()); b.push_back(0);
+        return *this;
+    }
+    RbfB& close() { b.push_back(0xFF); b.push_back(0xFF); return *this; }
+};
+
+static std::vector<uint8_t> prefab_doc(const std::string& id, int64_t width, const char* root = "rage__fwuiPrefab") {
+    RbfB d;
+    d.elem(root, 1).str("Id", id).elem("PrefabObject", 2).str("type", "rage__fwuiPanel").flag("Visible", true)
+     .integer("maxWidth", width).elem("Label", 0).text("x").close().close().close();
+    return d.b;
+}
+
+static void test_ui_content_pure() {
+    char root[160], why[200];
+    const std::vector<uint8_t> ok = prefab_doc("hud/controls/ammo/ammo_counter", 242);
+    CHECK(T->rbf0_check(ok.data(), ok.size(), root, sizeof root, why, sizeof why) == 1 && std::strcmp(root, "rage__fwuiPrefab") == 0,
+          "valid prefab: root %s (%s)", root, why);
+    RbfB legacy(false);
+    legacy.elem("uiCreditsConfig", 0).integer("Pages", 3).close();
+    CHECK(T->rbf0_check(legacy.b.data(), legacy.b.size(), root, sizeof root, why, sizeof why) == 1, "legacy form (4-byte numbers): %s", why);
+    struct Bad { const char* what; std::vector<uint8_t> b; const char* expect; };
+    std::vector<Bad> bad;
+    { auto v = ok; v.pop_back(); bad.push_back({ "truncated", v, "truncated" }); }
+    { auto v = ok; v[3] = '1'; bad.push_back({ "magic", v, "magic" }); }
+    { auto v = ok; v.push_back(0); bad.push_back({ "trailing byte", v, "after the root" }); }
+    { RbfB d; d.elem("A", 2).str("x", "1").close(); bad.push_back({ "attributes pending at close", d.b, "pending" }); }
+    { RbfB d; d.elem("A", 0); d.b.push_back(0xFC); d.b.push_back(0x10); bad.push_back({ "reserved token", d.b, "reserved" }); }
+    { RbfB d; d.elem("A", 0); d.b.push_back(5); d.b.push_back(0x20); bad.push_back({ "undefined descriptor", d.b, "undefined" }); }
+    { RbfB d; d.elem("A", 0); d.head("v", 0x70); bad.push_back({ "unknown value type", d.b, "unknown value type" }); }
+    { RbfB d; d.elem("A", 0).elem("\xC3\xA9", 0).close().close(); bad.push_back({ "non-ASCII name", d.b, "ASCII" }); }
+    { RbfB d; d.elem("A", 1); d.text("t"); bad.push_back({ "content while attributes pending", d.b, "pending" }); }
+    { RbfB d; for (int i = 0; i < 257; ++i) d.elem("E", 0); for (int i = 0; i < 257; ++i) d.close(); bad.push_back({ "depth 257", d.b, "deeper" }); }
+    { RbfB d; d.elem("A", 0); bad.push_back({ "unterminated", d.b, "unterminated" }); }
+    { RbfB d; d.b.push_back(0xFF); d.b.push_back(0xFF); bad.push_back({ "close without element", d.b, "close without" }); }
+    { RbfB d; d.str("v", "x"); bad.push_back({ "value outside an element", d.b, "outside" }); }
+    for (const Bad& x : bad) {
+        why[0] = 0;
+        CHECK(T->rbf0_check(x.b.data(), x.b.size(), root, sizeof root, why, sizeof why) == 0 && std::strstr(why, x.expect) != nullptr,
+              "RBF0 refused (%s): %s", x.what, why);
+    }
+    struct NameCase { const char* rel; int ok; uint32_t h; };
+    const NameCase nc[] = {
+        { "hud/controls/ammo/ammo_counter.zmt", 1, 0x03c297ddu },       // findings/phase5/35 §1.3
+        { "HUD\\Controls\\Ammo\\Ammo_Counter.ZMT", 1, 0x03c297ddu },    // case and separators do not matter
+        { "hud/feeds/toast/toast_template.zmt", 1, 0xd749b4b8u },
+        { "0x03C297DD.zmt", 1, 0x03c297ddu },                           // unnamed rows by name32
+        { "_unnamed/0x0000018f.zmt", 1, 0x0000018fu },
+        { "0x03c297d.zmt", 1, 0 },                                      // 7 digits: an ordinary name, hashed
+        { "hud/ammo_counter.xml", 0, 0 }, { "hud/../ammo.zmt", 0, 0 }, { "hud//ammo.zmt", 0, 0 }, { ".zmt", 0, 0 },
+        { "hud/\x01.zmt", 0, 0 }, { "hud/\xC3\xA9.zmt", 0, 0 }, { "./a.zmt", 0, 0 },
+    };
+    for (const NameCase& c : nc) {
+        uint32_t h = 0;
+        why[0] = 0;
+        const int r = T->ui_name32(c.rel, &h, why, sizeof why);
+        CHECK(r == c.ok && (!c.ok || !c.h || h == c.h), "name32 of '%s': %d 0x%08x (%s)", c.rel, r, h, why);
+    }
+    std::printf("ui_content pure: done\n");
+}
+
+// Fake MetaDataStore::Load: the real 24-byte prologue (pushes, sub rsp,0x118, mov esi,edx, mov r14,r8), then the raw
+// branch in C++: data = map+8, size = sum of the count byte's chunk sizes; records what it was given.
+struct LoadSeen { int calls = 0; uint32_t index = 0; uint64_t size = 0; const uint8_t* data = nullptr; uint8_t head[48] = {}; };
+static LoadSeen g_load_seen;
+static uint64_t fake_load_body(void* store, uint32_t index, void* info) {
+    (void)store;
+    ++g_load_seen.calls;
+    g_load_seen.index = index;
+    const uint8_t* map = *static_cast<uint8_t* const*>(info);
+    uint64_t size = 0;
+    for (unsigned c = 0; c < map[0]; ++c) { uint64_t s; std::memcpy(&s, map + 0x20 + c * 0x18, 8); size += s; }
+    const uint8_t* data; std::memcpy(&data, map + 8, 8);
+    g_load_seen.size = size;
+    g_load_seen.data = data;
+    std::memcpy(g_load_seen.head, data, static_cast<size_t>(std::min<uint64_t>(size, sizeof g_load_seen.head)));
+    return 0x77;
+}
+typedef uint64_t (*FakeLoadFn)(void*, uint32_t, void*);
+
+struct FakeMap {   // MetaDataStore name map: nodes {hash, slot, next}, heads, bucket count (FindSlot 0x142221190)
+    uint32_t nodes[64 * 3];
+    uint32_t heads[7];
+    uint32_t n = 0;
+    FakeMap() { std::memset(heads, 0xFF, sizeof heads); }
+    void add(uint32_t hash, uint32_t slot) {
+        uint32_t* nd = nodes + 3 * n;
+        nd[0] = hash; nd[1] = slot; nd[2] = heads[hash % 7];
+        heads[hash % 7] = n++;
+    }
+};
+
+static void put_store(uint8_t* store, uint32_t base, FakeMap& m) {
+    std::memset(store, 0, 0x100);
+    std::memcpy(store + 0x08, &base, 4);
+    const uint64_t nodes = reinterpret_cast<uint64_t>(m.nodes), heads = reinterpret_cast<uint64_t>(m.heads);
+    const uint32_t buckets = 7;
+    std::memcpy(store + 0x80, &nodes, 8);
+    std::memcpy(store + 0x90, &heads, 8);
+    std::memcpy(store + 0x98, &buckets, 4);
+}
+
+static bool write_file_w(const std::wstring& path, const std::vector<uint8_t>& b) {
+    for (size_t i = 1; i < path.size(); ++i)
+        if (path[i] == L'\\') CreateDirectoryW(path.substr(0, i).c_str(), nullptr);
+    HANDLE f = CreateFileW(path.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
+    if (f == INVALID_HANDLE_VALUE) return false;
+    DWORD w = 0;
+    const bool ok = WriteFile(f, b.data(), static_cast<DWORD>(b.size()), &w, nullptr) && w == b.size();
+    CloseHandle(f);
+    return ok;
+}
+static void remove_tree(const std::wstring& dir) {
+    WIN32_FIND_DATAW fd;
+    HANDLE h = FindFirstFileW((dir + L"\\*").c_str(), &fd);
+    if (h != INVALID_HANDLE_VALUE) {
+        do {
+            const std::wstring n = fd.cFileName;
+            if (n == L"." || n == L"..") continue;
+            if (fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) remove_tree(dir + L"\\" + n);
+            else DeleteFileW((dir + L"\\" + n).c_str());
+        } while (FindNextFileW(h, &fd));
+        FindClose(h);
+    }
+    RemoveDirectoryW(dir.c_str());
+}
+
+static void test_ui_content_mock() {
+    uint8_t* P = static_cast<uint8_t*>(VirtualAlloc(nullptr, 0x1000, MEM_RESERVE | MEM_COMMIT, PAGE_EXECUTE_READWRITE));
+    CHECK(P != nullptr, "VirtualAlloc (fake Load)");
+    if (!P) return;
+    std::memset(P, 0xCC, 0x1000);
+    std::vector<uint8_t> stub = { 0x41, 0x57, 0x41, 0x56, 0x41, 0x55, 0x41, 0x54, 0x56, 0x57, 0x55, 0x53,
+                                  0x48, 0x81, 0xEC, 0x18, 0x01, 0x00, 0x00, 0x89, 0xD6, 0x4D, 0x89, 0xC6,   // == build_consts kLoadHead
+                                  0x48, 0x89, 0xCF,                     // mov rdi,rcx
+                                  0x48, 0x89, 0xF9, 0x89, 0xF2, 0x4D, 0x89, 0xF0,   // rcx = rdi, edx = esi, r8 = r14
+                                  0x48, 0xB8 };                         // mov rax, imm64
+    const uint64_t body = reinterpret_cast<uint64_t>(&fake_load_body);
+    for (int i = 0; i < 8; ++i) stub.push_back(static_cast<uint8_t>(body >> (8 * i)));
+    stub.insert(stub.end(), { 0xFF, 0xD0, 0x48, 0x81, 0xC4, 0x18, 0x01, 0x00, 0x00,
+                              0x5B, 0x5D, 0x5F, 0x5E, 0x41, 0x5C, 0x41, 0x5D, 0x41, 0x5E, 0x41, 0x5F, 0xC3 });
+    std::memcpy(P, stub.data(), stub.size());
+    const uint8_t loop_fn[] = { 0xE2, 0xFE, 0xC3 };   // loop $: the trampoline builder refuses it
+    std::memcpy(P + 0x200, loop_fn, sizeof loop_fn);
+    DWORD old;
+    VirtualProtect(P, 0x1000, PAGE_EXECUTE_READ, &old);
+    FlushInstructionCache(GetCurrentProcess(), P, 0x1000);
+    const auto load = reinterpret_cast<FakeLoadFn>(P);
+    uint8_t before[32];
+    std::memcpy(before, P, sizeof before);
+
+    // names, slots and the replacement files
+    uint32_t h_ammo = 0, h_screen = 0, h_res = 0, h_psin = 0;
+    char why[200];
+    T->ui_name32("hud/controls/ammo/ammo_counter.zmt", &h_ammo, why, sizeof why);
+    T->ui_name32("screens/other.zmt", &h_screen, why, sizeof why);
+    T->ui_name32("hud/res_entry.zmt", &h_res, why, sizeof why);
+    T->ui_name32("hud/psin_entry.zmt", &h_psin, why, sizeof why);
+    FakeMap map;
+    map.add(h_ammo, 5); map.add(h_screen, 6); map.add(h_res, 7); map.add(h_psin, 8); map.add(0x11111111u, 9); map.add(0x00c0ffeeu, 10);
+    alignas(16) static uint8_t store[0x100], other_store[0x100];
+    put_store(store, 100, map);
+    put_store(other_store, 100, map);
+    static uint32_t bits[8] = {};
+    bits[(100 + 7) >> 5] |= 1u << ((100 + 7) & 31);   // slot 7 is a resource entry
+    static const uint32_t* bits_ptr = bits;
+
+    wchar_t tmp[MAX_PATH];
+    GetTempPathW(MAX_PATH, tmp);
+    const std::wstring root = std::wstring(tmp) + L"g6rt_ui_content_" + std::to_wstring(GetCurrentProcessId());
+    const std::wstring dir = root + L"\\data\\ui\\ui_content\\";
+    remove_tree(root);
+    const std::vector<uint8_t> repl = prefab_doc("hud/controls/ammo/ammo_counter", 300);
+    const std::vector<uint8_t> orig = prefab_doc("hud/controls/ammo/ammo_counter", 242);
+    CHECK(repl.size() == orig.size() && repl != orig, "replacement differs from the original by the edited value only");
+    bool w = write_file_w(dir + L"hud\\controls\\ammo\\ammo_counter.zmt", repl);
+    w &= write_file_w(dir + L"screens\\other.zmt", prefab_doc("screens/other", 1, "UIScreen"));
+    w &= write_file_w(dir + L"hud\\res_entry.zmt", prefab_doc("hud/res_entry", 1));
+    w &= write_file_w(dir + L"hud\\psin_entry.zmt", prefab_doc("hud/psin_entry", 1));
+    w &= write_file_w(dir + L"0x00C0FFEE.zmt", prefab_doc("unnamed", 7));
+    w &= write_file_w(dir + L"zz_dup\\0x03c297dd.zmt", prefab_doc("dup", 1));         // same name32 as ammo_counter: skipped
+    auto broken = repl; broken.resize(broken.size() - 3);
+    w &= write_file_w(dir + L"hud\\broken.zmt", broken);                                // invalid RBF0: skipped
+    w &= write_file_w(dir + L"readme.txt", { 'h', 'i' });                               // not .zmt: ignored
+    CHECK(w, "replacement files written below %ls", dir.c_str());
+
+    alignas(16) uint8_t omap[0x70] = {};
+    const uint8_t psin[16] = { 'P', 'S', 'I', 'N', 0, 0, 0, 0x10 };
+    struct { const uint8_t* map; uint32_t sidx; uint32_t pad; const char* name; } info = { omap, 0, 0, "" };
+    auto set_orig = [&](const uint8_t* data, uint64_t size) {
+        std::memset(omap, 0, sizeof omap);
+        omap[0] = 1;
+        std::memcpy(omap + 8, &data, 8);
+        std::memcpy(omap + 0x10, &data, 8);
+        std::memcpy(omap + 0x20, &size, 8);
+    };
+    auto call = [&](void* st, uint32_t index, const uint8_t* data, uint64_t size) {
+        set_orig(data, size);
+        g_load_seen = LoadSeen{};
+        return load(st, index, &info);
+    };
+    auto got_repl = [&]() { return g_load_seen.calls == 1 && g_load_seen.size == repl.size() && std::memcmp(g_load_seen.head, repl.data(), 48) == 0; };
+    auto got_orig = [&](const uint8_t* data, uint64_t size) { return g_load_seen.calls == 1 && g_load_seen.data == data && g_load_seen.size == size; };
+
+    char rep[600];
+    volatile int gate = 1;
+    CHECK(T->ui_content_start_fake(nullptr, store, &bits_ptr, root.c_str(), &gate, rep, sizeof rep) == 2, "incomplete engine refused: %s", rep);
+    CHECK(T->ui_content_start_fake(P + 0x200, store, &bits_ptr, root.c_str(), &gate, rep, sizeof rep) == 3 && std::memcmp(P + 0x200, loop_fn, sizeof loop_fn) == 0,
+          "unhookable Load: failed, nothing written: %s", rep);
+    const std::wstring empty = root + L"_empty";
+    CreateDirectoryW(empty.c_str(), nullptr);
+    CHECK(T->ui_content_start_fake(P, store, &bits_ptr, empty.c_str(), &gate, rep, sizeof rep) == 1 && std::memcmp(P, before, sizeof before) == 0,
+          "no ui_content folder: nothing hooked: %s", rep);
+    RemoveDirectoryW(empty.c_str());
+
+    const int st = T->ui_content_start_fake(P, store, &bits_ptr, root.c_str(), &gate, rep, sizeof rep);
+    std::printf("ui_content mock start: %s\n", rep);
+    uint32_t files = 0, subs = 0, falls = 0, calls = 0, faults = 0;
+    T->ui_content_stats(&files, &subs, &falls, &calls, &faults);
+    CHECK(st == 0 && files == 5, "start active with 5 replacements (got %d, %u files)", st, files);
+    CHECK(std::memcmp(P, before, sizeof before) != 0, "Load patched while active");
+    CHECK(T->ui_content_start_fake(P, store, &bits_ptr, root.c_str(), &gate, rep, sizeof rep) == 2, "second start refused: %s", rep);
+
+    CHECK(call(store, 5, orig.data(), orig.size()) == 0x77 && got_repl(), "slot 5 (ammo_counter) served from the replacement");
+    { const uint8_t* d; std::memcpy(&d, omap + 8, 8); CHECK(omap[0] == 1 && d == orig.data() && info.map == omap,
+                                                            "caller's info and map untouched (still the original bytes)"); }
+    CHECK(call(store, 5 | (3u << 22), orig.data(), orig.size()) == 0x77 && got_repl(), "module bits above the local index ignored");
+    const std::vector<uint8_t> unnamed = prefab_doc("unnamed", 7);
+    CHECK(call(store, 10, orig.data(), orig.size()) == 0x77 && g_load_seen.size == unnamed.size() &&
+          std::memcmp(g_load_seen.head, unnamed.data(), 48) == 0, "slot 10 (0x00C0FFEE.zmt) served from its replacement");
+    CHECK(call(store, 9, orig.data(), orig.size()) == 0x77 && got_orig(orig.data(), orig.size()), "slot 9 (no replacement) unchanged");
+    CHECK(call(store, 6, orig.data(), orig.size()) == 0x77 && got_orig(orig.data(), orig.size()), "slot 6: root differs (UIScreen vs prefab): original kept");
+    CHECK(call(store, 7, orig.data(), orig.size()) == 0x77 && got_orig(orig.data(), orig.size()), "slot 7: resource entry: original kept");
+    CHECK(call(store, 8, psin, sizeof psin) == 0x77 && got_orig(psin, sizeof psin), "slot 8: original is PSIN: kept");
+    CHECK(call(other_store, 5, orig.data(), orig.size()) == 0x77 && got_orig(orig.data(), orig.size()), "another store sharing Load: unchanged");
+    CHECK(call(store, 0x3fffff, orig.data(), orig.size()) == 0x77 && got_orig(orig.data(), orig.size()), "invalid index passes through");
+    gate = 0;
+    CHECK(call(store, 5, orig.data(), orig.size()) == 0x77 && got_orig(orig.data(), orig.size()), "guard closed: original kept");
+    gate = 1;
+    T->ui_content_stats(&files, &subs, &falls, &calls, &faults);
+    CHECK(subs == 3 && falls == 4 && faults == 0, "counters: %u substitutions (want 3), %u fallbacks (want 4), %u faults", subs, falls, faults);
+
+    T->ui_content_stop();
+    CHECK(std::memcmp(P, before, sizeof before) == 0, "stop restores the Load bytes");
+    CHECK(call(store, 5, orig.data(), orig.size()) == 0x77 && got_orig(orig.data(), orig.size()), "after stop: original");
+    T->ui_content_stop();   // idempotent
+    CHECK(T->ui_content_start_fake(P, store, &bits_ptr, root.c_str(), &gate, rep, sizeof rep) == 0, "restart after stop: %s", rep);
+    CHECK(call(store, 5, orig.data(), orig.size()) == 0x77 && got_repl(), "restart serves the replacement again");
+    T->ui_content_stop();
+    CHECK(std::memcmp(P, before, sizeof before) == 0, "second stop restores the bytes");
+    remove_tree(root);
+    VirtualFree(P, 0, MEM_RELEASE);   // safe here: no thread is inside the fake Load
+    std::printf("ui_content mock: done\n");
+}
+
 // ------------------------------------------------------------------ dump (optional)
+// ------------------------------------------------------------------ input layer (input.cpp, sdk/docs/input.md)
+// The runtime's own host side: API 0.5 table, script-thread rule, the LarpCity page v2 found at a test address
+// (VirtualQuery + header checks), its pad and keys read, claims and injection written, the gate and teardown
+// clearing them, keys without the page. Page offsets and GameInput bits from docs/larp_input_page_v2.md.
+namespace inp {
+struct Ctx {
+    const g6_input_api* in = nullptr;
+    g6_input_action up = 0, clutch = 0;
+    g6_input_action_state up_s{}, clutch_s{};
+    g6_status inject_st = G6_E_INTERNAL;
+    bool inject = false;
+};
+static uint32_t& u32(uint8_t* page, size_t off) { return *reinterpret_cast<uint32_t*>(page + off); }
+static float& f32(uint8_t* page, size_t off) { return *reinterpret_cast<float*>(page + off); }
+static int scripts(void* user) {
+    Ctx& c = *static_cast<Ctx*>(user);
+    c.up_s = g6_input_action_state{};
+    c.up_s.size = sizeof c.up_s;
+    c.clutch_s = c.up_s;
+    c.in->action_state(c.up, &c.up_s);
+    c.in->action_state(c.clutch, &c.clutch_s);
+    if (c.inject) {
+        g6_pad_state p{};
+        p.size = sizeof p;
+        p.buttons = G6_PAD_A;
+        p.rt = 0.5f;
+        c.inject_st = c.in->inject_set("selftest", &p);
+    }
+    return 0;
+}
+} // namespace inp
+
+// Draw layer: the shared engine over a recording backend, and the host table before start (a stub that refuses).
+static void test_draw() {
+    char rep[300] = {};
+    CHECK(T->draw_engine_test(rep, sizeof rep) == 1, "%s", rep);
+    std::printf("%s\n", rep);
+    const g6_draw_api* d = g6_draw_get(H);
+    CHECK(d != nullptr, "g6_draw_get on the runtime's host table (API 0.7)");
+    if (d) {
+        CHECK(d->caps() == 0, "draw caps before start: 0 (layer not started outside the game)");
+        CHECK(d->rect(0, 0, 10, 10, 0xFFFFFFFFu) == G6_E_NOT_IMPLEMENTED, "rect refused before start");
+        g6_draw_image img = 7;
+        CHECK(d->image_create(1, 1, "\xff\xff\xff\xff", 0, &img) == G6_E_NOT_IMPLEMENTED && img == 0, "image_create refused before start");
+        g6_draw_screen s{};
+        s.size = sizeof s;
+        CHECK(d->screen(&s) == G6_E_NOT_IMPLEMENTED && s.canvas_w == 1920.0f && s.pixel_h == 1080, "screen defaults before start");
+    }
+    std::printf("draw: done\n");
+}
+
+static void test_input() {
+    using namespace inp;
+    CHECK(H->size == sizeof(g6_host_api) && H->version_minor == G6_API_VERSION_MINOR, "host api size %u minor %u", H->size,
+          H->version_minor);
+    const g6_input_api* in = g6_input_get(H);
+    CHECK(in != nullptr, "g6_input_get on the runtime");
+    if (!in) return;
+    g6_input_action id = 0;
+    g6_input_action_desc d{ sizeof d, G6_INPUT_DIGITAL, "t.up", "PAD_RB, KEY_2", "Up" };
+    CHECK(in->action_register(&d, &id) == G6_E_NOT_IMPLEMENTED, "before start the layer refuses");
+
+    // no page at the test address yet
+    uint8_t* page = static_cast<uint8_t*>(VirtualAlloc(nullptr, 4096, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE));
+    CHECK(page != nullptr, "test page");
+    if (!page) return;
+    std::uint32_t caps = T->input_setup(1, reinterpret_cast<uintptr_t>(page));
+    CHECK((caps & (G6_INPUT_CAP_CLAIM_PAGE | G6_INPUT_CAP_INJECT)) == 0, "empty page: no claims (caps 0x%x)", caps);
+    u32(page, 0x04) = 1;
+    u32(page, 0x00) = 0x5A524F58u;   // v1 only: still unavailable
+    caps = T->input_setup(1, reinterpret_cast<uintptr_t>(page));
+    CHECK((caps & G6_INPUT_CAP_CLAIM_PAGE) == 0, "v1 page without the extension: unavailable (caps 0x%x)", caps);
+    u32(page, 0x44) = 1;
+    u32(page, 0x40) = 0x4C433647u;
+    caps = T->input_setup(1, reinterpret_cast<uintptr_t>(page));
+    CHECK(caps == (G6_INPUT_CAP_CLAIM_PAGE | G6_INPUT_CAP_INJECT), "page v2: claims and injection (caps 0x%x)", caps);
+
+    Ctx c;
+    c.in = in;
+    CHECK(in->action_register(&d, &c.up) == G6_OK, "register t.up");
+    g6_input_action_desc cd{ sizeof cd, G6_INPUT_ANALOG, "t.clutch", "PAD_LT", nullptr };
+    CHECK(in->action_register(&cd, &c.clutch) == G6_OK, "register t.clutch");
+    g6_input_action_state s{};
+    s.size = sizeof s;
+    CHECK(in->action_state(c.up, &s) == G6_E_NOT_ON_SCRIPT_THREAD, "state outside a tick is refused");
+    // input ABI 1.1: the modal calls are in the runtime's table (the engine rules: tests/c/input_check.c, test_input.py)
+    CHECK(g6_input_has_modal(in) && in->abi_minor >= 1, "input ABI 1.1: modal_set / modal_held");
+    CHECK(in->modal_set("menu", 1) == G6_OK && in->modal_held(nullptr) == 1 && in->modal_held("menu") == 1, "modal taken");
+    CHECK(in->modal_set("Bad Name", 1) == G6_E_INVALID_ARG, "bad modal owner refused");
+    CHECK(in->modal_set("menu", 0) == G6_OK && in->modal_held(nullptr) == 0, "modal given back");
+
+    std::uint64_t t = 1000;
+    T->input_tick(t += 16, scripts, &c);                     // idle frame
+    u32(page, 0x08) = 0x800;                                 // the host's RB (GameInput bit), as LarpCity publishes it
+    f32(page, 0x58) = 0.6f;                                  // host pad 0 LT
+    u32(page, 0x74) = 1;                                     // source: XInput
+    u32(page, 0x70) += 2;                                    // published_seq: a seqlock, even when done
+    T->input_tick(t += 16, scripts, &c);
+    CHECK(c.up_s.pressed && c.up_s.just_pressed, "RB from the page presses t.up");
+    CHECK(c.clutch_s.pressed && c.clutch_s.value > 0.59f && c.clutch_s.value < 0.61f, "LT from the page: %f", c.clutch_s.value);
+
+    // a torn read (seqlock odd: LarpCity is writing) keeps the last snapshot
+    u32(page, 0x70) += 1;
+    f32(page, 0x58) = 0.f;
+    T->input_tick(t += 16, scripts, &c);
+    CHECK(c.clutch_s.pressed && c.clutch_s.value > 0.59f, "odd published_seq: last snapshot kept (%f)", c.clutch_s.value);
+    f32(page, 0x58) = 0.6f;
+    u32(page, 0x70) += 1;
+
+    // claims: combined words, heartbeat every tick
+    CHECK(in->claim_set(c.up, 1) == G6_OK, "claim");
+    T->input_tick(t += 16, scripts, &c);
+    const uint32_t hb = u32(page, 0x4C);
+    CHECK(u32(page, 0x48) == 0x800 && (u32(page, 0x80 + 4) & (1u << ('2' - 32))) != 0 && hb != 0,
+          "claim words buttons 0x%x keys1 0x%x hb %u", u32(page, 0x48), u32(page, 0x84), hb);
+    T->input_tick(t += 16, scripts, &c);
+    CHECK(u32(page, 0x4C) == hb + 1, "heartbeat bumped");
+
+    // injection: seqlock even when done, slot 0
+    c.inject = true;
+    T->input_tick(t += 16, scripts, &c);
+    c.inject = false;
+    CHECK(c.inject_st == G6_OK, "inject_set: %d", static_cast<int>(c.inject_st));
+    CHECK(u32(page, 0xC0) != 0 && (u32(page, 0xC0) & 1u) == 0 && u32(page, 0xC4) == 0x4 && f32(page, 0xCC) == 0.5f &&
+          u32(page, 0xE0) == 0, "inject block seq %u buttons 0x%x", u32(page, 0xC0), u32(page, 0xC4));
+    T->input_tick(t += 16, scripts, &c);
+    T->input_tick(t += 16, scripts, &c);
+    CHECK(u32(page, 0xC4) == 0 && f32(page, 0xCC) == 0.f, "a lapsed injection is cleared");
+
+    // focus loss: released, claims cleared
+    T->input_setup(0, reinterpret_cast<uintptr_t>(page));
+    T->input_tick(t += 16, scripts, &c);
+    CHECK(c.up_s.just_released && !c.up_s.pressed, "focus loss releases");
+    CHECK(u32(page, 0x48) == 0 && u32(page, 0x84) == 0, "focus loss clears the claims");
+    const uint32_t hb2 = u32(page, 0x4C);
+    T->input_tick(t += 16, scripts, &c);
+    CHECK(u32(page, 0x4C) == hb2, "no heartbeat while gated");
+
+    // back in focus, then teardown: released, claims and injection cleared
+    T->input_setup(1, reinterpret_cast<uintptr_t>(page));
+    u32(page, 0x08) = 0;
+    u32(page, 0x70) += 2;
+    T->input_tick(t += 16, scripts, &c);
+    u32(page, 0x08) = 0x800;
+    u32(page, 0x70) += 2;
+    T->input_tick(t += 16, scripts, &c);
+    CHECK(c.up_s.just_pressed && u32(page, 0x48) == 0x800, "claim back after focus returns");
+    T->input_stop();
+    CHECK(u32(page, 0x48) == 0, "stop clears the claims");
+    T->input_tick(t += 16, scripts, &c);
+    CHECK(!c.up_s.pressed, "stopped: released");
+
+    // without the page: keys (GetAsyncKeyState in game; the test's table here)
+    VirtualFree(page, 0, MEM_RELEASE);
+    caps = T->input_setup(1, 0x10000);   // nothing mapped there
+    CHECK((caps & G6_INPUT_CAP_CLAIM_PAGE) == 0, "no page: claiming unavailable");
+    T->input_tick(t += 16, scripts, &c);
+    T->input_set_key('2', 1);
+    T->input_tick(t += 16, scripts, &c);
+    CHECK(c.up_s.just_pressed, "KEY_2 without the page");
+    T->input_set_key('2', 0);
+    c.inject = true;
+    T->input_tick(t += 16, scripts, &c);
+    c.inject = false;
+    CHECK(c.inject_st == G6_E_NOT_IMPLEMENTED, "no page: inject unavailable (%d)", static_cast<int>(c.inject_st));
+}
+
+
+// ------------------------------------------------------------------ vehicle state and drivetrain (API 0.6)
+static bool same(double a, double b) { return (a != a && b != b) || a == b || std::fabs(a - b) <= 1e-6 * (1.0 + std::fabs(a)); }
+
+// The mock car (runtime/src/g6_vehicle_sim.h) must apply targets by the runtime's rules (drivetrain_logic.hpp).
+static void test_vehicle_rules() {
+    namespace dl = g6rt::drivetrain;
+    unsigned bad = 0, n = 0;
+    for (int32_t count = 0; count <= 17; ++count)
+        for (int32_t rev = -2; rev <= 17; ++rev)
+            for (int32_t first = -1; first <= 17; ++first) {
+                const dl::GearLayout gl{ count, rev, first };
+                for (int32_t g = -2; g <= 18; ++g, ++n) {
+                    if (dl::gear_to_index(gl, g, 16) != g6vs_gear_to_index(count, rev, first, g, 16)) ++bad;
+                    if (dl::index_to_gear(gl, g, 16) != g6vs_index_to_gear(count, rev, first, g, 16)) ++bad;
+                }
+            }
+    CHECK(bad == 0, "gear numbering: %u of %u differ between the mock and the runtime", bad, n);
+    const float vals[] = { -1.5f, -1.f, -0.3f, 0.f, 0.4f, 1.f, 2.f, NAN, INFINITY };
+    bad = n = 0;
+    for (float game : vals)
+        for (uint32_t mode = 0; mode < 2; ++mode)
+            for (float v : vals)
+                for (float lo : vals)
+                    for (float hi : vals) {
+                        ++n;
+                        const float a = dl::compose_throttle(game, static_cast<dl::ThrottleMode>(mode), v, lo, hi);
+                        if (!same(a, g6vs_compose_throttle(game, mode, v, lo, hi))) ++bad;
+                    }
+    CHECK(bad == 0, "throttle composition: %u of %u differ", bad, n);
+    bad = n = 0;
+    for (float t : vals)
+        for (int32_t gi = -1; gi <= 3; ++gi)
+            for (int32_t ri = -1; ri <= 1; ++ri)
+                for (uint32_t m = 0; m <= 2; ++m, ++n)
+                    if (!same(dl::reverse_clamp(t, gi, ri, static_cast<dl::ReverseClamp>(m)), g6vs_reverse_clamp(t, gi, ri, m))) ++bad;
+    CHECK(bad == 0, "reverse clamp: %u of %u differ", bad, n);
+    bad = n = 0;
+    {
+        const float omegas[] = { 100.f, 590.f, 600.f, 610.f, 595.f, 579.f, 560.f, 600.f, NAN, 620.f, 500.f };
+        const float limits[] = { 600.f, 0.f, NAN };
+        const float bands[] = { 20.f, 0.f, -5.f, NAN };
+        for (float lim : limits)
+            for (float band : bands) {
+                dl::BounceState bs;
+                int cut = 0;
+                for (float o : omegas) {
+                    ++n;
+                    if (dl::limiter_step(bs, o, lim, band) != (g6vs_limiter_step(&cut, o, lim, band) != 0) || bs.cut != (cut != 0)) ++bad;
+                }
+            }
+    }
+    CHECK(bad == 0, "limiter bounce: %u of %u differ", bad, n);
+    bad = n = 0;
+    for (int32_t mode = -1; mode <= 5; ++mode)
+        for (float e : { 0.f, 0.01f, 0.02f, 0.021f, 0.5f, 1.f }) {
+            ++n;
+            if (dl::clutch_is_open(mode, e) != (g6vs_clutch_is_open(mode, e) != 0)) ++bad;
+        }
+    for (float t : vals)
+        for (float idle : { 84.f, 0.f, NAN })
+            for (float lim : { 680.f, 0.f, INFINITY }) {
+                ++n;
+                int ok = 0;
+                const double m = g6vs_clamp_engine(t, idle, lim, &ok);
+                const float r = dl::clamp_engine_omega(t, idle, lim);
+                if ((r == r) != (ok != 0) || (ok && !same(r, m))) ++bad;
+            }
+    for (float el : { 0.f, 0.05f, 0.1f, 0.2f })
+        for (float w : { 0.05f, 0.1f, 1.f }) {
+            ++n;
+            if (!same(dl::shift_timer_value(el, w, 10000.f), g6vs_shift_timer_value(el, w))) ++bad;
+        }
+    for (uint32_t ms : { 0u, 1u, 49u, 50u, 250u, 1999u, 2000u, 2001u, 100000u }) {
+        ++n;
+        const uint32_t l = ms ? ms : dl::kDefaultLapseMs;
+        const uint32_t want = l < dl::kMinLapseMs ? dl::kMinLapseMs : (l > dl::kMaxLapseMs ? dl::kMaxLapseMs : l);
+        if (g6vs_lapse(ms) != want) ++bad;
+    }
+    CHECK(bad == 0, "clutch open / engine clamp / shift timer / lapse: %u of %u differ", bad, n);
+    CHECK(G6VS_T_GEAR == dl::kGear && G6VS_T_CLUTCH == dl::kClutch && G6VS_T_THROTTLE == dl::kThrottle &&
+          G6VS_T_LIMITER == dl::kLimiter && G6VS_T_REVCLAMP == dl::kReverseClamp && G6VS_T_ENGINE == dl::kEngine &&
+          G6VS_T_SHIFT == dl::kShiftTime && G6VS_T_ALL == dl::kAllTargets, "target bits");
+    CHECK(G6_DT_GEAR == dl::kGear && G6_DT_CLUTCH == dl::kClutch && G6_DT_THROTTLE == dl::kThrottle && G6_DT_LIMITER == dl::kLimiter &&
+          G6_DT_REVERSE_CLAMP == dl::kReverseClamp && G6_DT_ENGINE == dl::kEngine && G6_DT_SHIFT_TIME == dl::kShiftTime &&
+          G6_DT_ALL == dl::kAllTargets, "gta6mod.h target bits == the module's");
+    CHECK(G6_DT_HOOKS_LIVE == 3u && G6_DT_HOOKS_FAILED == 4u && G6_DT_HOOKS_REMOVED == 5u, "hook states");
+
+    // The table the runtime keys targets in: a vehicle whose objects moved keeps its slot and targets, counted once
+    // per change (drivetrain_test covers the details); the table-full latch fires once per state change.
+    static dl::TargetTable table;
+    dl::TargetValues v{};
+    v.set = dl::kGear;
+    v.gear_index = 2;
+    const dl::VehicleKey k{ 0x110000, 7 };
+    table.set(k, { 0x120000, 0x130000, 0x110000, 0x40002 }, v, 0, 250, 100);
+    table.set(k, { 0x120000, 0x130000, 0x110000, 0x40002 }, v, 0, 250, 110);
+    CHECK(table.refs_refreshed() == 0, "same objects: no refresh");
+    table.set(k, { 0x140000, 0x150000, 0x110000, 0x40002 }, v, 0, 250, 120);
+    dl::Slot* sl = table.enter(0x140000);
+    CHECK(table.refs_refreshed() == 1 && sl != nullptr && table.enter(0x120000) == nullptr && table.live_bits_of(k, 130) == (int)dl::kGear,
+          "moved transmission: the slot follows it, targets kept");
+    if (sl) dl::TargetTable::leave(sl);
+    dl::EdgeLatch latch;
+    int fired = 0;
+    for (int i = 0; i < 5; ++i) fired += latch.set() ? 1 : 0;
+    CHECK(fired == 1 && latch.clear() && !latch.clear(), "table-full latch: once per state change");
+}
+
+// The host table of an unwired runtime (offline: init never ran): readers unbound, drivetrain unavailable with a reason.
+static void test_vehicle_host() {
+    const g6_vehicle_state_api* vs = g6_vehicle_state_get(H);
+    const g6_drivetrain_api* dt = g6_drivetrain_get(H);
+    CHECK(vs != nullptr && dt != nullptr, "g6_vehicle_state_get / g6_drivetrain_get on the runtime");
+    if (!vs || !dt) return;
+    CHECK(vs->abi_major == G6_VEHICLE_ABI_MAJOR && vs->size == sizeof(g6_vehicle_state_api) &&
+          dt->abi_major == G6_DRIVETRAIN_ABI_MAJOR && dt->size == sizeof(g6_drivetrain_api), "table headers");
+    g6_host_api old = *H;
+    old.size = static_cast<uint32_t>(offsetof(g6_host_api, vehicle_state));   // an API 0.5 runtime
+    CHECK(g6_vehicle_state_get(&old) == nullptr && g6_drivetrain_get(&old) == nullptr && g6_input_get(&old) != nullptr,
+          "a 0.6 plugin on a 0.5 runtime: NULL for the new tables, the input table still there");
+    g6_vehicle_state s{};
+    s.size = sizeof s;
+    CHECK(vs->read(&s) == G6_OK && s.bound == 0 && s.why == G6_VWHY_UNBOUND && s.seat == G6_SEAT_NONE && s.vehicle == 0 &&
+          s.in_play == 0 && s.vehicle_type == 0xFFFFFFFFu, "unbound read: bound %u why %d seat %d", s.bound, s.why, s.seat);
+    s.size = 4;
+    CHECK(vs->read(&s) == G6_E_INVALID_ARG && vs->read(nullptr) == G6_E_INVALID_ARG, "read size check");
+    CHECK(vs->in_play() == 0 && vs->seat() == G6_SEAT_NONE && vs->player_vehicle() == 0 && vs->vehicle_is_aircraft(0x10000) == 0 &&
+          vs->cinematic_camera_active() == 0, "unbound answers");
+    g6_dt_status st{};
+    st.size = sizeof st;
+    CHECK(dt->status(&st) == G6_OK && st.available == 0 && st.hooks == G6_DT_HOOKS_OFF && std::strstr(st.reason, "not initialised"),
+          "unwired drivetrain: available %u hooks %u reason '%s'", st.available, st.hooks, st.reason);
+    g6_dt_reading r{};
+    r.size = sizeof r;
+    CHECK(dt->read(0, &r) == G6_E_NOT_IMPLEMENTED && r.valid == 0 && r.size == sizeof r, "read while unavailable");
+    g6_dt_targets t{};
+    t.size = sizeof t;
+    t.set = G6_DT_GEAR;
+    t.gear = 1;
+    CHECK(dt->set_targets(0, &t) == G6_E_NOT_IMPLEMENTED && dt->clear(0) == G6_E_NOT_IMPLEMENTED, "targets while unavailable");
+    t.size = 8;
+    CHECK(dt->set_targets(0, &t) == G6_E_INVALID_ARG && dt->set_targets(0, nullptr) == G6_E_INVALID_ARG, "targets size check");
+    r.size = 8;
+    st.size = 8;
+    CHECK(dt->read(0, &r) == G6_E_INVALID_ARG && dt->status(&st) == G6_E_INVALID_ARG, "read / status size checks");
+}
+
+static void test_vehicle() {
+    test_vehicle_rules();
+    test_vehicle_host();
+}
+
+// With the dump: the runtime's own wiring over the file image (vehicle_wire / drivetrain_start / teardown path).
+static void test_vehicle_dump(uint8_t* img, size_t img_size) {
+    const g6_vehicle_state_api* vs = g6_vehicle_state_get(H);
+    const g6_drivetrain_api* dt = g6_drivetrain_get(H);
+    if (!vs || !dt) return;
+    char rep[1200];
+    const int w0 = T->vehicle_wire(img, img_size, 0, rep, sizeof rep);
+    std::printf("dump vehicle wiring, enable=0: %s\n", rep);
+    g6_dt_status st{};
+    st.size = sizeof st;
+    CHECK(w0 == 0 && dt->status(&st) == G6_OK && st.available == 0 && std::strstr(st.reason, "enable=0"),
+          "enable=0: not started, reason '%s'", st.reason);
+    g6_vehicle_state s{};
+    s.size = sizeof s;
+    CHECK(vs->read(&s) == G6_OK && s.bound == 1 && s.why != G6_VWHY_UNBOUND && s.seat == G6_SEAT_NONE,
+          "readers bound to the file image: bound %u why %d seat %d", s.bound, s.why, s.seat);
+    const int w1 = T->vehicle_wire(img, img_size, 1, rep, sizeof rep);
+    std::printf("dump vehicle wiring, enable=1: %s\n", rep);
+    st.size = sizeof st;
+    CHECK(w1 == 1 && dt->status(&st) == G6_OK && st.available == 1 && st.hooks == G6_DT_HOOKS_OFF && st.live_vehicles == 0,
+          "enable=1: started, hooks off until a target (available %u hooks %u)", st.available, st.hooks);
+    g6_dt_reading r{};
+    r.size = sizeof r;
+    g6_dt_targets t{};
+    t.size = sizeof t;
+    t.set = G6_DT_GEAR;
+    t.gear = 2;
+    CHECK(dt->read(0, &r) == G6_E_INVALID_ARG && dt->set_targets(0, &t) == G6_E_INVALID_ARG && dt->set_targets(7, &t) == G6_E_INVALID_ARG,
+          "no driver on the file image: reads and targets refused by the vehicle source, handles refused");
+    st.size = sizeof st;
+    CHECK(dt->status(&st) == G6_OK && st.hooks == G6_DT_HOOKS_OFF, "a refused target installs nothing (hooks %u)", st.hooks);
+    T->vehicle_unwire();
+    st.size = sizeof st;
+    s.size = sizeof s;
+    CHECK(dt->status(&st) == G6_OK && st.available == 0 && std::strstr(st.reason, "stopped"), "after the teardown path: '%s'", st.reason);
+    CHECK(vs->read(&s) == G6_OK && s.bound == 0 && s.why == G6_VWHY_UNBOUND, "readers unbound after the teardown path");
+}
+
 static void test_dump() {
     char dir[1024];
     if (!GetEnvironmentVariableA("G6_DUMP", dir, sizeof dir)) { std::printf("dump: skipped (G6_DUMP not set)\n"); return; }
@@ -1199,6 +1853,20 @@ static void test_dump() {
     std::printf("dump script objects: %s\n", rep);
     CHECK(ro == 1 && trva == 0xabc3fe0 && erva == 0xabc4640 && tok == 1,
           "script objects: type rva 0x%x (want 0xabc3fe0), element rva 0x%x (want 0xabc4640), text %d", trva, erva, tok);
+    // G-119: MetaDataStore::Load, the store and the resource-bit global, with every pinned byte (build_consts.hpp)
+    uint32_t ul = 0, us = 0, ub = 0;
+    const int ru = T->ui_content_resolve(img, img_size, &ul, &us, &ub, rep, sizeof rep);
+    std::printf("dump ui_content: %s\n", rep);
+    CHECK(ru == 1 && ul == 0x2221460 && us == 0xabcc4b8 && ub == 0xabcc5b0,
+          "ui_content engine on the file image: Load rva 0x%x (want 0x2221460), store 0x%x (want 0xabcc4b8), bits 0x%x (want 0xabcc5b0)",
+          ul, us, ub);
+    // Draw layer: the texture factory, its release, the sprite worker and the native unlock, with their pinned prologues
+    uint32_t drv[4] = {};
+    const int rd = T->draw_resolve(img, img_size, drv, rep, sizeof rep);
+    std::printf("dump draw: %s\n", rep);
+    CHECK(rd == 1 && drv[0] == 0x34beb0 && drv[1] == 0x4fb0380 && drv[2] == 0x3c34710 && drv[3] == 0x4d9dab0,
+          "draw engine on the file image: create 0x%x (want 0x34beb0), release 0x%x (want 0x4fb0380), sprite 0x%x "
+          "(want 0x3c34710), unlock 0x%x (want 0x4d9dab0)", drv[0], drv[1], drv[2], drv[3]);
     // G-016: the re-db anchor world.game_timer (xref chain from the GET_GAME_TIMER handler, generated patterns.hpp)
     // lands on the block the clock decode found.
     const g6::patterns::anchor* ga = g6::patterns::by_name("world.game_timer");
@@ -1210,6 +1878,7 @@ static void test_dump() {
               gr.address ? static_cast<long long>(gr.address - img) : -1ll, crva);
     }
     CHECK(vok == 1, "vfs ABI checks on the file image");
+    test_vehicle_dump(img, img_size);
 
     // G-091: the same image after the VIctory-family host's TLS rewrite. Every anchor must still resolve
     // exactly (0 missing), as it must live under DexNom. Done in place: nothing below reads the original.
@@ -1225,6 +1894,11 @@ static void test_dump() {
                       &chain_failed, &missing, &ambiguous) == 5 && missing == 0 && ambiguous == 0 && chain_failed == 0,
           "simulated host: %u missing, %u ambiguous, %u chain failed (every anchor must survive the host rewrite)",
           missing, ambiguous, chain_failed);
+    ul = us = ub = 0;
+    const int ruh = T->ui_content_resolve(img, img_size, &ul, &us, &ub, rep, sizeof rep);
+    std::printf("dump ui_content, simulated host: %s\n", rep);
+    CHECK(ruh == 1 && ul == 0x2221460 && us == 0xabcc4b8 && ub == 0xabcc5b0,
+          "ui_content engine on the simulated-host image: Load rva 0x%x, store 0x%x, bits 0x%x", ul, us, ub);
     VirtualFree(img, 0, MEM_RELEASE);
 }
 
@@ -1257,6 +1931,11 @@ int main(int argc, char** argv) {
     test_thread_fields();
     test_binder();
     test_objects();
+    test_ui_content_pure();
+    test_ui_content_mock();
+    test_input();
+    test_vehicle();
+    test_draw();
     test_dump();
     std::printf("\n%d passed, %d failed\n", g_pass, g_fail);
     return g_fail ? 1 : 0;

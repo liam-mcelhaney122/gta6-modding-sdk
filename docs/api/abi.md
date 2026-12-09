@@ -11,10 +11,10 @@ Summary of [`sdk/docs/native-signatures.md`](../native-signatures.md), which is 
 | `i` | int, Any, Player, Cam, Blip, ScrHandle, ... | 1 (sign-extended int32) | `int32_t` | `int` | `number` | 5087 |
 | `e` | Entity, Ped, Vehicle, Object, Pickup, PersChar | 2 (16-byte opaque handle lo, hi) | `g6_entity` | `int` | `buffer \| number` | 1069 |
 | `h` | ScenarioPoint (16-byte non-entity handle, from handler evidence) | 2 (16-byte opaque handle lo, hi) | `g6_handle16` | `int` | `buffer` | 16 |
-| `u` | Hash, unsigned int | 1 (zero-extended uint32) | `uint32_t` | `int \| str` | `number \| string` | 430 |
+| `u` | Hash, unsigned int | 1 (zero-extended uint32) | `uint32_t` | `int \| str` | `number \| string` | 436 |
 | `f` | float | 1 (IEEE-754 bits in the low 32) | `float` | `float` | `number` | 739 |
 | `b` | BOOL, bool | 1 (0/1) | `int` | `bool` | `boolean` | 453 |
-| `s` | const char*, char* | 1 (pointer; caller keeps it alive) | `const char*` | `str \| None` | `string?` | 22 |
+| `s` | const char*, char* | 1 (pointer; caller keeps it alive) | `const char*` | `str \| None` | `string?` | 14 |
 | `q` | uint64_t, argc_inferred filler slot | 1 (raw u64) | `uint64_t` | `int` | `number` | 279 |
 | `w` | Vector3 parameter measured as packed (nativedb float x, y, z) | 2 (one 16-byte {x, y, z, w}: x, y in the first slot, z in the low half of the second) | `g6_vec3` | `Vector3` | `vector` | 204 |
 | `v` | Vector3 parameter without handler evidence (legacy) | 3 (x, y, z floats) | `g6_vec3` | `Vector3` | `vector` | 0 |
@@ -32,10 +32,10 @@ Return codes follow `>`:
 | Code | Meaning | C | Python | Luau | Natives returning it |
 |---|---|---|---|---|---|
 | `n` | void | `void` | `None` | `()` | 3473 |
-| `i` | int32 | `int32_t` | `int` | `number` | 2307 |
+| `i` | int32 | `int32_t` | `int` | `number` | 2306 |
 | `u` | uint32 | `uint32_t` | `int` | `number` | 42 |
 | `f` | float | `float` | `float` | `number` | 177 |
-| `b` | BOOL | `int` | `bool` | `boolean` | 585 |
+| `b` | BOOL | `int` | `bool` | `boolean` | 586 |
 | `s` | string pointer | `const char*` | `str \| None` | `string?` | 1 |
 | `q` | raw u64 | `uint64_t` | `int` | `number` | 0 |
 | `e` | 16-byte entity handle in ret[0..1] | `g6_entity` | `int` | `buffer` | 62 |

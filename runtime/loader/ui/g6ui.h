@@ -79,7 +79,27 @@ typedef struct g6ui_stats {
     void*    bound_swapchain;
     void*    bound_queue;
     char     last_error[256];
+    /* HUD drawing (g6_ui_draw_api), totals since start */
+    uint64_t draw_calls;           /* draw calls that drew */
+    uint64_t draw_rejected;        /* refused for bad input */
+    uint64_t draw_over_budget;     /* refused because the plugin's frame budget was used up */
+    uint64_t draw_outside;         /* called outside a frame callback */
+    uint64_t draw_clip_repairs;    /* callbacks that left clip rects pushed */
 } g6ui_stats;
+
+/* The overlay's two drawing layers in the last drawn frame (ImGui's background and foreground draw lists). */
+typedef struct g6ui_draw_list_info {
+    uint32_t vtx_count;            /* ImDrawList::VtxBuffer.Size */
+    uint32_t idx_count;
+    uint32_t cmd_count;            /* commands with elements */
+    uint32_t nclips;               /* entries in clip[] */
+    float    clip[16][4];          /* ClipRect (x0, y0, x1, y1) of the first 16 commands with elements */
+} g6ui_draw_list_info;
+typedef struct g6ui_draw_lists {
+    uint32_t size;
+    uint32_t valid;                /* 1 once a frame was drawn */
+    g6ui_draw_list_info layer[2];  /* G6_UI_LAYER_BACKGROUND, G6_UI_LAYER_FOREGROUND */
+} g6ui_draw_lists;
 
 typedef struct g6ui_test_api {
     uint32_t size;
@@ -91,9 +111,13 @@ typedef struct g6ui_test_api {
     /* Pure-logic checks used by the test (ui_logic.hpp). */
     int  (*choose_queue)(const void* cands, uint32_t n, uint32_t present_tid, uint64_t seq);
     uint32_t (*translate_window_flags)(uint32_t g6_flags);
+    /* The drawing layers of the last drawn frame. 1 = filled. */
+    int  (*draw_lists)(g6ui_draw_lists* out);
 } g6ui_test_api;
 
 G6UI_EXPORT const g6ui_test_api* G6_CALL g6ui_get_test_api(void);
+/* 1 while the menu is shown and has the input; any thread. The runtime's input layer gates mod input on it. */
+G6UI_EXPORT int32_t G6_CALL g6ui_menu_open(void);
 
 #ifdef __cplusplus
 }

@@ -31,26 +31,35 @@
 
 namespace g6mock {
 
-enum class Ev { Press, Damage, Wanted, Waypoint };
+// Input (sdk/docs/input.md, "Offline"): Pad / Key = a host pad button, trigger or key pressed (--press PAD_RB@MS,
+// --press KEY_PGUP@MS+HOLD); Axis = --axis PAD_LT=FROM:TO@MS+RAMP (or =V@MS); Gate = --focus 0|1@MS and
+// --input-menu 0|1@MS; Page = --larp-page 0|1@MS (the simulated LarpCity page).
+// Vehicle (sdk/docs/vehicle.md, "Mock car"): Vehicle = --vehicle driver|passenger|pilot|exit@MS (n = the seat:
+// 1 driver, 3 passenger, 2 pilot of a helicopter, 0 exit); Pause = --pause 0|1@MS; Pedal = --pedal V@MS (x = -1..1).
+enum class Ev { Press, Damage, Wanted, Waypoint, Input, Axis, Focus, Menu, Page, Vehicle, Pause, Pedal };
 struct Event {
     std::uint64_t at;     // mock game ms; fires on the tick whose time equals it
     Ev            kind;
-    std::int32_t  n;      // press: control hash; damage/wanted: amount
+    std::int32_t  n;      // press: control hash; damage/wanted: amount; focus/menu/page: 0 or 1
     float         x, y, z;
-    std::uint64_t hold;   // press: ms held after `at` (0 = that tick only)
+    std::uint64_t hold;   // press / input: ms held after `at` (0 = that tick only); axis: ramp length
+    std::uint32_t in_type = 0, in_slot = 0, in_code = 0;   // input / axis: the parsed token (g6_input_engine.h)
+    float         from = 0.f, to = 0.f;                    // axis
 };
 
 // Reset the world, spawn the player and register every fake native. `mock` is gta6mod_mock.dll's own table
 // (its game_time_ms is the world clock). Returns false when a registration failed.
 bool install(const g6_host_api* mock);
 
-// Parse one scenario option: kind is "press" | "damage" | "wanted" | "waypoint", spec the value after the
-// flag ("INPUT_CONTEXT@1008+200", "50@496", "250,-400,0@1008"). The rules are the runner's and
-// gta6mod/scenario.py's. On failure `err` says why.
+// Parse one scenario option: kind is "press" | "damage" | "wanted" | "waypoint" | "axis" | "focus" | "input-menu" |
+// "larp-page" | "vehicle" | "pause" | "pedal", spec the value after the flag ("INPUT_CONTEXT@1008+200", "PAD_RB@1000",
+// "50@496", "250,-400,0@1008", "PAD_LT=0:1@1000+480", "driver@500", "1@2000", "0.6@600"). The rules are the runner's and gta6mod/scenario.py's. On failure
+// `err` says why.
 bool parse_event(const char* kind, const char* spec, Event& out, std::string& err);
 
 void fire(const Event& ev);
-// After g6_mock_step: clear just-pressed/just-released, release held controls whose time has come.
+// After g6_mock_step: clear just-pressed/just-released, release held controls and inputs whose time has come,
+// move axis ramps to the next tick's time.
 void end_tick();
 
 std::uint64_t now_ms();

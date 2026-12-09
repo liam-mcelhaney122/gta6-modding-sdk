@@ -19,7 +19,7 @@ from typing import Callable, Sequence
 
 # g6_ui_api ABI version this layer speaks (gta6mod.h G6_UI_ABI_MAJOR / MINOR)
 UI_ABI_MAJOR = 1
-UI_ABI_MINOR = 0
+UI_ABI_MINOR = 1   # 1.1: the HUD drawing table (draw, text_size, viewport below)
 IMGUI_VERSION = "1.91.9b"  # G6_UI_IMGUI_VERSION (informational for Python: no ImGui objects cross this layer)
 
 # begin() window flags (G6_UI_WINDOW_*)
@@ -126,3 +126,22 @@ class UiBackend(abc.ABC):
     @abc.abstractmethod
     def plot_lines(self, label: str, values: Sequence[float], overlay: str | None, scale_min: float, scale_max: float,
                    width: float, height: float) -> None: ...
+
+    # -- HUD drawing (g6_ui_draw_api, UI ABI 1.1; gta6mod/ui_draw.py checks every argument before it calls) -------------
+    #: True when this backend draws (gta6mod.ui.draw is a no-op otherwise)
+    draw_available = False
+
+    def draw(self, op: str, args: tuple) -> bool:
+        """One drawing call, inside a frame callback. ``op`` is the g6_ui_draw_api entry name ("line", "polyline",
+        "convex_poly_filled", "circle", "circle_filled", "arc", "ring_filled", "rect", "rect_filled", "text",
+        "set_layer", "push_clip_rect", "pop_clip_rect"); ``args`` are its arguments after the checks, in C order
+        (points as a list of (x, y), the color as a packed RGBA int, text as str)."""
+        return False
+
+    def text_size(self, size: float, text: str) -> tuple[float, float]:
+        """(width, height) of ``text`` at ``size`` (0 = font size); any time. (0, 0) when unknown."""
+        return 0.0, 0.0
+
+    def viewport(self):
+        """``gta6mod.ui_draw.Viewport`` of the last frame, or None."""
+        return None

@@ -1,0 +1,19 @@
+[package]
+name = "g6menu"
+version = "0.1.0"
+edition = "2024"
+description = "Viewer for GTA VI fwui menu files (.zmt, RBF0 binary XML)"
+publish = false
+
+# Not part of any workspace above this folder.
+[workspace]
+
+[dependencies]
+# Same versions as the 8Ball loader (sdk/runtime/loader/tools/g6loader).
+eframe = { version = "0.38.0", default-features = false, features = ["default_fonts", "glow"] }
+rfd = "0.18.0"
+
+[profile.release]
+opt-level = 2
+lto = "thin"
+strip = true

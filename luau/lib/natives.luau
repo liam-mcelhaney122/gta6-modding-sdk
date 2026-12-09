@@ -682,10 +682,10 @@ do
 		end
 	end
 
-	-- void _0xF232C2C546AC16D0(const char* p0) [observed]
+	-- void _0xF232C2C546AC16D0(Hash p0) [observed]
 	do
-		local H__0xF232C2C546AC16D0 = native.resolve("F232C2C546AC16D0", "s>n", "_0xF232C2C546AC16D0", "observed")
-		function AUDIO._0xF232C2C546AC16D0(p0: string?): ()
+		local H__0xF232C2C546AC16D0 = native.resolve("F232C2C546AC16D0", "u>n", "_0xF232C2C546AC16D0", "observed")
+		function AUDIO._0xF232C2C546AC16D0(p0: number | string): ()
 			return native.call(H__0xF232C2C546AC16D0, p0)
 		end
 	end
@@ -1866,10 +1866,10 @@ do
 		end
 	end
 
-	-- BOOL DECOR_SET_STRING(Entity entity, Hash propertyName, const char* value) [observed]
+	-- BOOL DECOR_SET_STRING(Entity entity, Hash propertyName, Hash value) [observed]
 	do
-		local H_DECOR_SET_STRING = native.resolve("0671C1A3FF7AFDFC", "eus>b", "DECOR_SET_STRING", "observed")
-		function DECORATOR.DECOR_SET_STRING(entity: buffer | number, propertyName: number | string, value: string?): boolean
+		local H_DECOR_SET_STRING = native.resolve("0671C1A3FF7AFDFC", "euu>b", "DECOR_SET_STRING", "observed")
+		function DECORATOR.DECOR_SET_STRING(entity: buffer | number, propertyName: number | string, value: number | string): boolean
 			return native.call(H_DECOR_SET_STRING, entity, propertyName, value)
 		end
 	end
@@ -3278,10 +3278,10 @@ do
 		end
 	end
 
-	-- void _SET_MATERIAL_FILL_LEVEL_FOR_ENTITY(Entity entity, int expressionType, const char* dofName, float fillState) [observed]
+	-- void _SET_MATERIAL_FILL_LEVEL_FOR_ENTITY(Entity entity, int expressionType, Hash dofName, float fillState) [observed]
 	do
-		local H__SET_MATERIAL_FILL_LEVEL_FOR_ENTITY = native.resolve("669655FFB29EF1A9", "eisf>n", "_SET_MATERIAL_FILL_LEVEL_FOR_ENTITY", "observed")
-		function ENTITY._SET_MATERIAL_FILL_LEVEL_FOR_ENTITY(entity: buffer | number, expressionType: number, dofName: string?, fillState: number): ()
+		local H__SET_MATERIAL_FILL_LEVEL_FOR_ENTITY = native.resolve("669655FFB29EF1A9", "eiuf>n", "_SET_MATERIAL_FILL_LEVEL_FOR_ENTITY", "observed")
+		function ENTITY._SET_MATERIAL_FILL_LEVEL_FOR_ENTITY(entity: buffer | number, expressionType: number, dofName: number | string, fillState: number): ()
 			return native.call(H__SET_MATERIAL_FILL_LEVEL_FOR_ENTITY, entity, expressionType, dofName, fillState)
 		end
 	end
@@ -4126,10 +4126,10 @@ do
 		end
 	end
 
-	-- void USE_PARTICLE_FX_ASSET(const char* fxName) [observed]
+	-- void USE_PARTICLE_FX_ASSET(Hash fxName) [observed]
 	do
-		local H_USE_PARTICLE_FX_ASSET = native.resolve("A10DB07FC234DD12", "s>n", "USE_PARTICLE_FX_ASSET", "observed")
-		function GRAPHICS.USE_PARTICLE_FX_ASSET(fxName: string?): ()
+		local H_USE_PARTICLE_FX_ASSET = native.resolve("A10DB07FC234DD12", "u>n", "USE_PARTICLE_FX_ASSET", "observed")
+		function GRAPHICS.USE_PARTICLE_FX_ASSET(fxName: number | string): ()
 			return native.call(H_USE_PARTICLE_FX_ASSET, fxName)
 		end
 	end
@@ -4294,10 +4294,10 @@ do
 		end
 	end
 
-	-- void _ANIMPOSTFX_STOP_TAG(const char* effectName) [observed]
+	-- void _ANIMPOSTFX_STOP_TAG(Hash effectName) [observed]
 	do
-		local H__ANIMPOSTFX_STOP_TAG = native.resolve("AD74C22A541AB987", "s>n", "_ANIMPOSTFX_STOP_TAG", "observed")
-		function GRAPHICS._ANIMPOSTFX_STOP_TAG(effectName: string?): ()
+		local H__ANIMPOSTFX_STOP_TAG = native.resolve("AD74C22A541AB987", "u>n", "_ANIMPOSTFX_STOP_TAG", "observed")
+		function GRAPHICS._ANIMPOSTFX_STOP_TAG(effectName: number | string): ()
 			return native.call(H__ANIMPOSTFX_STOP_TAG, effectName)
 		end
 	end
@@ -6554,10 +6554,10 @@ do
 		end
 	end
 
-	-- void _0xF63FA29D4A9ACA86(Entity entity, const char* string) [observed]
+	-- void _0xF63FA29D4A9ACA86(Entity entity, Hash string) [observed]
 	do
-		local H__0xF63FA29D4A9ACA86 = native.resolve("F63FA29D4A9ACA86", "es>n", "_0xF63FA29D4A9ACA86", "observed")
-		function MISC._0xF63FA29D4A9ACA86(entity: buffer | number, string: string?): ()
+		local H__0xF63FA29D4A9ACA86 = native.resolve("F63FA29D4A9ACA86", "eu>n", "_0xF63FA29D4A9ACA86", "observed")
+		function MISC._0xF63FA29D4A9ACA86(entity: buffer | number, string: number | string): ()
 			return native.call(H__0xF63FA29D4A9ACA86, entity, string)
 		end
 	end
@@ -11016,10 +11016,10 @@ do
 		end
 	end
 
-	-- void _SET_PED_BLACKBOARD_HASH(Ped ped, Hash variableName, const char* value, int removeTimer) [observed]
+	-- void _SET_PED_BLACKBOARD_HASH(Ped ped, Hash variableName, Hash value, int removeTimer) [observed]
 	do
-		local H__SET_PED_BLACKBOARD_HASH = native.resolve("A762C9D6CF165E0D", "eusi>n", "_SET_PED_BLACKBOARD_HASH", "observed")
-		function PED._SET_PED_BLACKBOARD_HASH(ped: buffer | number, variableName: number | string, value: string?, removeTimer: number): ()
+		local H__SET_PED_BLACKBOARD_HASH = native.resolve("A762C9D6CF165E0D", "euui>n", "_SET_PED_BLACKBOARD_HASH", "observed")
+		function PED._SET_PED_BLACKBOARD_HASH(ped: buffer | number, variableName: number | string, value: number | string, removeTimer: number): ()
 			return native.call(H__SET_PED_BLACKBOARD_HASH, ped, variableName, value, removeTimer)
 		end
 	end
@@ -38884,14 +38884,6 @@ do
 		end
 	end
 
-	-- int N_B6969AE552C6E537() [observed]
-	do
-		local H_N_B6969AE552C6E537 = native.resolve("B6969AE552C6E537", ">i", "N_B6969AE552C6E537", "observed")
-		function RAW.N_B6969AE552C6E537(): number
-			return native.call(H_N_B6969AE552C6E537)
-		end
-	end
-
 	-- void N_B697DC995E15E684(Any p0) [observed]
 	do
 		local H_N_B697DC995E15E684 = native.resolve("B697DC995E15E684", "i>n", "N_B697DC995E15E684", "observed")
@@ -51536,10 +51528,10 @@ do
 		end
 	end
 
-	-- void TASK_REACT(Ped ped, Entity reactingTo, Vector3 coords, const char* reactionName, float p6, float p7, int p8) [observed]
+	-- void TASK_REACT(Ped ped, Entity reactingTo, Vector3 coords, Hash reactionName, float p6, float p7, int p8) [observed]
 	do
-		local H_TASK_REACT = native.resolve("C4C32C31920E1B70", "eewsffi>n", "TASK_REACT", "observed")
-		function TASK.TASK_REACT(ped: buffer | number, reactingTo: buffer | number, coords: vector, reactionName: string?, p6: number, p7: number, p8: number): ()
+		local H_TASK_REACT = native.resolve("C4C32C31920E1B70", "eewuffi>n", "TASK_REACT", "observed")
+		function TASK.TASK_REACT(ped: buffer | number, reactingTo: buffer | number, coords: vector, reactionName: number | string, p6: number, p7: number, p8: number): ()
 			return native.call(H_TASK_REACT, ped, reactingTo, coords, reactionName, p6, p7, p8)
 		end
 	end
@@ -52685,6 +52677,14 @@ do
 		local H__UILOG_CLEAR_CACHED_OBJECTIVE = native.resolve("DFF0D417277B41F8", ">n", "_UILOG_CLEAR_CACHED_OBJECTIVE", "observed")
 		function UILOG._UILOG_CLEAR_CACHED_OBJECTIVE(): ()
 			return native.call(H__UILOG_CLEAR_CACHED_OBJECTIVE)
+		end
+	end
+
+	-- BOOL _UILOG_IS_CACHED_OBJECTIVE_DISPLAYED() [observed]
+	do
+		local H__UILOG_IS_CACHED_OBJECTIVE_DISPLAYED = native.resolve("B6969AE552C6E537", ">b", "_UILOG_IS_CACHED_OBJECTIVE_DISPLAYED", "observed")
+		function UILOG._UILOG_IS_CACHED_OBJECTIVE_DISPLAYED(): boolean
+			return native.call(H__UILOG_IS_CACHED_OBJECTIVE_DISPLAYED)
 		end
 	end
 

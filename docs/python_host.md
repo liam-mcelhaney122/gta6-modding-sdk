@@ -128,6 +128,8 @@ objects whose addresses go into slots, but no native call goes through ctypes.
 | `build_info()` | `(status, version, platform, sha256_hex, natives_known, natives_verified)` |
 | `ui_proc(name)` | address of a `g6_ui_*` export of the runtime module, else 0 (`EmbeddedUi` binds `g6_ui_retained_*`, "Python UI") |
 | `on_script_thread()` | true inside a plugin tick/stop/unload entry on this thread |
+| `input_api()` | address of the runtime's `g6_input_api` table (API 0.5), else 0 (`gta6mod.input.CInput` binds it) |
+| `draw_api()` | address of the runtime's `g6_draw_api` table (API 0.7), else 0 (`gta6mod.draw.CDraw` binds it; docs/draw_python_luau.md) |
 | `watch(on[, budget_ms])`, `set_budget_exception(cls)` | watchdog control, used by `host.py` |
 
 A status other than 0 raises `NativeError`; `G6_E_ONLINE_SESSION` raises its subclass `GuardClosed`.
@@ -269,17 +271,20 @@ How it shows to a mod (the same frame function works with `MockUi` and `CAbiUi`;
 
 | export | |
 |---|---|
-| `uint32_t g6_ui_retained_version(void)` | wire format version, 1 |
+| `uint32_t g6_ui_retained_version(void)` | wire format version, 2 (1 before HUD drawing) |
 | `g6_status g6_ui_retained_create(const char* name, uint32_t flags, uint32_t* handle)` | registers one frame with the runtime's `g6_ui_api` (from the plugin's tick, so the runtime tags it with `g6_python` and drops it if the plugin unloads without destroy); `G6_E_NOT_IMPLEMENTED` with the overlay off |
 | `g6_status g6_ui_retained_destroy(uint32_t handle)` | unregisters (waits for a frame in progress) and frees the slot |
 | `g6_status g6_ui_retained_submit(uint32_t handle, const void* program, size_t size)` | validates and publishes a program; a malformed one is refused (`G6_E_INVALID_ARG`) and the previous stays |
 | `g6_status g6_ui_retained_poll(uint32_t handle, void* out, size_t cap, size_t* size)` | results since the last poll; too small a buffer consumes nothing and returns the size needed |
+| `g6_status g6_ui_retained_text_size(float size, const char* text, float* w, float* h)` | version 2, any thread: the host's `g6_ui_draw_api` text_size (`G6_E_NOT_IMPLEMENTED` without a drawing table) |
+| `g6_status g6_ui_retained_viewport(g6_ui_viewport* out)` | version 2, any thread: the host's `g6_ui_draw_api` viewport |
 
 `EmbeddedBackend` binds them through `ui_proc` (only `g6_ui_*` names resolve), with ctypes `CFUNCTYPE` (the GIL is
-released during each call), and sets `backend.ui = EmbeddedUi` when all five exist and the version matches; else
+released during each call), and sets `backend.ui = EmbeddedUi` when the first five exist and the version is 1 or 2 (drawing, `ui.draw`, needs
+2 and the two version-2 exports; with 1 it writes version-1 programs and drawing is off); else
 `backend.ui` is `None` and `ui.available()` is false. At most 64 retained frames per process.
 
-**Wire format (version 1, little-endian).** Strings are `u32 length` + UTF-8 bytes without NUL (an optional string
+**Wire format (version 2, little-endian; version 1 is the same without ops 23..35).** Strings are `u32 length` + UTF-8 bytes without NUL (an optional string
 uses length `0xFFFFFFFF` for "none"; at most 65,536 bytes); floats are finite `f32`.
 
 - Program: `u32 'G6UP' (0x50553647)`, `u16 version`, `u16 0`, `u32 count`, then `count` commands, each `u8 op` and
@@ -292,6 +297,15 @@ uses length `0xFFFFFFFF` for "none"; at most 65,536 bytes); floats are finite `f
   (str, u32 n, n x f32, optional str overlay, f32 scale min, max, width, height). Every `begin` has its `end`; an
   opener with "contents recorded" has its closer; tab items only inside a tab bar; at most 64 levels, 65,536
   commands, 8 MiB.
+- Drawing (version 2, `gta6mod.ui.draw`, sdk/docs/ui_draw.md; no key, no result; replayed through the host's
+  `g6_ui_draw_api`, skipped when it has none): 23 `set_layer` (u32), 24 `push_clip_rect` (f32 x4), 25
+  `pop_clip_rect`, 26 `line` (f32 x4, u32 rgba, f32 thickness), 27 `polyline` (u32 n, n x f32 x2, u32 rgba, f32
+  thickness, u32 flags), 28 `convex_poly_filled` (u32 n, n x f32 x2, u32 rgba), 29 `circle` (f32 cx, cy, r, u32 rgba,
+  i32 segments, f32 thickness), 30 `circle_filled` (f32 x3, u32, i32), 31 `arc` (f32 cx, cy, r, a0, a1, u32, i32, f32
+  thickness), 32 `ring_filled` (f32 cx, cy, r_inner, r_outer, a0, a1, u32, i32), 33 `rect` (f32 x4, u32, f32
+  rounding, f32 thickness), 34 `rect_filled` (f32 x4, u32, f32 rounding), 35 `text` (f32 x, y, size, u32 rgba, u32
+  align, str). Every argument must pass the checks of `runtime/src/ui_draw_check.h` (else the whole program is
+  refused) and clip pushes and pops must balance in the program.
 - Widget key: `(op, n, label)`, `n` counting earlier commands with the same op and label in the program.
 - Results: `u32 'G6UR'`, `u16 version`, `u16 0`, `u32 frames drawn since the last poll`, `u32 a frame was ever
   drawn`, `u32 menu_open`, `f32 width, height, delta`, `u64 frame`; then `u32 n` states (key, `u8` drawn / open /

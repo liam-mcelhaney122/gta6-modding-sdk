@@ -1846,9 +1846,10 @@ class uievents:
     events_ui_pop_message = staticmethod(_N.UIEVENTS.EVENTS_UI_POP_MESSAGE)
 
 class uilog:
-    """UILOG (3 names)."""
+    """UILOG (4 names)."""
 
     clear_cached_objective = staticmethod(_N.UILOG._UILOG_CLEAR_CACHED_OBJECTIVE)
+    is_cached_objective_displayed = staticmethod(_N.UILOG._UILOG_IS_CACHED_OBJECTIVE_DISPLAYED)
     print_cached_objective = staticmethod(_N.UILOG._UILOG_PRINT_CACHED_OBJECTIVE)
     set_cached_objective = staticmethod(_N.UILOG._UILOG_SET_CACHED_OBJECTIVE)
 
@@ -3793,6 +3794,7 @@ RAW_TO_CLEAN = {
     'UIEVENTS.EVENTS_UI_PEEK_MESSAGE': 'uievents.events_ui_peek_message',
     'UIEVENTS.EVENTS_UI_POP_MESSAGE': 'uievents.events_ui_pop_message',
     'UILOG._UILOG_CLEAR_CACHED_OBJECTIVE': 'uilog.clear_cached_objective',
+    'UILOG._UILOG_IS_CACHED_OBJECTIVE_DISPLAYED': 'uilog.is_cached_objective_displayed',
     'UILOG._UILOG_PRINT_CACHED_OBJECTIVE': 'uilog.print_cached_objective',
     'UILOG._UILOG_SET_CACHED_OBJECTIVE': 'uilog.set_cached_objective',
     'UNKNOWN.ADD_PETROL_TRAIL_DECAL_INFO': 'unknown.add_petrol_trail_decal_info',

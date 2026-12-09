@@ -1,0 +1,305 @@
+# Mock draw transcript of the native_menu example, run-length encoded by mock time (g6mock::UiLog format; a tick
+# that drew nothing ends a run). Written by: g6_luau_runner sdk\luau\lib sdk\luau\examples\native_menu\init.luau 1700
+# --press KEY_F4@96 --press KEY_ENTER@160 --press KEY_DOWN@224 --press KEY_ENTER@256 --press KEY_DOWN@320
+# --press KEY_LEFT@352 --press KEY_LEFT@384 --press KEY_DOWN@448 --press KEY_RIGHT@480 --press KEY_DOWN@544
+# --press KEY_ENTER@576 --press KEY_DOWN@640 --press KEY_LEFT@672 --press KEY_UP@736 --press KEY_ENTER@768
+# --press KEY_BACKSPACE@832 --press KEY_DOWN@896+600 --press KEY_BACKSPACE@1600 --draw-log <this file>
+# Must equal: the C++ gta6mod/menu.hpp twin (sdk/tests/c/menu_draw_log.cpp), the Luau run (--expect-draw-log) and
+# sdk/examples/python/trainer_native_menu.py on gta6mod_mock.dll (sdk/tests/python/test_menu.py). Text sizes come
+# from Windows GDI (Segoe UI): another font setup changes the text lines.
+@ 112-144 ms
+rect 80.0 80.0 480.0 84.0 #2F6FB0FF
+text "Native Trainer" 214.5 95.0 211.0 46.0
+rect 80.0 164.0 480.0 38.0 #000000E1
+text "MAIN" 96.0 169.0 48.0 25.0
+text "1 / 5" 504.0 169.0 40.0 25.0
+rect 80.0 202.0 480.0 210.0 #0A0A0EBE
+rect 80.0 202.0 480.0 42.0 #F0F0F0EB
+text "God mode" 96.0 208.0 90.0 27.0
+text "Off" 516.0 208.0 28.0 27.0
+text "Heal" 96.0 250.0 40.0 27.0
+text "Time scale" 96.0 292.0 90.0 27.0
+text "< 1.00 >" 472.0 292.0 72.0 27.0
+text "Clock" 96.0 334.0 48.0 27.0
+text "< Noon >" 459.0 334.0 85.0 27.0
+text "Wanted level" 96.0 376.0 111.0 27.0
+text ">" 529.0 376.0 15.0 27.0
+rect 80.0 418.0 480.0 40.0 #000000C8
+text "You take no damage" 96.0 425.0 159.0 25.0
+@ 160-208 ms
+rect 80.0 80.0 480.0 84.0 #2F6FB0FF
+text "Native Trainer" 214.5 95.0 211.0 46.0
+rect 80.0 164.0 480.0 38.0 #000000E1
+text "MAIN" 96.0 169.0 48.0 25.0
+text "1 / 5" 504.0 169.0 40.0 25.0
+rect 80.0 202.0 480.0 210.0 #0A0A0EBE
+rect 80.0 202.0 480.0 42.0 #F0F0F0EB
+text "God mode" 96.0 208.0 90.0 27.0
+text "On" 517.0 208.0 27.0 27.0
+text "Heal" 96.0 250.0 40.0 27.0
+text "Time scale" 96.0 292.0 90.0 27.0
+text "< 1.00 >" 472.0 292.0 72.0 27.0
+text "Clock" 96.0 334.0 48.0 27.0
+text "< Noon >" 459.0 334.0 85.0 27.0
+text "Wanted level" 96.0 376.0 111.0 27.0
+text ">" 529.0 376.0 15.0 27.0
+rect 80.0 418.0 480.0 40.0 #000000C8
+text "You take no damage" 96.0 425.0 159.0 25.0
+@ 224-304 ms
+rect 80.0 80.0 480.0 84.0 #2F6FB0FF
+text "Native Trainer" 214.5 95.0 211.0 46.0
+rect 80.0 164.0 480.0 38.0 #000000E1
+text "MAIN" 96.0 169.0 48.0 25.0
+text "2 / 5" 504.0 169.0 40.0 25.0
+rect 80.0 202.0 480.0 210.0 #0A0A0EBE
+text "God mode" 96.0 208.0 90.0 27.0
+text "On" 517.0 208.0 27.0 27.0
+rect 80.0 244.0 480.0 42.0 #F0F0F0EB
+text "Heal" 96.0 250.0 40.0 27.0
+text "Time scale" 96.0 292.0 90.0 27.0
+text "< 1.00 >" 472.0 292.0 72.0 27.0
+text "Clock" 96.0 334.0 48.0 27.0
+text "< Noon >" 459.0 334.0 85.0 27.0
+text "Wanted level" 96.0 376.0 111.0 27.0
+text ">" 529.0 376.0 15.0 27.0
+rect 80.0 418.0 480.0 40.0 #000000C8
+text "Back to full health" 96.0 425.0 139.0 25.0
+@ 320-336 ms
+rect 80.0 80.0 480.0 84.0 #2F6FB0FF
+text "Native Trainer" 214.5 95.0 211.0 46.0
+rect 80.0 164.0 480.0 38.0 #000000E1
+text "MAIN" 96.0 169.0 48.0 25.0
+text "3 / 5" 504.0 169.0 40.0 25.0
+rect 80.0 202.0 480.0 210.0 #0A0A0EBE
+text "God mode" 96.0 208.0 90.0 27.0
+text "On" 517.0 208.0 27.0 27.0
+text "Heal" 96.0 250.0 40.0 27.0
+rect 80.0 286.0 480.0 42.0 #F0F0F0EB
+text "Time scale" 96.0 292.0 90.0 27.0
+text "< 1.00 >" 472.0 292.0 72.0 27.0
+text "Clock" 96.0 334.0 48.0 27.0
+text "< Noon >" 459.0 334.0 85.0 27.0
+text "Wanted level" 96.0 376.0 111.0 27.0
+text ">" 529.0 376.0 15.0 27.0
+@ 352-368 ms
+rect 80.0 80.0 480.0 84.0 #2F6FB0FF
+text "Native Trainer" 214.5 95.0 211.0 46.0
+rect 80.0 164.0 480.0 38.0 #000000E1
+text "MAIN" 96.0 169.0 48.0 25.0
+text "3 / 5" 504.0 169.0 40.0 25.0
+rect 80.0 202.0 480.0 210.0 #0A0A0EBE
+text "God mode" 96.0 208.0 90.0 27.0
+text "On" 517.0 208.0 27.0 27.0
+text "Heal" 96.0 250.0 40.0 27.0
+rect 80.0 286.0 480.0 42.0 #F0F0F0EB
+text "Time scale" 96.0 292.0 90.0 27.0
+text "< 0.75 >" 472.0 292.0 72.0 27.0
+text "Clock" 96.0 334.0 48.0 27.0
+text "< Noon >" 459.0 334.0 85.0 27.0
+text "Wanted level" 96.0 376.0 111.0 27.0
+text ">" 529.0 376.0 15.0 27.0
+@ 384-432 ms
+rect 80.0 80.0 480.0 84.0 #2F6FB0FF
+text "Native Trainer" 214.5 95.0 211.0 46.0
+rect 80.0 164.0 480.0 38.0 #000000E1
+text "MAIN" 96.0 169.0 48.0 25.0
+text "3 / 5" 504.0 169.0 40.0 25.0
+rect 80.0 202.0 480.0 210.0 #0A0A0EBE
+text "God mode" 96.0 208.0 90.0 27.0
+text "On" 517.0 208.0 27.0 27.0
+text "Heal" 96.0 250.0 40.0 27.0
+rect 80.0 286.0 480.0 42.0 #F0F0F0EB
+text "Time scale" 96.0 292.0 90.0 27.0
+text "< 0.50 >" 472.0 292.0 72.0 27.0
+text "Clock" 96.0 334.0 48.0 27.0
+text "< Noon >" 459.0 334.0 85.0 27.0
+text "Wanted level" 96.0 376.0 111.0 27.0
+text ">" 529.0 376.0 15.0 27.0
+@ 448-464 ms
+rect 80.0 80.0 480.0 84.0 #2F6FB0FF
+text "Native Trainer" 214.5 95.0 211.0 46.0
+rect 80.0 164.0 480.0 38.0 #000000E1
+text "MAIN" 96.0 169.0 48.0 25.0
+text "4 / 5" 504.0 169.0 40.0 25.0
+rect 80.0 202.0 480.0 210.0 #0A0A0EBE
+text "God mode" 96.0 208.0 90.0 27.0
+text "On" 517.0 208.0 27.0 27.0
+text "Heal" 96.0 250.0 40.0 27.0
+text "Time scale" 96.0 292.0 90.0 27.0
+text "< 0.50 >" 472.0 292.0 72.0 27.0
+rect 80.0 328.0 480.0 42.0 #F0F0F0EB
+text "Clock" 96.0 334.0 48.0 27.0
+text "< Noon >" 459.0 334.0 85.0 27.0
+text "Wanted level" 96.0 376.0 111.0 27.0
+text ">" 529.0 376.0 15.0 27.0
+@ 480-528 ms
+rect 80.0 80.0 480.0 84.0 #2F6FB0FF
+text "Native Trainer" 214.5 95.0 211.0 46.0
+rect 80.0 164.0 480.0 38.0 #000000E1
+text "MAIN" 96.0 169.0 48.0 25.0
+text "4 / 5" 504.0 169.0 40.0 25.0
+rect 80.0 202.0 480.0 210.0 #0A0A0EBE
+text "God mode" 96.0 208.0 90.0 27.0
+text "On" 517.0 208.0 27.0 27.0
+text "Heal" 96.0 250.0 40.0 27.0
+text "Time scale" 96.0 292.0 90.0 27.0
+text "< 0.50 >" 472.0 292.0 72.0 27.0
+rect 80.0 328.0 480.0 42.0 #F0F0F0EB
+text "Clock" 96.0 334.0 48.0 27.0
+text "< Night >" 459.0 334.0 85.0 27.0
+text "Wanted level" 96.0 376.0 111.0 27.0
+text ">" 529.0 376.0 15.0 27.0
+@ 544-576 ms
+rect 80.0 80.0 480.0 84.0 #2F6FB0FF
+text "Native Trainer" 214.5 95.0 211.0 46.0
+rect 80.0 164.0 480.0 38.0 #000000E1
+text "MAIN" 96.0 169.0 48.0 25.0
+text "5 / 5" 504.0 169.0 40.0 25.0
+rect 80.0 202.0 480.0 210.0 #0A0A0EBE
+text "God mode" 96.0 208.0 90.0 27.0
+text "On" 517.0 208.0 27.0 27.0
+text "Heal" 96.0 250.0 40.0 27.0
+text "Time scale" 96.0 292.0 90.0 27.0
+text "< 0.50 >" 472.0 292.0 72.0 27.0
+text "Clock" 96.0 334.0 48.0 27.0
+text "< Night >" 459.0 334.0 85.0 27.0
+rect 80.0 370.0 480.0 42.0 #F0F0F0EB
+text "Wanted level" 96.0 376.0 111.0 27.0
+text ">" 529.0 376.0 15.0 27.0
+rect 80.0 418.0 480.0 40.0 #000000C8
+text "Police settings" 96.0 425.0 110.0 25.0
+@ 592-624 ms
+rect 80.0 80.0 480.0 84.0 #2F6FB0FF
+text "Native Trainer" 214.5 95.0 211.0 46.0
+rect 80.0 164.0 480.0 38.0 #000000E1
+text "WANTED LEVEL" 96.0 169.0 127.0 25.0
+text "1 / 2" 504.0 169.0 40.0 25.0
+rect 80.0 202.0 480.0 84.0 #0A0A0EBE
+rect 80.0 202.0 480.0 42.0 #F0F0F0EB
+text "Clear wanted level" 96.0 208.0 157.0 27.0
+text "Max wanted level" 96.0 250.0 149.0 27.0
+text "< 5 >" 496.0 250.0 48.0 27.0
+@ 640-656 ms
+rect 80.0 80.0 480.0 84.0 #2F6FB0FF
+text "Native Trainer" 214.5 95.0 211.0 46.0
+rect 80.0 164.0 480.0 38.0 #000000E1
+text "WANTED LEVEL" 96.0 169.0 127.0 25.0
+text "2 / 2" 504.0 169.0 40.0 25.0
+rect 80.0 202.0 480.0 84.0 #0A0A0EBE
+text "Clear wanted level" 96.0 208.0 157.0 27.0
+rect 80.0 244.0 480.0 42.0 #F0F0F0EB
+text "Max wanted level" 96.0 250.0 149.0 27.0
+text "< 5 >" 496.0 250.0 48.0 27.0
+@ 672-720 ms
+rect 80.0 80.0 480.0 84.0 #2F6FB0FF
+text "Native Trainer" 214.5 95.0 211.0 46.0
+rect 80.0 164.0 480.0 38.0 #000000E1
+text "WANTED LEVEL" 96.0 169.0 127.0 25.0
+text "2 / 2" 504.0 169.0 40.0 25.0
+rect 80.0 202.0 480.0 84.0 #0A0A0EBE
+text "Clear wanted level" 96.0 208.0 157.0 27.0
+rect 80.0 244.0 480.0 42.0 #F0F0F0EB
+text "Max wanted level" 96.0 250.0 149.0 27.0
+text "< 4 >" 496.0 250.0 48.0 27.0
+@ 736-832 ms
+rect 80.0 80.0 480.0 84.0 #2F6FB0FF
+text "Native Trainer" 214.5 95.0 211.0 46.0
+rect 80.0 164.0 480.0 38.0 #000000E1
+text "WANTED LEVEL" 96.0 169.0 127.0 25.0
+text "1 / 2" 504.0 169.0 40.0 25.0
+rect 80.0 202.0 480.0 84.0 #0A0A0EBE
+rect 80.0 202.0 480.0 42.0 #F0F0F0EB
+text "Clear wanted level" 96.0 208.0 157.0 27.0
+text "Max wanted level" 96.0 250.0 149.0 27.0
+text "< 4 >" 496.0 250.0 48.0 27.0
+@ 848-880 ms
+rect 80.0 80.0 480.0 84.0 #2F6FB0FF
+text "Native Trainer" 214.5 95.0 211.0 46.0
+rect 80.0 164.0 480.0 38.0 #000000E1
+text "MAIN" 96.0 169.0 48.0 25.0
+text "5 / 5" 504.0 169.0 40.0 25.0
+rect 80.0 202.0 480.0 210.0 #0A0A0EBE
+text "God mode" 96.0 208.0 90.0 27.0
+text "On" 517.0 208.0 27.0 27.0
+text "Heal" 96.0 250.0 40.0 27.0
+text "Time scale" 96.0 292.0 90.0 27.0
+text "< 0.50 >" 472.0 292.0 72.0 27.0
+text "Clock" 96.0 334.0 48.0 27.0
+text "< Night >" 459.0 334.0 85.0 27.0
+rect 80.0 370.0 480.0 42.0 #F0F0F0EB
+text "Wanted level" 96.0 376.0 111.0 27.0
+text ">" 529.0 376.0 15.0 27.0
+rect 80.0 418.0 480.0 40.0 #000000C8
+text "Police settings" 96.0 425.0 110.0 25.0
+@ 896-1280 ms
+rect 80.0 80.0 480.0 84.0 #2F6FB0FF
+text "Native Trainer" 214.5 95.0 211.0 46.0
+rect 80.0 164.0 480.0 38.0 #000000E1
+text "MAIN" 96.0 169.0 48.0 25.0
+text "1 / 5" 504.0 169.0 40.0 25.0
+rect 80.0 202.0 480.0 210.0 #0A0A0EBE
+rect 80.0 202.0 480.0 42.0 #F0F0F0EB
+text "God mode" 96.0 208.0 90.0 27.0
+text "On" 517.0 208.0 27.0 27.0
+text "Heal" 96.0 250.0 40.0 27.0
+text "Time scale" 96.0 292.0 90.0 27.0
+text "< 0.50 >" 472.0 292.0 72.0 27.0
+text "Clock" 96.0 334.0 48.0 27.0
+text "< Night >" 459.0 334.0 85.0 27.0
+text "Wanted level" 96.0 376.0 111.0 27.0
+text ">" 529.0 376.0 15.0 27.0
+rect 80.0 418.0 480.0 40.0 #000000C8
+text "You take no damage" 96.0 425.0 159.0 25.0
+@ 1296-1376 ms
+rect 80.0 80.0 480.0 84.0 #2F6FB0FF
+text "Native Trainer" 214.5 95.0 211.0 46.0
+rect 80.0 164.0 480.0 38.0 #000000E1
+text "MAIN" 96.0 169.0 48.0 25.0
+text "2 / 5" 504.0 169.0 40.0 25.0
+rect 80.0 202.0 480.0 210.0 #0A0A0EBE
+text "God mode" 96.0 208.0 90.0 27.0
+text "On" 517.0 208.0 27.0 27.0
+rect 80.0 244.0 480.0 42.0 #F0F0F0EB
+text "Heal" 96.0 250.0 40.0 27.0
+text "Time scale" 96.0 292.0 90.0 27.0
+text "< 0.50 >" 472.0 292.0 72.0 27.0
+text "Clock" 96.0 334.0 48.0 27.0
+text "< Night >" 459.0 334.0 85.0 27.0
+text "Wanted level" 96.0 376.0 111.0 27.0
+text ">" 529.0 376.0 15.0 27.0
+rect 80.0 418.0 480.0 40.0 #000000C8
+text "Back to full health" 96.0 425.0 139.0 25.0
+@ 1392-1472 ms
+rect 80.0 80.0 480.0 84.0 #2F6FB0FF
+text "Native Trainer" 214.5 95.0 211.0 46.0
+rect 80.0 164.0 480.0 38.0 #000000E1
+text "MAIN" 96.0 169.0 48.0 25.0
+text "3 / 5" 504.0 169.0 40.0 25.0
+rect 80.0 202.0 480.0 210.0 #0A0A0EBE
+text "God mode" 96.0 208.0 90.0 27.0
+text "On" 517.0 208.0 27.0 27.0
+text "Heal" 96.0 250.0 40.0 27.0
+rect 80.0 286.0 480.0 42.0 #F0F0F0EB
+text "Time scale" 96.0 292.0 90.0 27.0
+text "< 0.50 >" 472.0 292.0 72.0 27.0
+text "Clock" 96.0 334.0 48.0 27.0
+text "< Night >" 459.0 334.0 85.0 27.0
+text "Wanted level" 96.0 376.0 111.0 27.0
+text ">" 529.0 376.0 15.0 27.0
+@ 1488-1600 ms
+rect 80.0 80.0 480.0 84.0 #2F6FB0FF
+text "Native Trainer" 214.5 95.0 211.0 46.0
+rect 80.0 164.0 480.0 38.0 #000000E1
+text "MAIN" 96.0 169.0 48.0 25.0
+text "4 / 5" 504.0 169.0 40.0 25.0
+rect 80.0 202.0 480.0 210.0 #0A0A0EBE
+text "God mode" 96.0 208.0 90.0 27.0
+text "On" 517.0 208.0 27.0 27.0
+text "Heal" 96.0 250.0 40.0 27.0
+text "Time scale" 96.0 292.0 90.0 27.0
+text "< 0.50 >" 472.0 292.0 72.0 27.0
+rect 80.0 328.0 480.0 42.0 #F0F0F0EB
+text "Clock" 96.0 334.0 48.0 27.0
+text "< Night >" 459.0 334.0 85.0 27.0
+text "Wanted level" 96.0 376.0 111.0 27.0
+text ">" 529.0 376.0 15.0 27.0

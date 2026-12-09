@@ -1,0 +1,244 @@
+# Mock UI transcript of sdk/luau/examples/hud_gauge/init.luau, run-length encoded by mock time (g6mock::UiLog).
+# Written by: g6_luau_runner sdk\luau\lib sdk\luau\examples\hud_gauge\init.luau 1000 --ui-menu 0@0 --ui-log <this file>
+# Must equal: the Luau run (--expect-ui-log), sdk/examples/python/hud_gauge.py on the Python mock (test_ui_draw.py, immediate
+# and retained) and in g6_python.dll (g6_python_test "hud_gauge", retained: the drawing replays the last tick's program).
+@ 0-240 ms
+frame hud_gauge
+  draw circle_filled 1755.0,915.0 r=147.0 #0b0e14c7 seg=0
+  draw circle 1755.0,915.0 r=145.5 #ffffff38 seg=0 w=2.2
+  draw ring_filled 1755.0,915.0 r=136.5..141.0 0.000..0.785 #ff3b30ff seg=0
+  draw line 1660.6,1009.4 1673.3,996.7 #ffffffff w=3.0
+  draw text 1687.1,982.9 size=18.0 #ffffffff center middle 0
+  draw line 1649.1,996.3 1655.0,991.7 #ffffff99 w=1.5
+  draw line 1639.4,981.8 1645.9,978.0 #ffffff99 w=1.5
+  draw line 1631.7,966.1 1638.6,963.2 #ffffff99 w=1.5
+  draw line 1626.0,949.6 1643.4,944.9 #ffffffff w=3.0
+  draw text 1662.3,939.8 size=18.0 #ffffffff center middle 1
+  draw line 1622.6,932.4 1630.1,931.4 #ffffff99 w=1.5
+  draw line 1621.5,915.0 1629.0,915.0 #ffffff99 w=1.5
+  draw line 1622.6,897.6 1630.1,898.6 #ffffff99 w=1.5
+  draw line 1626.0,880.4 1643.4,885.1 #ffffffff w=3.0
+  draw text 1662.3,890.2 size=18.0 #ffffffff center middle 2
+  draw line 1631.7,863.9 1638.6,866.8 #ffffff99 w=1.5
+  draw line 1639.4,848.2 1645.9,852.0 #ffffff99 w=1.5
+  draw line 1649.1,833.7 1655.0,838.3 #ffffff99 w=1.5
+  draw line 1660.6,820.6 1673.3,833.3 #ffffffff w=3.0
+  draw text 1687.1,847.1 size=18.0 #ffffffff center middle 3
+  draw line 1673.7,809.1 1678.3,815.0 #ffffff99 w=1.5
+  draw line 1688.2,799.4 1692.0,805.9 #ffffff99 w=1.5
+  draw line 1703.9,791.7 1706.8,798.6 #ffffff99 w=1.5
+  draw line 1720.4,786.0 1725.1,803.4 #ffffffff w=3.0
+  draw text 1730.2,822.3 size=18.0 #ffffffff center middle 4
+  draw line 1737.6,782.6 1738.6,790.1 #ffffff99 w=1.5
+  draw line 1755.0,781.5 1755.0,789.0 #ffffff99 w=1.5
+  draw line 1772.4,782.6 1771.4,790.1 #ffffff99 w=1.5
+  draw line 1789.6,786.0 1784.9,803.4 #ffffffff w=3.0
+  draw text 1779.8,822.3 size=18.0 #ffffffff center middle 5
+  draw line 1806.1,791.7 1803.2,798.6 #ffffff99 w=1.5
+  draw line 1821.8,799.4 1818.0,805.9 #ffffff99 w=1.5
+  draw line 1836.3,809.1 1831.7,815.0 #ffffff99 w=1.5
+  draw line 1849.4,820.6 1836.7,833.3 #ffffffff w=3.0
+  draw text 1822.9,847.1 size=18.0 #ffffffff center middle 6
+  draw line 1860.9,833.7 1855.0,838.3 #ffffff99 w=1.5
+  draw line 1870.6,848.2 1864.1,852.0 #ffffff99 w=1.5
+  draw line 1878.3,863.9 1871.4,866.8 #ffffff99 w=1.5
+  draw line 1884.0,880.4 1866.6,885.1 #ffffffff w=3.0
+  draw text 1847.7,890.2 size=18.0 #ffffffff center middle 7
+  draw line 1887.4,897.6 1879.9,898.6 #ffffff99 w=1.5
+  draw line 1888.5,915.0 1881.0,915.0 #ffffff99 w=1.5
+  draw line 1887.4,932.4 1879.9,931.4 #ffffff99 w=1.5
+  draw line 1884.0,949.6 1866.6,944.9 #ffffffff w=3.0
+  draw text 1847.7,939.8 size=18.0 #ffffffff center middle 8
+  draw line 1878.3,966.1 1871.4,963.2 #ffffff99 w=1.5
+  draw line 1870.6,981.8 1864.1,978.0 #ffffff99 w=1.5
+  draw line 1860.9,996.3 1855.0,991.7 #ffffff99 w=1.5
+  draw line 1849.4,1009.4 1836.7,996.7 #ffffffff w=3.0
+  draw text 1822.9,982.9 size=18.0 #ffffffff center middle 9
+  draw text 1755.0,879.0 size=11.2 #ffffffa6 center middle x1000 r/min
+  draw circle_filled 1755.0,840.0 r=7.5 #ff3b302e seg=0
+  draw rect_filled 1734.0,930.0 1776.0,978.0 #00000073 round=6.0
+  draw rect 1734.0,930.0 1776.0,978.0 #ffffff80 round=6.0 w=2.2
+  draw text 1755.0,954.8 size=36.0 #ffffffff center middle N
+  draw convex_poly_filled 5 points from 1640.2,959.1 #ff3b30ff
+  draw circle_filled 1755.0,915.0 r=9.0 #0b0e14c7 seg=0
+  draw circle 1755.0,915.0 r=9.0 #ff3b30ff seg=0 w=3.8
+@ 256-496 ms
+frame hud_gauge
+  draw circle_filled 1755.0,915.0 r=147.0 #0b0e14c7 seg=0
+  draw circle 1755.0,915.0 r=145.5 #ffffff38 seg=0 w=2.2
+  draw ring_filled 1755.0,915.0 r=136.5..141.0 0.000..0.785 #ff3b30ff seg=0
+  draw line 1660.6,1009.4 1673.3,996.7 #ffffffff w=3.0
+  draw text 1687.1,982.9 size=18.0 #ffffffff center middle 0
+  draw line 1649.1,996.3 1655.0,991.7 #ffffff99 w=1.5
+  draw line 1639.4,981.8 1645.9,978.0 #ffffff99 w=1.5
+  draw line 1631.7,966.1 1638.6,963.2 #ffffff99 w=1.5
+  draw line 1626.0,949.6 1643.4,944.9 #ffffffff w=3.0
+  draw text 1662.3,939.8 size=18.0 #ffffffff center middle 1
+  draw line 1622.6,932.4 1630.1,931.4 #ffffff99 w=1.5
+  draw line 1621.5,915.0 1629.0,915.0 #ffffff99 w=1.5
+  draw line 1622.6,897.6 1630.1,898.6 #ffffff99 w=1.5
+  draw line 1626.0,880.4 1643.4,885.1 #ffffffff w=3.0
+  draw text 1662.3,890.2 size=18.0 #ffffffff center middle 2
+  draw line 1631.7,863.9 1638.6,866.8 #ffffff99 w=1.5
+  draw line 1639.4,848.2 1645.9,852.0 #ffffff99 w=1.5
+  draw line 1649.1,833.7 1655.0,838.3 #ffffff99 w=1.5
+  draw line 1660.6,820.6 1673.3,833.3 #ffffffff w=3.0
+  draw text 1687.1,847.1 size=18.0 #ffffffff center middle 3
+  draw line 1673.7,809.1 1678.3,815.0 #ffffff99 w=1.5
+  draw line 1688.2,799.4 1692.0,805.9 #ffffff99 w=1.5
+  draw line 1703.9,791.7 1706.8,798.6 #ffffff99 w=1.5
+  draw line 1720.4,786.0 1725.1,803.4 #ffffffff w=3.0
+  draw text 1730.2,822.3 size=18.0 #ffffffff center middle 4
+  draw line 1737.6,782.6 1738.6,790.1 #ffffff99 w=1.5
+  draw line 1755.0,781.5 1755.0,789.0 #ffffff99 w=1.5
+  draw line 1772.4,782.6 1771.4,790.1 #ffffff99 w=1.5
+  draw line 1789.6,786.0 1784.9,803.4 #ffffffff w=3.0
+  draw text 1779.8,822.3 size=18.0 #ffffffff center middle 5
+  draw line 1806.1,791.7 1803.2,798.6 #ffffff99 w=1.5
+  draw line 1821.8,799.4 1818.0,805.9 #ffffff99 w=1.5
+  draw line 1836.3,809.1 1831.7,815.0 #ffffff99 w=1.5
+  draw line 1849.4,820.6 1836.7,833.3 #ffffffff w=3.0
+  draw text 1822.9,847.1 size=18.0 #ffffffff center middle 6
+  draw line 1860.9,833.7 1855.0,838.3 #ffffff99 w=1.5
+  draw line 1870.6,848.2 1864.1,852.0 #ffffff99 w=1.5
+  draw line 1878.3,863.9 1871.4,866.8 #ffffff99 w=1.5
+  draw line 1884.0,880.4 1866.6,885.1 #ffffffff w=3.0
+  draw text 1847.7,890.2 size=18.0 #ffffffff center middle 7
+  draw line 1887.4,897.6 1879.9,898.6 #ffffff99 w=1.5
+  draw line 1888.5,915.0 1881.0,915.0 #ffffff99 w=1.5
+  draw line 1887.4,932.4 1879.9,931.4 #ffffff99 w=1.5
+  draw line 1884.0,949.6 1866.6,944.9 #ffffffff w=3.0
+  draw text 1847.7,939.8 size=18.0 #ffffffff center middle 8
+  draw line 1878.3,966.1 1871.4,963.2 #ffffff99 w=1.5
+  draw line 1870.6,981.8 1864.1,978.0 #ffffff99 w=1.5
+  draw line 1860.9,996.3 1855.0,991.7 #ffffff99 w=1.5
+  draw line 1849.4,1009.4 1836.7,996.7 #ffffffff w=3.0
+  draw text 1822.9,982.9 size=18.0 #ffffffff center middle 9
+  draw text 1755.0,879.0 size=11.2 #ffffffa6 center middle x1000 r/min
+  draw circle_filled 1755.0,840.0 r=7.5 #ff3b302e seg=0
+  draw rect_filled 1734.0,930.0 1776.0,978.0 #00000073 round=6.0
+  draw rect 1734.0,930.0 1776.0,978.0 #ffffff80 round=6.0 w=2.2
+  draw text 1755.0,954.8 size=36.0 #ffffffff center middle 1
+  draw convex_poly_filled 5 points from 1651.8,848.0 #ff3b30ff
+  draw circle_filled 1755.0,915.0 r=9.0 #0b0e14c7 seg=0
+  draw circle 1755.0,915.0 r=9.0 #ff3b30ff seg=0 w=3.8
+@ 512-752 ms
+frame hud_gauge
+  draw circle_filled 1755.0,915.0 r=147.0 #0b0e14c7 seg=0
+  draw circle 1755.0,915.0 r=145.5 #ffffff38 seg=0 w=2.2
+  draw ring_filled 1755.0,915.0 r=136.5..141.0 0.000..0.785 #ff3b30ff seg=0
+  draw line 1660.6,1009.4 1673.3,996.7 #ffffffff w=3.0
+  draw text 1687.1,982.9 size=18.0 #ffffffff center middle 0
+  draw line 1649.1,996.3 1655.0,991.7 #ffffff99 w=1.5
+  draw line 1639.4,981.8 1645.9,978.0 #ffffff99 w=1.5
+  draw line 1631.7,966.1 1638.6,963.2 #ffffff99 w=1.5
+  draw line 1626.0,949.6 1643.4,944.9 #ffffffff w=3.0
+  draw text 1662.3,939.8 size=18.0 #ffffffff center middle 1
+  draw line 1622.6,932.4 1630.1,931.4 #ffffff99 w=1.5
+  draw line 1621.5,915.0 1629.0,915.0 #ffffff99 w=1.5
+  draw line 1622.6,897.6 1630.1,898.6 #ffffff99 w=1.5
+  draw line 1626.0,880.4 1643.4,885.1 #ffffffff w=3.0
+  draw text 1662.3,890.2 size=18.0 #ffffffff center middle 2
+  draw line 1631.7,863.9 1638.6,866.8 #ffffff99 w=1.5
+  draw line 1639.4,848.2 1645.9,852.0 #ffffff99 w=1.5
+  draw line 1649.1,833.7 1655.0,838.3 #ffffff99 w=1.5
+  draw line 1660.6,820.6 1673.3,833.3 #ffffffff w=3.0
+  draw text 1687.1,847.1 size=18.0 #ffffffff center middle 3
+  draw line 1673.7,809.1 1678.3,815.0 #ffffff99 w=1.5
+  draw line 1688.2,799.4 1692.0,805.9 #ffffff99 w=1.5
+  draw line 1703.9,791.7 1706.8,798.6 #ffffff99 w=1.5
+  draw line 1720.4,786.0 1725.1,803.4 #ffffffff w=3.0
+  draw text 1730.2,822.3 size=18.0 #ffffffff center middle 4
+  draw line 1737.6,782.6 1738.6,790.1 #ffffff99 w=1.5
+  draw line 1755.0,781.5 1755.0,789.0 #ffffff99 w=1.5
+  draw line 1772.4,782.6 1771.4,790.1 #ffffff99 w=1.5
+  draw line 1789.6,786.0 1784.9,803.4 #ffffffff w=3.0
+  draw text 1779.8,822.3 size=18.0 #ffffffff center middle 5
+  draw line 1806.1,791.7 1803.2,798.6 #ffffff99 w=1.5
+  draw line 1821.8,799.4 1818.0,805.9 #ffffff99 w=1.5
+  draw line 1836.3,809.1 1831.7,815.0 #ffffff99 w=1.5
+  draw line 1849.4,820.6 1836.7,833.3 #ffffffff w=3.0
+  draw text 1822.9,847.1 size=18.0 #ffffffff center middle 6
+  draw line 1860.9,833.7 1855.0,838.3 #ffffff99 w=1.5
+  draw line 1870.6,848.2 1864.1,852.0 #ffffff99 w=1.5
+  draw line 1878.3,863.9 1871.4,866.8 #ffffff99 w=1.5
+  draw line 1884.0,880.4 1866.6,885.1 #ffffffff w=3.0
+  draw text 1847.7,890.2 size=18.0 #ffffffff center middle 7
+  draw line 1887.4,897.6 1879.9,898.6 #ffffff99 w=1.5
+  draw line 1888.5,915.0 1881.0,915.0 #ffffff99 w=1.5
+  draw line 1887.4,932.4 1879.9,931.4 #ffffff99 w=1.5
+  draw line 1884.0,949.6 1866.6,944.9 #ffffffff w=3.0
+  draw text 1847.7,939.8 size=18.0 #ffffffff center middle 8
+  draw line 1878.3,966.1 1871.4,963.2 #ffffff99 w=1.5
+  draw line 1870.6,981.8 1864.1,978.0 #ffffff99 w=1.5
+  draw line 1860.9,996.3 1855.0,991.7 #ffffff99 w=1.5
+  draw line 1849.4,1009.4 1836.7,996.7 #ffffffff w=3.0
+  draw text 1822.9,982.9 size=18.0 #ffffffff center middle 9
+  draw text 1755.0,879.0 size=11.2 #ffffffa6 center middle x1000 r/min
+  draw circle_filled 1755.0,840.0 r=7.5 #ff3b302e seg=0
+  draw rect_filled 1734.0,930.0 1776.0,978.0 #00000073 round=6.0
+  draw rect 1734.0,930.0 1776.0,978.0 #ffffff80 round=6.0 w=2.2
+  draw text 1755.0,954.8 size=36.0 #ffffffff center middle 2
+  draw convex_poly_filled 5 points from 1799.1,800.2 #ff3b30ff
+  draw circle_filled 1755.0,915.0 r=9.0 #0b0e14c7 seg=0
+  draw circle 1755.0,915.0 r=9.0 #ff3b30ff seg=0 w=3.8
+@ 768-992 ms
+frame hud_gauge
+  draw circle_filled 1755.0,915.0 r=147.0 #0b0e14c7 seg=0
+  draw circle 1755.0,915.0 r=145.5 #ffffff38 seg=0 w=2.2
+  draw ring_filled 1755.0,915.0 r=136.5..141.0 0.000..0.785 #ff3b30ff seg=0
+  draw line 1660.6,1009.4 1673.3,996.7 #ffffffff w=3.0
+  draw text 1687.1,982.9 size=18.0 #ffffffff center middle 0
+  draw line 1649.1,996.3 1655.0,991.7 #ffffff99 w=1.5
+  draw line 1639.4,981.8 1645.9,978.0 #ffffff99 w=1.5
+  draw line 1631.7,966.1 1638.6,963.2 #ffffff99 w=1.5
+  draw line 1626.0,949.6 1643.4,944.9 #ffffffff w=3.0
+  draw text 1662.3,939.8 size=18.0 #ffffffff center middle 1
+  draw line 1622.6,932.4 1630.1,931.4 #ffffff99 w=1.5
+  draw line 1621.5,915.0 1629.0,915.0 #ffffff99 w=1.5
+  draw line 1622.6,897.6 1630.1,898.6 #ffffff99 w=1.5
+  draw line 1626.0,880.4 1643.4,885.1 #ffffffff w=3.0
+  draw text 1662.3,890.2 size=18.0 #ffffffff center middle 2
+  draw line 1631.7,863.9 1638.6,866.8 #ffffff99 w=1.5
+  draw line 1639.4,848.2 1645.9,852.0 #ffffff99 w=1.5
+  draw line 1649.1,833.7 1655.0,838.3 #ffffff99 w=1.5
+  draw line 1660.6,820.6 1673.3,833.3 #ffffffff w=3.0
+  draw text 1687.1,847.1 size=18.0 #ffffffff center middle 3
+  draw line 1673.7,809.1 1678.3,815.0 #ffffff99 w=1.5
+  draw line 1688.2,799.4 1692.0,805.9 #ffffff99 w=1.5
+  draw line 1703.9,791.7 1706.8,798.6 #ffffff99 w=1.5
+  draw line 1720.4,786.0 1725.1,803.4 #ffffffff w=3.0
+  draw text 1730.2,822.3 size=18.0 #ffffffff center middle 4
+  draw line 1737.6,782.6 1738.6,790.1 #ffffff99 w=1.5
+  draw line 1755.0,781.5 1755.0,789.0 #ffffff99 w=1.5
+  draw line 1772.4,782.6 1771.4,790.1 #ffffff99 w=1.5
+  draw line 1789.6,786.0 1784.9,803.4 #ffffffff w=3.0
+  draw text 1779.8,822.3 size=18.0 #ffffffff center middle 5
+  draw line 1806.1,791.7 1803.2,798.6 #ffffff99 w=1.5
+  draw line 1821.8,799.4 1818.0,805.9 #ffffff99 w=1.5
+  draw line 1836.3,809.1 1831.7,815.0 #ffffff99 w=1.5
+  draw line 1849.4,820.6 1836.7,833.3 #ffffffff w=3.0
+  draw text 1822.9,847.1 size=18.0 #ffffffff center middle 6
+  draw line 1860.9,833.7 1855.0,838.3 #ffffff99 w=1.5
+  draw line 1870.6,848.2 1864.1,852.0 #ffffff99 w=1.5
+  draw line 1878.3,863.9 1871.4,866.8 #ffffff99 w=1.5
+  draw line 1884.0,880.4 1866.6,885.1 #ffffffff w=3.0
+  draw text 1847.7,890.2 size=18.0 #ffffffff center middle 7
+  draw line 1887.4,897.6 1879.9,898.6 #ffffff99 w=1.5
+  draw line 1888.5,915.0 1881.0,915.0 #ffffff99 w=1.5
+  draw line 1887.4,932.4 1879.9,931.4 #ffffff99 w=1.5
+  draw line 1884.0,949.6 1866.6,944.9 #ffffffff w=3.0
+  draw text 1847.7,939.8 size=18.0 #ffffffff center middle 8
+  draw line 1878.3,966.1 1871.4,963.2 #ffffff99 w=1.5
+  draw line 1870.6,981.8 1864.1,978.0 #ffffff99 w=1.5
+  draw line 1860.9,996.3 1855.0,991.7 #ffffff99 w=1.5
+  draw line 1849.4,1009.4 1836.7,996.7 #ffffffff w=3.0
+  draw text 1822.9,982.9 size=18.0 #ffffffff center middle 9
+  draw text 1755.0,879.0 size=11.2 #ffffffa6 center middle x1000 r/min
+  draw circle_filled 1755.0,840.0 r=7.5 #ff3b30ff seg=0
+  draw rect_filled 1734.0,930.0 1776.0,978.0 #00000073 round=6.0
+  draw rect 1734.0,930.0 1776.0,978.0 #ffffff80 round=6.0 w=2.2
+  draw text 1755.0,954.8 size=36.0 #ffffffff center middle 3
+  draw convex_poly_filled 5 points from 1876.5,934.2 #ff3b30ff
+  draw circle_filled 1755.0,915.0 r=9.0 #0b0e14c7 seg=0
+  draw circle 1755.0,915.0 r=9.0 #ff3b30ff seg=0 w=3.8

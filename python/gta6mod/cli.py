@@ -11,9 +11,18 @@
   python -m gta6mod patterns list     [--confidence high]
   python -m gta6mod patterns resolve  --exe <exe> --name <anchor> [--name ...]
   python -m gta6mod natives  [--status unverified|verified]
+  python -m gta6mod ui-content name  <prefab>...
+  python -m gta6mod ui-content get   <prefab> --dump <dump_dir> -o <out.zmt | out.xml>
+  python -m gta6mod ui-content put   <prefab> --mods <mods_dir> --file <new.zmt | new.xml> [--original <old.zmt>]
+  python -m gta6mod ui-content check --mods <mods_dir>      (what the runtime's [ui] content_overrides will load)
   python -m gta6mod run      <mod.py> [--ms 5000] [--backend mock|cabi:<dll>] [--press INPUT_CONTEXT@1000[+HOLD]]
                              [--damage N@MS] [--wanted N@MS] [--waypoint X,Y,Z@MS]   (scenario.py)
                              [--ui-click LABEL@MS] [--ui-set LABEL=VALUE@MS] [--ui-menu 0|1@MS] [--print-ui]
+                             [--print-draw]   (the last frame the game was asked to draw, gta6mod.draw)
+                             [--press PAD_RB@MS] [--axis PAD_LT=0:1@MS+RAMP] [--focus 0|1@MS] [--input-menu 0|1@MS]
+                             [--larp-page 0|1@MS] [--input-ini FILE]   (host input, docs/input.md)
+                             [--vehicle driver|passenger|pilot|exit@MS] [--pause 0|1@MS] [--pedal V@MS]
+                             (the mock car, docs/vehicle.md)
 """
 from __future__ import annotations
 
@@ -170,6 +179,53 @@ def cmd_natives(a) -> int:
     return 0
 
 
+def cmd_ui_content(a) -> int:
+    from . import ui_content as uc
+    from .formats import rbf
+    need = {"name": ("prefab",), "get": ("prefab", "dump", "output"), "put": ("prefab", "mods", "file"), "check": ("mods",)}
+    missing = [k for k in need[a.action] if not getattr(a, k)]
+    if missing or (a.action in ("get", "put") and len(a.prefab) != 1):
+        print(f"ui-content {a.action}: needs {', '.join(need[a.action])} (one prefab for get/put)", file=sys.stderr)
+        return 2
+    try:
+        if a.action == "name":
+            for p in a.prefab or []:
+                print(f"0x{uc.name32(p):08x}  {p}")
+            return 0
+        if a.action == "get":
+            data = uc.read_prefab(a.dump, a.prefab[0])
+            if a.output.lower().endswith(".xml"):
+                with open(a.output, "w", encoding="utf-8", newline="\n") as fh:
+                    fh.write(rbf.to_typed_xml(rbf.parse(data)))
+            else:
+                with open(a.output, "wb") as fh:
+                    fh.write(data)
+            print(f"{a.prefab[0]}: {len(data)} bytes, root {uc.root_name(data)} -> {a.output}")
+            return 0
+        if a.action == "put":
+            if a.file.lower().endswith(".xml"):
+                with open(a.file, encoding="utf-8") as fh:
+                    data = rbf.write(rbf.from_typed_xml(fh.read()))
+            else:
+                with open(a.file, "rb") as fh:
+                    data = fh.read()
+            original = None
+            if a.original:
+                with open(a.original, "rb") as fh:
+                    original = fh.read()
+            print(uc.install(a.mods, a.prefab[0], data, original=original))
+            return 0
+        bad = 0
+        for e in uc.check_overlay(a.mods):
+            bad += not e.ok
+            name = "-" if e.name32 is None else f"0x{e.name32:08x}"
+            print(f"{'ok  ' if e.ok else 'SKIP'} {name} {e.rel}" + (f"  root {e.root}, {e.size} bytes" if e.ok else f"  ({e.why})"))
+        return 1 if bad else 0
+    except (uc.UiContentError, rbf.RbfError, OSError) as e:
+        print(f"ui-content: {e}", file=sys.stderr)
+        return 1
+
+
 def cmd_run(a) -> int:
     from . import runtime, script
 
@@ -184,16 +240,25 @@ def cmd_run(a) -> int:
 
     events = [scenario.parse(kind, spec) for kind in scenario.KINDS for spec in getattr(a, kind) or []]
     backend = rt.backend
-    needs = {"press": "press_control", "damage": "damage_player", "wanted": "set_wanted", "waypoint": "set_waypoint"}
+    needs = {"press": "press_control", "damage": "damage_player", "wanted": "set_wanted", "waypoint": "set_waypoint",
+             "axis": "set_axis", "focus": "input_event", "input_menu": "input_event", "larp_page": "input_event",
+             "vehicle": "vehicle_event", "pause": "pause_event", "pedal": "set_pedal"}
 
-    def supported(kind: str) -> bool:
-        if kind.startswith("ui_"):
+    def supported(e) -> bool:
+        if e.kind.startswith("ui_"):
             return backend.ui is not None and getattr(backend.ui, "is_mock", True)
-        return hasattr(backend, needs[kind])
-    unsupported = sorted({e.kind for e in events if not supported(e.kind)})
+        if e.kind == "press" and isinstance(e.value, str):   # a host pad button / key (scenario.apply: press_input)
+            return hasattr(backend, "press_input")
+        return hasattr(backend, needs[e.kind])
+    unsupported = sorted({e.kind for e in events if not supported(e)})
     if unsupported:
         print(f"note: backend {a.backend} ignores scenario events: {', '.join(unsupported)}", file=sys.stderr)
-        events = [e for e in events if e.kind not in unsupported]
+        events = [e for e in events if supported(e)]
+    if a.input_ini:
+        if not hasattr(backend, "input_config"):
+            print(f"note: backend {a.backend} ignores --input-ini", file=sys.stderr)
+        else:
+            backend.input_config(a.input_ini)
     runpy.run_path(a.mod, run_name="__gta6mod__")
     sched = script.scheduler()
     t = scenario.drive(sched, backend, a.ms, events)
@@ -203,6 +268,9 @@ def cmd_run(a) -> int:
     if a.print_ui and backend.ui is not None and hasattr(backend.ui, "transcript"):
         print("last UI frame:")
         print(backend.ui.transcript, end="")
+    if a.print_draw and getattr(backend, "draw", None) is not None and hasattr(backend.draw, "last_frame"):
+        print("last draw frame:")
+        print(backend.draw.last_frame, end="")
     stop_errors = sched.stop()  # unload: the stop event switches toggles off and cancels the scripts
     print(f"stop event: {len(stop_errors)} cleanup error(s)")
     return 1 if errors or stop_errors else 0
@@ -223,9 +291,15 @@ def main(argv=None) -> int:
     p.add_argument("--exe"); p.add_argument("--name", action="append"); p.add_argument("--confidence")
     p.set_defaults(fn=cmd_patterns)
     p = sub.add_parser("natives"); p.add_argument("--status"); p.set_defaults(fn=cmd_natives)
+    p = sub.add_parser("ui-content", help="UI content overrides (sdk/docs/ui_content.md)")
+    p.add_argument("action", choices=["name", "get", "put", "check"]); p.add_argument("prefab", nargs="*")
+    p.add_argument("--dump"); p.add_argument("--mods"); p.add_argument("--file"); p.add_argument("--original")
+    p.add_argument("-o", "--output")
+    p.set_defaults(fn=cmd_ui_content)
     p = sub.add_parser("run"); p.add_argument("mod"); p.add_argument("--ms", type=int, default=5000)
     p.add_argument("--backend", default="mock"); p.add_argument("--allow-unverified", action="store_true")
-    p.add_argument("--press", action="append", help="CONTROL@MS[+HOLD], e.g. INPUT_CONTEXT@1008 or INPUT_CONTEXT@1008+600 (mock only)")
+    p.add_argument("--press", action="append", help="CONTROL@MS[+HOLD], e.g. INPUT_CONTEXT@1008 or INPUT_CONTEXT@1008+600, or a "
+                   "host input PAD_RB@MS / KEY_2@MS[+HOLD] (mock only)")
     p.add_argument("--damage", action="append", help="N@MS: hurt the player ped and its vehicle (mock only)")
     p.add_argument("--wanted", action="append", help="N@MS: set the wanted level (mock only)")
     p.add_argument("--waypoint", action="append", help="X,Y,Z@MS: set the map waypoint (mock only)")
@@ -233,6 +307,16 @@ def main(argv=None) -> int:
     p.add_argument("--ui-set", dest="ui_set", action="append", help="LABEL=VALUE@MS: set the widget LABEL (mock UI)")
     p.add_argument("--ui-menu", dest="ui_menu", action="append", help="0|1@MS: hide/show the menu (mock UI)")
     p.add_argument("--print-ui", dest="print_ui", action="store_true", help="print the last UI frame's transcript")
+    p.add_argument("--print-draw", dest="print_draw", action="store_true",
+                   help="print the draw transcript of the last tick (gta6mod.draw; mock backends)")
+    p.add_argument("--axis", action="append", help="PAD_LT=FROM:TO@MS[+RAMP]: ramp a trigger or stick half-axis (mock)")
+    p.add_argument("--focus", action="append", help="0|1@MS: the game window loses / regains the foreground (mock)")
+    p.add_argument("--input-menu", dest="input_menu", action="append", help="0|1@MS: the overlay menu has the input (mock)")
+    p.add_argument("--larp-page", dest="larp_page", action="append", help="0|1@MS: simulated LarpCity input page (mock)")
+    p.add_argument("--input-ini", dest="input_ini", help="gta6mod_input.ini for the mock input layer (read, saved on request)")
+    p.add_argument("--vehicle", action="append", help="driver|passenger|pilot|exit@MS: the player's seat in the mock car (mock)")
+    p.add_argument("--pause", action="append", help="0|1@MS: the game's pause (mock)")
+    p.add_argument("--pedal", action="append", help="V@MS: the player's drive input -1..1 (mock)")
     p.set_defaults(fn=cmd_run)
     a = ap.parse_args(argv)
     return a.fn(a)

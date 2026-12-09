@@ -19,6 +19,9 @@ from typing import Callable
 from ..joaat import joaat
 from ..types import Vector3
 from .backend import G6_E_NOT_ON_SCRIPT_THREAD, G6_E_UNKNOWN_NATIVE, Backend, BuildInfo, NativeError
+from ..draw import PyDraw
+from ..input import PyInput
+from ..vehicle import PyVehicle
 from .mock_ui import MockUi
 from .marshal import (ScriptObjects, Vec3Packed, float_slot, read_entity_ptr, read_script_string, read_script_text,
                       slot_float, slot_int,
@@ -35,6 +38,18 @@ COLLISION_LOAD_MS = 100
 # Mock scenario-point handle halves (sdk/docs/script_layer.md, "Mock world").
 MOCK_SCENARIO_LO = 0x5C00000000000000
 MOCK_SCENARIO_HI = 0x5C5C
+# Mock script entity registry (sdk/docs/script_layer.md, "Mock world"): id -> (type tag, entity handle or value).
+# Entities are created on their first lookup; other ids resolve to nothing.
+MOCK_REGISTRY = {
+    0xA001: ("ped", 0x2001), 0xA002: ("vehicle", 0x2002), 0xA003: ("prop", 0x2003), 0xA004: ("pickup", 0x2004),
+    0xA005: ("weaponpickup", 0x2005), 0xA006: ("train", 0x2006), 0xA007: ("perschar", 0x2007),
+    0xA008: ("volume", 8),
+}
+MOCK_REGISTRY_KIND = {"ped": "ped", "perschar": "ped", "vehicle": "vehicle", "train": "vehicle",
+                      "prop": "object", "pickup": "object", "weaponpickup": "object"}
+MOCK_PERSCHAR_LO = 0x9C00000000000000
+MOCK_PERSCHAR_HI = 0x9C9C
+OBJECTIVE_RESHOW_MS = 7500  # _UILOG_SET_CACHED_OBJECTIVE re-shows a displayed objective with 7500 (findings 35 §5)
 
 
 @dataclass
@@ -53,6 +68,7 @@ class MockEntity:
     velocity: Vector3 = field(default_factory=Vector3)
     vehicle: int = 0  # peds: handle of the vehicle they are in
     script_owned: bool = False  # created by a script (mission entity): DELETE_* removes it
+    aircraft: bool = False  # a helicopter made by the scenario's "vehicle pilot"
 
     def forward(self) -> Vector3:
         h = math.radians(self.heading)
@@ -82,6 +98,27 @@ class MockWorld:
     # that showed it as (game ms, text, display ms)
     objective_text: str = ""
     objectives_shown: list[tuple[int, str, int]] = field(default_factory=list)
+    objective_flag: bool = False            # +0x535: set by PRINT, cleared by CLEAR (and by the display time)
+    objective_until: int | None = None      # game ms the display time runs out; None: PRINT got a negative time
+    blackboard: dict[tuple[int, int], tuple[int, int]] = field(default_factory=dict)  # (ped, var) -> (value, timer)
+    decor_types: dict[int, int] = field(default_factory=dict)  # DECOR_REGISTER: name -> type
+    decors: dict[tuple[int, int], int] = field(default_factory=dict)  # DECOR_SET_STRING: (entity, name) -> value
+    relationship_groups: set[int] = field(default_factory=set)
+    draw_last: dict[str, str] = field(default_factory=dict)  # "rect" / "sprite" -> the last item logged
+
+    def objective_displayed(self, now_ms: int) -> bool:
+        return bool(self.objective_text) and self.objective_flag and (
+            self.objective_until is None or now_ms < self.objective_until)
+
+    def registered_entity(self, reg_id: int) -> int:
+        """The entity of a MOCK_REGISTRY id, created (not script-owned) on first use: at the origin, heading 0,
+        model joaat(type tag), health as for spawn()."""
+        tag, handle = MOCK_REGISTRY[reg_id]
+        if handle not in self.entities:
+            kind = MOCK_REGISTRY_KIND[tag]
+            hp = 1000 if kind == "vehicle" else 200
+            self.entities[handle] = MockEntity(handle, kind, joaat(tag), Vector3(), 0.0, hp, hp)
+        return handle
 
     def spawn(self, kind: str, model: int, pos: Vector3, heading: float = 0.0) -> int:
         h = self.next_handle
@@ -110,6 +147,13 @@ class MockBackend(Backend):
         self.player_ped = self.world.spawn("ped", joaat("player_zero"), Vector3(-1000.0, -2000.0, 15.0))
         self.handlers: dict[int, Handler] = {}
         self.ui = MockUi(self)  # records gta6mod.ui calls; frames run with ui.frame() (scenario.drive does it)
+        self.input = PyInput(self)  # gta6mod.input over scripted host state (sdk/docs/input.md, "Offline")
+        self.input.in_frame = lambda: self.ui.in_frame
+        # gta6mod.vehicle over the mock car (vehicle_sim.py, the twin of runtime/src/g6_vehicle_sim.h)
+        self.vehicle = PyVehicle(lambda: self.clock_ms)
+        self.scenario_car = 0
+        self.scenario_heli = 0
+        self.draw = PyDraw(lambda: self.ui.in_frame)  # gta6mod.draw: the C mock's engine in Python (draw_engine.py)
         self._install_defaults()
 
     # -- Backend ---------------------------------------------------------------
@@ -145,7 +189,11 @@ class MockBackend(Backend):
         self.handlers[native_hash] = handler
 
     def step(self, elapsed_ms: int) -> None:
+        self.draw.frame_begin()  # as g6_mock_step: a new draw frame (transcript cleared, budget reset)
+        self.input.end_tick()  # after the tick's scripts: page claims and injection, claim disables
+        self.vehicle.step(self.clock_ms, elapsed_ms)  # the mock car's physics after the tick's scripts
         self.clock_ms += elapsed_ms
+        self.input.scripted.after_step(self.clock_ms)
         w = self.world
         w.controls_just_pressed.clear()
         w.controls_just_released.clear()
@@ -160,6 +208,62 @@ class MockBackend(Backend):
         key = (slot_int(pad), slot_int(action))  # as the handler reads them
         self.world.controls_just_pressed.add(key)
         self.world.controls_held[key] = self.clock_ms + max(0, int(hold_ms))
+
+    def press_input(self, token: str, hold_ms: int = 0) -> None:
+        """A host pad button, trigger (fully in) or key (``PAD_RB``, ``KEY_2``), held like ``press_control``."""
+        self.input.scripted.press(token, max(0, int(hold_ms)), self.clock_ms)
+
+    def set_axis(self, token: str, start: float, end: float, ramp_ms: int = 0) -> None:
+        """Ramp a trigger or half stick axis from ``start`` to ``end`` over ``ramp_ms`` (0: set now)."""
+        self.input.scripted.set_axis(token, start, end, ramp_ms, self.clock_ms)
+
+    def input_event(self, kind: str, on: bool) -> None:
+        """kind: "focus" (the game window has the foreground), "input_menu" (the overlay menu has the input),
+        "larp_page" (the simulated LarpCity page is mapped)."""
+        sc = self.input.scripted
+        if kind == "larp_page":
+            self.input.set_page(on)
+        elif kind == "focus":
+            sc.gate = (sc.gate & ~0x1) if on else (sc.gate | 0x1)
+        else:
+            sc.gate = (sc.gate | 0x2) if on else (sc.gate & ~0x2)
+
+    def input_config(self, ini_path: str | None) -> None:
+        self.input.configure(ini_path)
+
+    # -- vehicle scenario (sdk/docs/vehicle.md, "Mock car"; the rules of runtime/src/mock_world.cpp) ---------------
+    def seat_player(self, veh: MockEntity, seat: int) -> None:
+        """The player's seat as the vehicle state reports it: -1 = driver (pilot of an aircraft), else passenger."""
+        s = (2 if veh.aircraft else 1) if seat == -1 else 3
+        self.vehicle.seat_event(s, veh.handle, veh.aircraft)
+
+    def vehicle_event(self, seat: str) -> None:
+        """``driver`` / ``passenger`` / ``pilot`` (a helicopter) / ``exit``: the player takes that seat in the
+        scenario's car (made at the player the first time) or helicopter, or gets out."""
+        p = self.player
+        if seat == "exit":
+            p.vehicle = 0
+            self.vehicle.seat_event(0, 0, False)
+            return
+        heli = seat == "pilot"
+        h = self.scenario_heli if heli else self.scenario_car
+        if not h or h not in self.world.entities:
+            h = self.world.spawn("vehicle", joaat("buzzard" if heli else "adder"), p.pos, p.heading)
+            self.world.entities[h].aircraft = heli
+            if heli:
+                self.scenario_heli = h
+            else:
+                self.scenario_car = h
+        v = self.world.entities[h]
+        p.vehicle = v.handle
+        p.pos = v.pos
+        self.seat_player(v, 0 if seat == "passenger" else -1)
+
+    def pause_event(self, on: bool) -> None:
+        self.vehicle.pause(on)
+
+    def set_pedal(self, value: float) -> None:
+        self.vehicle.pedal(value)
 
     def damage_player(self, amount: int) -> None:
         """Scenario event: hurt the player ped and the vehicle it is in, unless invincible."""
@@ -323,11 +427,13 @@ class MockBackend(Backend):
             e = ent(s)
             r[0] = e.vehicle if e and e.vehicle in w.entities else 0
 
-        def set_into_vehicle(b, s, r):
+        def set_into_vehicle(b, s, r):  # (e ped, e vehicle, int seat): -1 driver, else passenger
             p, v = ent(s, 0), ent(s, 2)
             if p and v:
                 p.vehicle = v.handle
                 p.pos = v.pos
+                if p.handle == b.player_ped:
+                    b.seat_player(v, slot_int(s[4]))
 
         # In/out Entity* ('X'): the game reads the 16-byte handle at the pointer and writes 16 zero bytes back
         # (findings/phase5/30_script_layer_evidence.md, G-084). DELETE_*: removes a script-created entity;
@@ -336,8 +442,15 @@ class MockBackend(Backend):
         def delete_entity(b, s, r):
             e = w.entities.get(read_entity_ptr(s[0]))
             if e is not None and e.script_owned:
+                was = b.player.vehicle
                 w.remove(e.handle)
+                if was and not b.player.vehicle:
+                    b.vehicle.seat_event(0, 0, False)
             write_entity_ptr(s[0], 0)
+
+        # SET_CONTROL_SHAKE ('iii>n', observed): logged (game.vibrate uses it)
+        def control_shake(b, s, r):
+            b.log("INFO", "mock", f"control shake {slot_int(s[0])} {slot_int(s[1])} ms frequency {slot_int(s[2])}")
 
         def no_longer_needed(b, s, r):
             e = w.entities.get(read_entity_ptr(s[0]))
@@ -425,14 +538,26 @@ class MockBackend(Backend):
         # _UILOG cached objective ('T>n', 'q>n', '>n'): the text object is read the game's way (read_script_text);
         # SET keeps at most 511 bytes (the game copies 0x200 bytes with the NUL to +0x130); PRINT shows the text
         # only when it is not empty and records (now, text, ms); CLEAR empties it.
+        # PRINT sets the display flag and time (a negative time: no timeout, a mock assumption); the time runs
+        # out after that many game ms. SET while the objective is displayed re-shows it with 7500 ms (findings
+        # 35 §5). _UILOG_IS_CACHED_OBJECTIVE_DISPLAYED: flag set, time left and text not empty (findings 38 §3.1).
         def objective_set(b, s, r):
             text = read_script_text(s[0]) or ""
+            shown = w.objective_displayed(b.clock_ms)
             w.objective_text = text.encode("utf-8")[:511].decode("utf-8", "ignore")
+            if shown:
+                w.objective_until = b.clock_ms + OBJECTIVE_RESHOW_MS
 
         def objective_print(b, s, r):
             if w.objective_text:
-                w.objectives_shown.append((b.clock_ms, w.objective_text, slot_int(s[0])))
-                b.log("INFO", "mock", f"objective shown: {w.objective_text} ({slot_int(s[0])} ms)")
+                ms = slot_int(s[0])
+                w.objective_flag = True
+                w.objective_until = b.clock_ms + ms if ms >= 0 else None
+                w.objectives_shown.append((b.clock_ms, w.objective_text, ms))
+                b.log("INFO", "mock", f"objective shown: {w.objective_text} ({ms} ms)")
+
+        def objective_displayed(b, s, r):
+            r[0] = 1 if w.objective_displayed(b.clock_ms) else 0
 
         def busyspinner_text(b, s, r):  # _BUSYSPINNER_SET_TEXT ('S>n'): the String read the game's way
             b.log("INFO", "mock", f"busyspinner: {read_script_string(s[0])}")
@@ -441,6 +566,107 @@ class MockBackend(Backend):
             if w.objective_text:
                 b.log("INFO", "mock", "objective cleared")
             w.objective_text = ""
+            w.objective_flag = False
+
+        # Script entity registry (_GET_REGISTERED_*, 'u>e' / 'u>i' / 'u>h'): MOCK_REGISTRY ids only, and only for a
+        # lookup of the id's type (the game's typed builder returns a null handle otherwise). The ped lookup also
+        # takes a perschar id and returns its ped, as the game's does.
+        def registered(*tags):
+            def fn(b, s, r):
+                i = s[0] & 0xFFFFFFFF
+                rec = MOCK_REGISTRY.get(i)
+                r[0], r[1] = (w.registered_entity(i), 0) if rec and rec[0] in tags else (0, 0)
+            return fn
+
+        def registered_perschar(b, s, r):
+            i = s[0] & 0xFFFFFFFF
+            rec = MOCK_REGISTRY.get(i)
+            r[0], r[1] = (MOCK_PERSCHAR_LO | i, MOCK_PERSCHAR_HI) if rec and rec[0] == "perschar" else (0, 0)
+
+        def registered_volume(b, s, r):
+            rec = MOCK_REGISTRY.get(s[0] & 0xFFFFFFFF)
+            r[0] = rec[1] if rec and rec[0] == "volume" else 0xFFFFFFFF  # -1: no volume
+
+        # 2D draw builder (_DRAW_RECT 'ifffffiiii>n', _DRAW_SPRITE_WITH_UV 'qqfffffiiiiffff>n'): colours clamped to
+        # 0..255 as the builder does; one "draw rect ..." / "draw sprite ..." log line whenever the item differs
+        # from the last one of its kind logged (a mod draws every tick).
+        def chan(slot: int) -> int:
+            return min(max(slot_int(slot), 0), 255)
+
+        def draw_line(b, kind: str, line: str) -> None:
+            if w.draw_last.get(kind) != line:
+                w.draw_last[kind] = line
+                b.log("INFO", "mock", line)
+
+        def draw_rect(b, s, r):
+            x, y, wd, ht, hd = (slot_float(v) for v in s[1:6])
+            draw_line(b, "rect", f"draw rect {x:.3f} {y:.3f} {wd:.3f} {ht:.3f} heading {hd:.1f} "
+                                 f"rgba {chan(s[6])} {chan(s[7])} {chan(s[8])} {chan(s[9])} p0 {slot_int(s[0])}")
+
+        def draw_sprite(b, s, r):
+            x, y, wd, ht, hd = (slot_float(v) for v in s[2:7])
+            u1, v1, u2, v2 = (slot_float(v) for v in s[11:15])
+            draw_line(b, "sprite", f"draw sprite 0x{s[0]:x} 0x{s[1]:x} {x:.3f} {y:.3f} {wd:.3f} {ht:.3f} "
+                                   f"heading {hd:.1f} rgba {chan(s[7])} {chan(s[8])} {chan(s[9])} {chan(s[10])} "
+                                   f"uv {u1:.3f} {v1:.3f} {u2:.3f} {v2:.3f}")
+
+        # SET_PLAYER_WANTED_LEVEL ('ei>n'): the player ped only (G-090 resolver); level <= 0 clears; the max is
+        # not applied (not established for the game).
+        def set_wanted_level(b, s, r):
+            if is_player_ped(b, s):
+                w.wanted_level = max(slot_int(s[2]), 0)
+
+        # _SET_PED_BLACKBOARD_HASH ('euui>n'): stored per (ped, variable) for an existing ped, and logged.
+        def blackboard_hash(b, s, r):
+            e = ent(s)
+            if e and e.kind == "ped":
+                var, val, timer = s[2] & 0xFFFFFFFF, s[3] & 0xFFFFFFFF, slot_int(s[4])
+                w.blackboard[(e.handle, var)] = (val, timer)
+                b.log("INFO", "mock", f"blackboard hash on 0x{e.handle:x}: 0x{var:08x} = 0x{val:08x} "
+                                      f"(remove timer {timer})")
+
+        # DECOR_REGISTER ('ui>n') records the type; DECOR_SET_STRING ('euu>b') stores the value and returns true
+        # only for an existing entity and a decorator registered with type 4 (the handler's type check, findings
+        # 38 §2.2; that the registered type is the checked field is a mock assumption).
+        def decor_register(b, s, r):
+            w.decor_types[s[0] & 0xFFFFFFFF] = slot_int(s[1])
+
+        def decor_set_string(b, s, r):
+            e = ent(s)
+            name, val = s[2] & 0xFFFFFFFF, s[3] & 0xFFFFFFFF
+            if e and w.decor_types.get(name) == 4:
+                w.decors[(e.handle, name)] = val
+                b.log("INFO", "mock", f"decor string on 0x{e.handle:x}: 0x{name:08x} = 0x{val:08x}")
+                r[0] = 1
+            else:
+                r[0] = 0
+
+        # TASK_REACT ('eewuffi>n'): logged for an existing ped.
+        def task_react(b, s, r):
+            e = ent(s)
+            if e and e.kind == "ped":
+                p = slots_vec3(s, 4)
+                b.log("INFO", "mock", f"task react 0x{e.handle:x}: to 0x{s[2]:x} at {p.x:.1f} {p.y:.1f} {p.z:.1f} "
+                                      f"reaction 0x{s[6] & 0xFFFFFFFF:08x} p6 {slot_float(s[7]):.2f} "
+                                      f"p7 {slot_float(s[8]):.2f} p8 {slot_int(s[9])}")
+
+        # ADD_RELATIONSHIP_GROUP ('uI>b'): name 0 -> false; otherwise the group hash written back is the name
+        # (a mock assumption) and the result is true. REMOVE_RELATIONSHIP_GROUP ('u>n') drops it. Both log.
+        def add_relationship_group(b, s, r):
+            name = s[0] & 0xFFFFFFFF
+            if not name:
+                r[0] = 0
+                return
+            w.relationship_groups.add(name)
+            write_int_out(s[1], name)
+            b.log("INFO", "mock", f"relationship group added 0x{name:08x}")
+            r[0] = 1
+
+        def remove_relationship_group(b, s, r):
+            name = s[0] & 0xFFFFFFFF
+            if name in w.relationship_groups:
+                w.relationship_groups.discard(name)
+                b.log("INFO", "mock", f"relationship group removed 0x{name:08x}")
 
         def set_max_wanted(b, s, r):
             w.max_wanted_level = slot_int(s[0])
@@ -526,6 +752,26 @@ class MockBackend(Backend):
             0xE9990552DEC71600: objective_print,    # _UILOG_PRINT_CACHED_OBJECTIVE ('q>n')
             0xDFF0D417277B41F8: objective_clear,    # _UILOG_CLEAR_CACHED_OBJECTIVE ('>n')
             0x7F78CD75CC4539E4: busyspinner_text,   # _BUSYSPINNER_SET_TEXT ('S>n')
+            0xB6969AE552C6E537: objective_displayed,  # _UILOG_IS_CACHED_OBJECTIVE_DISPLAYED ('>b')
+            0x4CF27CB4CA538E0D: registered("ped", "perschar"),  # _GET_REGISTERED_PED
+            0x756CD37D14B03371: registered("vehicle"),           # _GET_REGISTERED_VEHICLE
+            0x58B552E6A5652281: registered("train"),             # _GET_REGISTERED_TRAIN
+            0x1660AC5AAF47CE2E: registered("prop"),              # _GET_REGISTERED_PROP
+            0x29454F052443C9EB: registered("pickup"),            # _GET_REGISTERED_PICKUP
+            0xD4DC75D4B87334BA: registered("weaponpickup"),      # _GET_REGISTERED_WEAPON_PICKUP
+            0x5E355622C5AF21D1: registered("perschar"),          # _GET_REGISTERED_PERSCHAR_PED
+            0xBD3BAFF6D642EFC4: registered_perschar,             # _GET_REGISTERED_PERSCHAR
+            0xD9711FCEA997E8F7: registered_volume,               # _GET_REGISTERED_VOLUME
+            0x2A73138A3AA3F3CC: draw_rect,                       # _DRAW_RECT
+            0x5D318F9A72B2464F: draw_sprite,                     # _DRAW_SPRITE_WITH_UV
+            0x48B3886C1358D0D5: control_shake,                   # SET_CONTROL_SHAKE
+            0xC827D3A0773681A1: set_wanted_level,                # SET_PLAYER_WANTED_LEVEL
+            0xA762C9D6CF165E0D: blackboard_hash,                 # _SET_PED_BLACKBOARD_HASH
+            0x0B253D644E3C36B3: decor_register,                  # DECOR_REGISTER
+            0x0671C1A3FF7AFDFC: decor_set_string,                # DECOR_SET_STRING
+            0xC4C32C31920E1B70: task_react,                      # TASK_REACT
+            0x387E306529592436: add_relationship_group,          # ADD_RELATIONSHIP_GROUP
+            0xB6BA2444AB393DA2: remove_relationship_group,       # REMOVE_RELATIONSHIP_GROUP
         }.items():
             self.register(h, fn)
 

@@ -9,6 +9,7 @@
 #include "ui_logic.hpp"
 
 #include "hook.hpp"
+#include "../../src/ui_draw_check.h"
 
 #include <windows.h>
 #include <d3d12.h>
@@ -19,14 +20,17 @@
 #include "backends/imgui_impl_dx12.h"
 #include "backends/imgui_impl_win32.h"
 
+#include <algorithm>
 #include <atomic>
 #include <cfloat>
 #include <climits>
+#include <cmath>
 #include <cstdarg>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <cwchar>
+#include <memory>
 #include <vector>
 
 extern IMGUI_IMPL_API LRESULT ImGui_ImplWin32_WndProcHandler(HWND hWnd, UINT msg, WPARAM wParam, LPARAM lParam);
@@ -107,7 +111,9 @@ struct Entry {
     void* owner = nullptr;
     bool active = true;
     std::uint32_t errors = 0;
+    std::uint32_t draw_logs = 0;        // drawing problems logged (rejections, clip repairs): at most kDrawLogs
 };
+constexpr std::uint32_t kDrawLogs = 5;
 std::vector<Entry> g_entries;
 g6_ui_id g_next_id = 1;
 int g_dispatching = 0;                  // > 0 while callbacks run (entries are only marked inactive then)
@@ -118,6 +124,45 @@ void sweep_entries() noexcept {
         if (!g_entries[i].active) g_entries.erase(g_entries.begin() + static_cast<std::ptrdiff_t>(i));
         else ++i;
 }
+
+// ------------------------------------------------------------------ HUD drawing state (g6_ui_draw_api)
+// Touched only on the render thread under g_lock while callbacks run, except the snapshots behind g_snap_lock
+// (font metrics and viewport), which text_size/viewport read from any thread.
+struct DrawBudget {
+    const void* key = nullptr;          // the plugin (owner) or, without one, the frame entry
+    std::uint32_t vtx = 0, calls = 0;
+    bool over = false;
+};
+std::vector<DrawBudget> g_budgets;      // this frame's, cleared by draw_frame
+const void* g_budget_logged[64] = {};   // plugins whose budget overrun was logged (once each)
+struct DrawCtx {
+    bool live = false;                  // a frame callback runs (draw calls allowed)
+    std::size_t budget = 0;             // index into g_budgets
+    std::uint32_t layer = G6_UI_LAYER_BACKGROUND;
+    std::uint8_t clips[G6_UI_DRAW_MAX_CLIP_DEPTH] = {};   // layer of each clip rect this callback pushed
+    std::uint32_t nclips = 0;
+    bool rejected_logged = false;
+    g6_ui_id id = 0;
+    char name[64] = {};
+};
+DrawCtx g_dc;
+std::atomic<bool> g_draw_outside_logged{ false };
+std::atomic<std::uint64_t> s_draw_calls{ 0 }, s_draw_rejected{ 0 }, s_draw_over_budget{ 0 }, s_draw_outside{ 0 }, s_draw_clip_repairs{ 0 };
+
+struct FontMetrics {                    // what ImFont::CalcTextSizeA reads, copied once the atlas is built
+    std::vector<float> advance;         // ImFont::IndexAdvanceX
+    float fallback = 0.f, font_size = 0.f, default_size = 0.f;
+    const void* font = nullptr;
+};
+struct ViewSnap {
+    float w = 0.f, h = 0.f, dpi = 1.f, font = 0.f;
+    std::uint64_t frame = 0;
+    bool valid = false;
+};
+g6ui_draw_lists g_last_lists{};        // test API: the layers of the last drawn frame (under g_lock)
+SRWLOCK g_snap_lock = SRWLOCK_INIT;
+std::shared_ptr<const FontMetrics> g_metrics;
+ViewSnap g_view;
 
 // ------------------------------------------------------------------ bound swap chain
 struct Bound {
@@ -147,6 +192,7 @@ ImGuiContext* g_ctx = nullptr;
 bool g_win32_backend = false;
 HWND g_win32_hwnd = nullptr;
 bool g_visible = false;
+std::atomic<bool> g_visible_pub{ false };   // g_visible for other threads (g6ui_menu_open)
 std::uint32_t g_binds = 0, g_backend_inits = 0, g_queue_source = 0, g_recoveries = 0;
 std::uint64_t g_last_draw_cmds = 0;
 std::uint64_t g_frame_no = 0;
@@ -246,6 +292,11 @@ void shutdown_imgui() noexcept {
     g_win32_hwnd = nullptr;
     ImGui::DestroyContext(g_ctx);
     g_ctx = nullptr;
+    std::shared_ptr<const FontMetrics> old;
+    AcquireSRWLockExclusive(&g_snap_lock);
+    old = std::move(g_metrics);   // text_size answers G6_E_NOT_IMPLEMENTED again until a new frame
+    g_view = ViewSnap{};
+    ReleaseSRWLockExclusive(&g_snap_lock);
 }
 
 // Restores the window procedure when nobody subclassed after us; otherwise ours stays and passes through.
@@ -474,6 +525,10 @@ int call_seh(g6_ui_frame_fn fn, const g6_ui_frame* f, void* user, DWORD* code) n
     }
 }
 
+void draw_begin_callback(const Entry& e);
+void draw_end_callback() noexcept;
+void draw_frame_start(HWND hwnd, std::uint64_t frame_no);
+
 void dispatch(const g6_ui_frame& fr, bool visible, bool gate_open) {
     ++g_dispatching;
     for (std::size_t i = 0; i < g_entries.size(); ++i) {
@@ -487,9 +542,11 @@ void dispatch(const g6_ui_frame& fr, bool visible, bool gate_open) {
         ImGuiErrorRecoveryState before;
         ImGui::ErrorRecoveryStoreState(&before);
         DWORD code = 0;
+        draw_begin_callback(g_entries[i]);
         t_in_frame = 1;
         const int ok = call_seh(fn, &fr, user, &code);
         t_in_frame = 0;
+        draw_end_callback();
         s_callbacks.fetch_add(1);
         ImGuiErrorRecoveryState after;
         ImGui::ErrorRecoveryStoreState(&after);
@@ -596,10 +653,28 @@ void draw_frame(IDXGISwapChain3* sc3) {
                      : 0.f;
     fr.frame = g_frame_no++;
     g_last_frame_qpc = now;
+    draw_frame_start(g_b.hwnd, fr.frame);
     dispatch(fr, visible, gate_open);
     if (visible) status_window(gate_open, why);
+    ImDrawList* const layers[2] = { ImGui::GetBackgroundDrawList(), ImGui::GetForegroundDrawList() };
     ImGui::Render();
     ImDrawData* dd = ImGui::GetDrawData();
+    g_last_lists.size = sizeof g_last_lists;
+    g_last_lists.valid = 1;
+    for (int k = 0; k < 2; ++k) {
+        g6ui_draw_list_info& li = g_last_lists.layer[k];
+        li = g6ui_draw_list_info{};
+        li.vtx_count = static_cast<std::uint32_t>(layers[k]->VtxBuffer.Size);
+        li.idx_count = static_cast<std::uint32_t>(layers[k]->IdxBuffer.Size);
+        for (const ImDrawCmd& c : layers[k]->CmdBuffer) {
+            if (c.ElemCount == 0) continue;
+            ++li.cmd_count;
+            if (li.nclips < 16) {
+                float* r = li.clip[li.nclips++];
+                r[0] = c.ClipRect.x; r[1] = c.ClipRect.y; r[2] = c.ClipRect.z; r[3] = c.ClipRect.w;
+            }
+        }
+    }
     std::uint64_t cmds = 0;
     for (int i = 0; i < dd->CmdListsCount; ++i) cmds += static_cast<std::uint64_t>(dd->CmdLists[i]->CmdBuffer.Size);
     g_last_draw_cmds = cmds;
@@ -774,6 +849,7 @@ LRESULT CALLBACK ui_wndproc(HWND h, UINT m, WPARAM w, LPARAM l) {
         Guard lk;
         if (!g_active.load()) return forward();
         act = lg::decide(g_visible, cls);
+        g_visible_pub.store(g_visible, std::memory_order_relaxed);
         if (act.toggled) logf(0, "menu %s", g_visible ? "shown" : "hidden");
         if (g_ctx && g_win32_backend && h == g_win32_hwnd) {
             ImGui::SetCurrentContext(g_ctx);
@@ -1057,12 +1133,370 @@ void G6_CALL w_plot_lines(const char* label, const float* values, int32_t count,
     ImGui::PlotLines(label, values, count, 0, overlay, smin, smax, ImVec2(wd, ht));
 }
 
+// ------------------------------------------------------------------ HUD drawing (g6_ui_draw_api, UI ABI 1.1)
+// Validation: ui_draw_check.h (the same rules as the mock and the retained parser). Accounting per plugin and frame
+// (g_budgets); clip rects pushed by a callback are popped by the overlay when the callback leaves them.
+
+// Text size as ImFont::CalcTextSizeA computes it (no wrap), from a copy of the font's advances: valid on any thread.
+void measure_text(const FontMetrics& m, float size, const char* s, const char* e, float* out_w, float* out_h) noexcept {
+    const float scale = m.font_size > 0.f ? size / m.font_size : 1.f;
+    float w = 0.f, h = 0.f, line = 0.f;
+    while (s < e) {
+        unsigned int c = static_cast<unsigned char>(*s);
+        if (c < 0x80) ++s;
+        else s += ImTextCharFromUtf8(&c, s, e);
+        if (c == '\n') { w = std::max(w, line); h += size; line = 0.f; continue; }
+        if (c == '\r') continue;
+        line += (c < m.advance.size() ? m.advance[c] : m.fallback) * scale;
+    }
+    w = std::max(w, line);
+    if (line > 0.f || h == 0.f) h += size;
+    *out_w = w;
+    *out_h = h;
+}
+
+std::shared_ptr<const FontMetrics> metrics_snapshot() noexcept {
+    AcquireSRWLockShared(&g_snap_lock);
+    std::shared_ptr<const FontMetrics> m = g_metrics;
+    ReleaseSRWLockShared(&g_snap_lock);
+    return m;
+}
+
+float window_dpi_scale(HWND hwnd) noexcept {
+    using GetDpiFn = UINT(WINAPI*)(HWND);
+    static const GetDpiFn get_dpi = reinterpret_cast<GetDpiFn>(
+        reinterpret_cast<void*>(GetProcAddress(GetModuleHandleW(L"user32.dll"), "GetDpiForWindow")));
+    const UINT dpi = (get_dpi && hwnd) ? get_dpi(hwnd) : 0;
+    return dpi ? static_cast<float>(dpi) / 96.f : 1.f;
+}
+
+// Once per drawn frame, before the callbacks: budgets cleared, viewport and font metrics published.
+void draw_frame_start(HWND hwnd, std::uint64_t frame_no) {
+    g_budgets.clear();
+    ImGuiIO& io = ImGui::GetIO();
+    ImFont* font = ImGui::GetFont();
+    const float base = font ? font->FontSize * io.FontGlobalScale : 0.f;
+    std::shared_ptr<const FontMetrics> fresh;
+    if (font && io.Fonts->IsBuilt() && font->FontSize > 0.f) {
+        const std::shared_ptr<const FontMetrics> cur = metrics_snapshot();
+        if (!cur || cur->font != font || cur->default_size != base || cur->font_size != font->FontSize) {
+            try {
+                auto m = std::make_shared<FontMetrics>();
+                m->advance.assign(font->IndexAdvanceX.begin(), font->IndexAdvanceX.end());
+                m->fallback = font->FallbackAdvanceX;
+                m->font_size = font->FontSize;
+                m->default_size = base;
+                m->font = font;
+                fresh = std::move(m);
+            } catch (...) {
+                fresh.reset();   // keep the old snapshot
+            }
+        }
+    }
+    const float dpi = window_dpi_scale(hwnd);
+    std::shared_ptr<const FontMetrics> old;
+    AcquireSRWLockExclusive(&g_snap_lock);
+    if (fresh) { old = std::move(g_metrics); g_metrics = std::move(fresh); }
+    g_view.w = io.DisplaySize.x;
+    g_view.h = io.DisplaySize.y;
+    g_view.dpi = dpi;
+    g_view.font = base;
+    g_view.frame = frame_no;
+    g_view.valid = true;
+    ReleaseSRWLockExclusive(&g_snap_lock);
+}   // `old` is released here, outside the lock
+
+void draw_begin_callback(const Entry& e) {
+    g_dc = DrawCtx{};
+    const void* key = e.owner ? e.owner : reinterpret_cast<const void*>(static_cast<std::uintptr_t>(e.id) | (std::uintptr_t{ 1 } << 62));
+    std::size_t i = 0;
+    while (i < g_budgets.size() && g_budgets[i].key != key) ++i;
+    if (i == g_budgets.size()) {
+        try {
+            g_budgets.push_back(DrawBudget{ key, 0, 0, false });
+        } catch (...) {
+            return;   // g_dc.live stays false: this callback draws nothing
+        }
+    }
+    g_dc.budget = i;
+    std::snprintf(g_dc.name, sizeof g_dc.name, "%s", e.name);
+    g_dc.id = e.id;
+    g_dc.live = true;
+}
+
+// One more drawing problem of the running callback may be logged (kDrawLogs per frame entry, then silence).
+bool draw_log_allowed() noexcept {
+    for (auto& x : g_entries)
+        if (x.id == g_dc.id) return x.draw_logs++ < kDrawLogs;
+    return false;
+}
+
+ImDrawList* layer_list(std::uint32_t layer) noexcept {
+    return layer == G6_UI_LAYER_FOREGROUND ? ImGui::GetForegroundDrawList() : ImGui::GetBackgroundDrawList();
+}
+
+void draw_end_callback() noexcept {
+    if (g_dc.live && g_dc.nclips) {
+        s_draw_clip_repairs.fetch_add(1);
+        if (draw_log_allowed()) logf(2, "ui frame '%s' left %u clip rect(s) pushed; popped (drawing problems of a frame are logged %u times)",
+                                     g_dc.name, g_dc.nclips, kDrawLogs);
+        while (g_dc.nclips) layer_list(g_dc.clips[--g_dc.nclips])->PopClipRect();
+    }
+    g_dc = DrawCtx{};
+}
+
+// The gate of every draw call: inside a callback, input valid, and (budgeted calls) budget left. Returns the target
+// list or nullptr.
+ImDrawList* draw_enter(const char* fn, const char* bad, bool budgeted = true) noexcept {
+    if (!t_in_frame || !g_ctx || !g_dc.live) {
+        s_draw_outside.fetch_add(1);
+        if (!g_draw_outside_logged.exchange(true))
+            logf(2, "ui draw.%s called outside a frame callback: ignored (draw calls work only inside one; logged once)", fn);
+        return nullptr;
+    }
+    if (bad) {
+        s_draw_rejected.fetch_add(1);
+        if (!g_dc.rejected_logged) {
+            g_dc.rejected_logged = true;
+            if (draw_log_allowed())
+                logf(2, "ui frame '%s': draw.%s rejected: %s (first rejection of this frame; drawing problems of a frame are "
+                        "logged %u times)", g_dc.name, fn, bad, kDrawLogs);
+        }
+        return nullptr;
+    }
+    if (!budgeted) return layer_list(g_dc.layer);
+    DrawBudget& b = g_budgets[g_dc.budget];
+    if (b.vtx >= G6_UI_DRAW_MAX_VERTICES || b.calls >= G6_UI_DRAW_MAX_CALLS) {
+        s_draw_over_budget.fetch_add(1);
+        if (!b.over) {
+            b.over = true;
+            bool seen = false;
+            for (const void* k : g_budget_logged) seen = seen || k == b.key;
+            if (!seen) {
+                for (const void*& k : g_budget_logged) if (!k) { k = b.key; break; }
+                logf(2, "ui frame '%s': its plugin passed the drawing budget (%u vertices, %u calls per frame); the rest of "
+                        "the frame is not drawn (logged once per plugin)", g_dc.name, static_cast<unsigned>(G6_UI_DRAW_MAX_VERTICES),
+                     static_cast<unsigned>(G6_UI_DRAW_MAX_CALLS));
+            }
+        }
+        return nullptr;
+    }
+    ++b.calls;
+    return layer_list(g_dc.layer);
+}
+
+// After a call drew into `dl`: count its vertices.
+int32_t draw_leave(ImDrawList* dl, int vtx_before) noexcept {
+    const int added = dl->VtxBuffer.Size - vtx_before;
+    if (added > 0) g_budgets[g_dc.budget].vtx += static_cast<std::uint32_t>(added);
+    s_draw_calls.fetch_add(1);
+    return 1;
+}
+
+inline ImVec2 v2(float x, float y) noexcept { return ImVec2(x, y); }
+
+g6_status G6_CALL d_viewport(g6_ui_viewport* out) {
+    if (!out || out->size < sizeof(g6_ui_viewport)) return G6_E_INVALID_ARG;
+    AcquireSRWLockShared(&g_snap_lock);
+    const ViewSnap v = g_view;
+    ReleaseSRWLockShared(&g_snap_lock);
+    out->display_w = v.w;
+    out->display_h = v.h;
+    out->dpi_scale = v.valid ? v.dpi : 1.f;
+    out->font_size = v.font;
+    out->_pad = 0;
+    out->frame = v.frame;
+    return v.valid ? G6_OK : G6_E_NOT_IMPLEMENTED;
+}
+
+g6_status G6_CALL d_text_size(float size, const char* text, float* w, float* h) {
+    if (w) *w = 0.f;
+    if (h) *h = 0.f;
+    if (!w || !h || !g6dc_text_size(size)) return G6_E_INVALID_ARG;
+    const std::int32_t n = g6dc_text_len(text);
+    if (n < 0) return G6_E_INVALID_ARG;
+    const std::shared_ptr<const FontMetrics> m = metrics_snapshot();
+    if (!m) return G6_E_NOT_IMPLEMENTED;
+    measure_text(*m, size == 0.f ? m->default_size : size, text, text + n, w, h);
+    return G6_OK;
+}
+
+int32_t G6_CALL d_set_layer(std::uint32_t layer) {
+    if (!draw_enter("set_layer", g6dc_check_layer(layer), false)) return 0;
+    g_dc.layer = layer;
+    return 1;
+}
+
+int32_t G6_CALL d_push_clip(float x0, float y0, float x1, float y1) {
+    const char* bad = g6dc_check_rect4(x0, y0, x1, y1);
+    if (!bad && g_dc.nclips >= G6_UI_DRAW_MAX_CLIP_DEPTH) bad = "clip rects nested deeper than 32";
+    ImDrawList* dl = draw_enter("push_clip_rect", bad);
+    if (!dl) return 0;
+    dl->PushClipRect(v2(std::min(x0, x1), std::min(y0, y1)), v2(std::max(x0, x1), std::max(y0, y1)), true);
+    g_dc.clips[g_dc.nclips++] = static_cast<std::uint8_t>(g_dc.layer);
+    s_draw_calls.fetch_add(1);
+    return 1;
+}
+
+int32_t G6_CALL d_pop_clip(void) {
+    ImDrawList* dl = draw_enter("pop_clip_rect", (g_dc.live && g_dc.nclips == 0) ? "no clip rect of this callback is pushed" : nullptr, false);
+    if (!dl) return 0;
+    layer_list(g_dc.clips[--g_dc.nclips])->PopClipRect();
+    s_draw_calls.fetch_add(1);
+    return 1;
+}
+
+int32_t G6_CALL d_line(float x0, float y0, float x1, float y1, std::uint32_t col, float t) {
+    ImDrawList* dl = draw_enter("line", g6dc_check_line(x0, y0, x1, y1, t));
+    if (!dl) return 0;
+    const int before = dl->VtxBuffer.Size;
+    dl->AddLine(v2(x0, y0), v2(x1, y1), col, t);
+    return draw_leave(dl, before);
+}
+
+int32_t G6_CALL d_polyline(const g6_ui_vec2* p, int32_t n, std::uint32_t col, float t, std::uint32_t flags) {
+    ImDrawList* dl = draw_enter("polyline", g6dc_check_polyline(p, n, t, flags));
+    if (!dl) return 0;
+    static_assert(sizeof(g6_ui_vec2) == sizeof(ImVec2), "g6_ui_vec2 is laid out as ImVec2");
+    const int before = dl->VtxBuffer.Size;
+    dl->AddPolyline(reinterpret_cast<const ImVec2*>(p), n, col, (flags & G6_UI_POLYLINE_CLOSED) ? ImDrawFlags_Closed : ImDrawFlags_None, t);
+    return draw_leave(dl, before);
+}
+
+int32_t G6_CALL d_convex(const g6_ui_vec2* p, int32_t n, std::uint32_t col) {
+    ImDrawList* dl = draw_enter("convex_poly_filled", g6dc_check_points(p, n, 3));
+    if (!dl) return 0;
+    const int before = dl->VtxBuffer.Size;
+    dl->AddConvexPolyFilled(reinterpret_cast<const ImVec2*>(p), n, col);
+    return draw_leave(dl, before);
+}
+
+int32_t G6_CALL d_circle(float cx, float cy, float r, std::uint32_t col, int32_t seg, float t) {
+    const char* bad = g6dc_check_circle(cx, cy, r, seg);
+    if (!bad && !g6dc_thickness(t)) bad = "thickness not in (0, 256]";
+    ImDrawList* dl = draw_enter("circle", bad);
+    if (!dl) return 0;
+    const int before = dl->VtxBuffer.Size;
+    dl->AddCircle(v2(cx, cy), r, col, seg, t);
+    return draw_leave(dl, before);
+}
+
+int32_t G6_CALL d_circle_filled(float cx, float cy, float r, std::uint32_t col, int32_t seg) {
+    ImDrawList* dl = draw_enter("circle_filled", g6dc_check_circle(cx, cy, r, seg));
+    if (!dl) return 0;
+    const int before = dl->VtxBuffer.Size;
+    dl->AddCircleFilled(v2(cx, cy), r, col, seg);
+    return draw_leave(dl, before);
+}
+
+// Segments of an arc of `span` radians at radius r: the explicit count scaled to the span, or ImGui's automatic one.
+int arc_segments(const ImDrawList* dl, float r, float span, int32_t seg) noexcept {
+    const float frac = std::fabs(span) / 6.28318530717958647692f;
+    const int full = seg > 0 ? seg : dl->_CalcCircleAutoSegmentCount(r);
+    const int n = static_cast<int>(std::ceil(static_cast<float>(full) * frac));
+    return std::clamp(n, 1, G6_UI_DRAW_MAX_SEGMENTS);
+}
+
+int32_t G6_CALL d_arc(float cx, float cy, float r, float a0, float a1, std::uint32_t col, int32_t seg, float t) {
+    const char* bad = g6dc_check_arc(cx, cy, r, a0, a1, seg);
+    if (!bad && !g6dc_thickness(t)) bad = "thickness not in (0, 256]";
+    ImDrawList* dl = draw_enter("arc", bad);
+    if (!dl) return 0;
+    a1 = g6dc_clamp_span(a0, a1);
+    const int before = dl->VtxBuffer.Size;
+    if (r > 0.f && a1 != a0) {
+        dl->PathArcTo(v2(cx, cy), r, a0, a1, arc_segments(dl, r, a1 - a0, seg));
+        dl->PathStroke(col, ImDrawFlags_None, t);
+    }
+    return draw_leave(dl, before);
+}
+
+int32_t G6_CALL d_ring(float cx, float cy, float ri, float ro, float a0, float a1, std::uint32_t col, int32_t seg) {
+    ImDrawList* dl = draw_enter("ring_filled", g6dc_check_ring(cx, cy, ri, ro, a0, a1, seg));
+    if (!dl) return 0;
+    a1 = g6dc_clamp_span(a0, a1);
+    const int before = dl->VtxBuffer.Size;
+    if (ro > 0.f && a1 != a0) {
+        // A full ring touches itself: draw it as two halves. Each piece is a simple polygon (outer arc out, inner
+        // arc back, or the centre for a pie), filled by ImGui's concave filler.
+        const int pieces = std::fabs(a1 - a0) > 6.28318530717958647692f - 1e-4f ? 2 : 1;
+        const int n = std::max(1, arc_segments(dl, ro, a1 - a0, seg) / pieces);
+        for (int k = 0; k < pieces; ++k) {
+            const float b0 = a0 + (a1 - a0) * static_cast<float>(k) / static_cast<float>(pieces);
+            const float b1 = a0 + (a1 - a0) * static_cast<float>(k + 1) / static_cast<float>(pieces);
+            dl->PathClear();
+            dl->PathArcTo(v2(cx, cy), ro, b0, b1, n);
+            if (ri > 0.f) dl->PathArcTo(v2(cx, cy), ri, b1, b0, n);
+            else dl->PathLineTo(v2(cx, cy));
+            dl->PathFillConcave(col);
+        }
+    }
+    return draw_leave(dl, before);
+}
+
+int32_t G6_CALL d_rect(float x0, float y0, float x1, float y1, std::uint32_t col, float rounding, float t) {
+    const char* bad = g6dc_check_rect(x0, y0, x1, y1, rounding);
+    if (!bad && !g6dc_thickness(t)) bad = "thickness not in (0, 256]";
+    ImDrawList* dl = draw_enter("rect", bad);
+    if (!dl) return 0;
+    const int before = dl->VtxBuffer.Size;
+    dl->AddRect(v2(std::min(x0, x1), std::min(y0, y1)), v2(std::max(x0, x1), std::max(y0, y1)), col, rounding, ImDrawFlags_None, t);
+    return draw_leave(dl, before);
+}
+
+int32_t G6_CALL d_rect_filled(float x0, float y0, float x1, float y1, std::uint32_t col, float rounding) {
+    ImDrawList* dl = draw_enter("rect_filled", g6dc_check_rect(x0, y0, x1, y1, rounding));
+    if (!dl) return 0;
+    const int before = dl->VtxBuffer.Size;
+    dl->AddRectFilled(v2(std::min(x0, x1), std::min(y0, y1)), v2(std::max(x0, x1), std::max(y0, y1)), col, rounding);
+    return draw_leave(dl, before);
+}
+
+int32_t G6_CALL d_text(float x, float y, float size, std::uint32_t col, std::uint32_t align, const char* text) {
+    ImDrawList* dl = draw_enter("text", g6dc_check_text(x, y, size, align, text));
+    if (!dl) return 0;
+    const std::shared_ptr<const FontMetrics> m = metrics_snapshot();
+    ImFont* font = ImGui::GetFont();
+    const int before = dl->VtxBuffer.Size;
+    if (m && font) {
+        const float sz = size == 0.f ? m->default_size : size;
+        const char* const end = text + std::strlen(text);
+        float tw = 0.f, th = 0.f;
+        measure_text(*m, sz, text, end, &tw, &th);
+        float ty = y;
+        if (align & G6_UI_ALIGN_MIDDLE) ty -= th * 0.5f;
+        else if (align & G6_UI_ALIGN_BOTTOM) ty -= th;
+        for (const char* line = text;;) {
+            const char* nl = static_cast<const char*>(std::memchr(line, '\n', static_cast<std::size_t>(end - line)));
+            const char* le = nl ? nl : end;
+            float lw = 0.f, lh = 0.f;
+            measure_text(*m, sz, line, le, &lw, &lh);
+            float tx = x;
+            if ((align & 0x3u) == G6_UI_ALIGN_CENTER) tx -= lw * 0.5f;
+            else if ((align & 0x3u) == G6_UI_ALIGN_RIGHT) tx -= lw;
+            if (le > line) dl->AddText(font, sz, v2(tx, ty), col, line, le);
+            ty += sz;
+            if (!nl) break;
+            line = nl + 1;
+        }
+    }
+    return draw_leave(dl, before);
+}
+
+const g6_ui_draw_api g_draw = {
+    sizeof(g6_ui_draw_api), G6_UI_ABI_MAJOR, G6_UI_ABI_MINOR,
+    d_viewport, d_text_size, d_set_layer, d_push_clip, d_pop_clip, d_line, d_polyline, d_convex, d_circle, d_circle_filled,
+    d_arc, d_ring, d_rect, d_rect_filled, d_text,
+};
+const g6_ui_draw_api* G6_CALL api_draw(void) { return &g_draw; }
+
 const g6_ui_api g_api = {
     sizeof(g6_ui_api), G6_UI_ABI_MAJOR, G6_UI_ABI_MINOR,
     api_frame_register, api_frame_unregister, api_imgui_info,
     w_begin, w_end, w_next_pos, w_next_size, w_text, w_text_colored, w_button, w_checkbox, w_slider_int, w_slider_float,
     w_input_text, w_combo, w_separator, w_same_line, w_tree_node, w_tree_pop, w_begin_tab_bar, w_end_tab_bar,
     w_begin_tab_item, w_end_tab_item, w_color_edit, w_plot_lines,
+    api_draw,
 };
 
 // ------------------------------------------------------------------ test API
@@ -1091,6 +1525,11 @@ int t_stats(g6ui_stats* o) {
     o->bound_swapchain = g_b.sc;
     o->bound_queue = g_b.queue;
     std::snprintf(o->last_error, sizeof o->last_error, "%s", g_last_error);
+    o->draw_calls = s_draw_calls.load();
+    o->draw_rejected = s_draw_rejected.load();
+    o->draw_over_budget = s_draw_over_budget.load();
+    o->draw_outside = s_draw_outside.load();
+    o->draw_clip_repairs = s_draw_clip_repairs.load();
     return 1;
 }
 void t_request_probe(std::uint32_t x, std::uint32_t y) {
@@ -1124,8 +1563,16 @@ int t_choose_queue(const void* cands, std::uint32_t n, std::uint32_t tid, std::u
     return lg::choose_queue(static_cast<const lg::QueueCand*>(cands), n, tid, seq);
 }
 std::uint32_t t_window_flags(std::uint32_t f) { return static_cast<std::uint32_t>(window_flags(f)); }
+int t_draw_lists(g6ui_draw_lists* o) {
+    if (!o || o->size < sizeof(g6ui_draw_lists)) return 0;
+    Guard lk;
+    *o = g_last_lists;
+    o->size = sizeof *o;
+    return 1;
+}
 
-const g6ui_test_api g_test = { sizeof(g6ui_test_api), t_stats, t_request_probe, t_probe_result, t_choose_queue, t_window_flags };
+const g6ui_test_api g_test = { sizeof(g6ui_test_api), t_stats, t_request_probe, t_probe_result, t_choose_queue, t_window_flags,
+                               t_draw_lists };
 
 }  // namespace
 }  // namespace g6ui
@@ -1159,6 +1606,7 @@ G6UI_EXPORT g6_status G6_CALL g6ui_start(const g6ui_config* cfg) {
     {
         Guard lk;
         g_visible = g_cfg.start_visible != 0;
+        g_visible_pub.store(g_visible, std::memory_order_relaxed);
     }
     g_active.store(true, std::memory_order_release);
     g_published = true;
@@ -1177,6 +1625,7 @@ G6UI_EXPORT void G6_CALL g6ui_stop(void) {
         restore_wndproc();
         shutdown_imgui();
         g_visible = false;
+        g_visible_pub.store(false, std::memory_order_relaxed);
         g_queue_source = 0;
     }
     clear_cands();
@@ -1203,6 +1652,9 @@ G6UI_EXPORT void G6_CALL g6ui_unregister_owner(void* owner) {
 }
 
 G6UI_EXPORT const g6ui_test_api* G6_CALL g6ui_get_test_api(void) { return &g_test; }
+
+/* 1 while the menu is shown and has the input (the runtime's input layer gates mod input then). Any thread. */
+G6UI_EXPORT int32_t G6_CALL g6ui_menu_open(void) { return g_visible_pub.load(std::memory_order_relaxed) ? 1 : 0; }
 
 }  // extern "C"
 

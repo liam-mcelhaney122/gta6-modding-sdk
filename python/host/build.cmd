@@ -36,7 +36,11 @@ set OBJ=/Fo"%OUT%\obj\python\\" /Fd"%OUT%\obj\python\\"
 if errorlevel 1 (echo BUILD FAILED: g6_python.dll & exit /b 1)
 if not exist "%POUT%\g6_python.ini" copy /y "%HERE%g6_python.ini" "%POUT%\g6_python.ini" >nul
 
-"%CXX%" /nologo /O2 /W4 /WX /std:c11 /MT /I"%SDK%\include" /LD "%SDK%\runtime\src\mock_backend.c" %OBJ% /Fe"%TOUT%\gta6mod_mock.dll" -fuse-ld=lld
+rem The mock with mod settings: settings_core.cpp and mock_settings.cpp are C++, compiled apart and linked in.
+if not exist "%OUT%\obj\python\mocksettings" mkdir "%OUT%\obj\python\mocksettings"
+"%CXX%" /nologo /O2 /W4 /WX /std:c++20 /EHsc /MT /DWIN32_LEAN_AND_MEAN /DNOMINMAX /DUNICODE /D_UNICODE /I"%SDK%\include" /c "%SDK%\runtime\src\settings_core.cpp" "%SDK%\runtime\src\mock_settings.cpp" /Fo"%OUT%\obj\python\mocksettings\\"
+if errorlevel 1 (echo BUILD FAILED: mock settings objects & exit /b 1)
+"%CXX%" /nologo /O2 /W4 /WX /std:c11 /MT /DG6_MOCK_SETTINGS=1 /I"%SDK%\include" /LD "%SDK%\runtime\src\mock_backend.c" "%OUT%\obj\python\mocksettings\settings_core.obj" "%OUT%\obj\python\mocksettings\mock_settings.obj" %OBJ% /Fe"%TOUT%\gta6mod_mock.dll" -fuse-ld=lld
 if errorlevel 1 (echo BUILD FAILED: python_test\gta6mod_mock.dll & exit /b 1)
 "%CXX%" %FLAGS% /I"%SDK%\include" /I"%SDK%\runtime\src" "%HERE%tests\g6_python_test.cpp" "%SDK%\runtime\src\mock_world.cpp" "%SDK%\runtime\src\ui_retained.cpp" "%TOUT%\gta6mod_mock.lib" %OBJ% /Fe"%TOUT%\g6_python_test.exe" -fuse-ld=lld
 if errorlevel 1 (echo BUILD FAILED: g6_python_test.exe & exit /b 1)

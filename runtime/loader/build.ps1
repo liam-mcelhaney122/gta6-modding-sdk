@@ -48,6 +48,7 @@ if ($Test) {
     if ($Dump) { $env:G6_DUMP = $Dump }
     $b = "$here\build"
     Invoke-Step "loader_selftest" "$b\loader_selftest.exe" @("$b\gta6mod_runtime.dll")
+    Invoke-Step "vehicle_state_test" "$b\vehicle_state_test.exe" @()
     Invoke-Step "inject_test" "$b\inject_test\inject_test.exe" @("$b\g6inject.exe")
     Invoke-Step "g6probe_test" "$b\probe_test\g6probe_test.exe" @()
     Invoke-Step "probe_mock_test" "$b\probe_test\probe_mock_test.exe" @("$b\probe_test\gta6mod_mock.dll", "$b\probe\g6probe.dll",

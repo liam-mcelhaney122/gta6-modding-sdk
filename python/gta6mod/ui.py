@@ -33,6 +33,11 @@ Rules (the same in every language, sdk/include/gta6mod/gta6mod.h "UI layer"):
 * A frame function that raises is logged; after 10 failures in a row it is removed. The stop event (host
   unload, ``script.shutdown()``) removes every frame.
 
+HUDs: ``@ui.hud("name")`` registers an always-on frame function (``on_frame(..., always=True)``) and
+``ui.draw`` (gta6mod/ui_draw.py) draws shapes and text in screen pixels from any frame function: lines,
+polylines, convex polygons, circles, arcs, ring sectors, rects, aligned text, clip rects, two layers
+(sdk/docs/ui_draw.md).
+
 Backends: this module only calls ``runtime.current().backend.ui`` (``runtime/ui_backend.py``): ``MockUi``
 offline (records calls; ``scenario.drive`` draws a frame after every tick), ``CAbiUi`` over a runtime DLL,
 ``EmbeddedUi`` in game. Frames and deferred work belong to the scheduler that was current when the frame was
@@ -47,15 +52,16 @@ from typing import Callable, Iterable, Sequence
 
 from . import runtime as _rt
 from . import script as _script
+from . import ui_draw as draw
 from .runtime.ui_backend import (FRAME_ALWAYS, WINDOW_AUTO_RESIZE, WINDOW_NO_BACKGROUND, WINDOW_NO_COLLAPSE,
                                  WINDOW_NO_INPUTS, WINDOW_NO_MOVE, WINDOW_NO_RESIZE, WINDOW_NO_TITLE_BAR, Frame)
 
 __all__ = [
-    "Frame", "on_frame", "remove", "available", "defer",
+    "Frame", "on_frame", "hud", "draw", "remove", "available", "defer",
     "window", "begin_window", "end_window", "set_next_window_pos", "set_next_window_size",
     "text", "text_colored", "button", "checkbox", "slider_int", "slider_float", "input_text", "combo",
     "separator", "same_line", "tree", "tree_node", "tree_pop", "tab_bar", "tab", "begin_tab_bar", "end_tab_bar",
-    "begin_tab_item", "end_tab_item", "color_edit", "plot_lines", "objective", "clear_objective",
+    "begin_tab_item", "end_tab_item", "color_edit", "plot_lines", "objective", "clear_objective", "objective_displayed",
 ]
 
 MAX_ERRORS = 10  # a frame function that fails this often in a row is removed
@@ -160,6 +166,12 @@ def on_frame(name: str, fn: Callable[[Frame], None] | None = None, *, always: bo
         register(f)
         return f
     return deco
+
+
+def hud(name: str, fn: Callable[[Frame], None] | None = None):
+    """``on_frame(name, fn, always=True)``: a frame function drawn also while the menu is hidden (it gets no
+    input). Use ``ui.draw`` in it; widgets work too. Decorator or direct call, as ``on_frame``."""
+    return on_frame(name, fn, always=True)
 
 
 def _forget_other_backends(backend) -> None:
@@ -483,3 +495,15 @@ def clear_objective() -> None:
     from . import natives as N  # noqa: N812
     _objective_last[0] = next(_objective_seq)
     N.UILOG._UILOG_CLEAR_CACHED_OBJECTIVE()
+
+
+def objective_displayed() -> bool:
+    """``_UILOG_IS_CACHED_OBJECTIVE_DISPLAYED`` (medium, findings/phase5/38 §3.1): True while the objective
+    manager's display flag (+0x535) is set and its cached text (+0x130) is not empty. PRINT sets the flag and the
+    display time (+0x530); the manager's per-frame tick counts that time down by the frame time and clears the
+    flag at zero; CLEAR empties the text and clears the flag. So it turns False when the time shown by
+    ``objective`` runs out even before ``objective``'s own CLEAR. Whether the text is actually drawn while it is
+    True is not established (G-087). A native: call it from a script tick, not a frame function. Unverified live.
+    """
+    from . import natives as N  # noqa: N812
+    return N.UILOG._UILOG_IS_CACHED_OBJECTIVE_DISPLAYED()

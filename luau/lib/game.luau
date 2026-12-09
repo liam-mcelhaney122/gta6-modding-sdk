@@ -6,6 +6,7 @@
 --   local god = m.toggle(game.Control.DETONATE)
 --   god.onEnable(function() game.player.ped():setInvincible(true) end)
 --   m.every(250, function() ... end, god)
+--   local menu = m.menu("Trainer")   -- a game-drawn menu (@gta6/menu): menu.begin() ... menu.endMenu() in m.loop
 --
 -- Helpers call natives through @gta6/names only, so status checks and marshalling are the raw
 -- wrappers' own. Helpers that wait (models.request, Vehicle.spawn, world.findGround) block the calling
@@ -16,6 +17,11 @@ local native = require("@gta6/native")
 local names = require("@gta6/names")
 local controlsData = require("@gta6/controls")
 local hotkeysLib = require("@gta6/hotkeys")
+local actionsLib = require("@gta6/actions")
+local input = require("@gta6/input")
+local vehicleLib = require("@gta6/vehicle")
+local drivetrainLib = require("@gta6/drivetrain")
+local menuLib = require("@gta6/menu")
 
 local game = {}
 game.names = names
@@ -36,6 +42,18 @@ end
 
 function game.joaat(s: string): number
 	return native.joaat(s)
+end
+
+-- A 32-bit Hash argument from a name or a number: a string is hashed like GET_HASH_KEY (joaat, ASCII lower-cased
+-- first), a number is taken as the hash itself (mod 2^32). Helpers use it for the parameters re-db types Hash from
+-- handler or script evidence (findings/phase5/34, 36, 38). Pass the number when a key is case-sensitive or not a name.
+function game.hashOf(value: string | number): number
+	if typeof(value) == "string" then
+		return native.joaat(value)
+	elseif typeof(value) == "number" then
+		return value % 4294967296
+	end
+	error("expected a name (string) or a hash (number), got " .. typeof(value), 2)
 end
 
 -- ------------------------------------------------------------------ entities
@@ -174,6 +192,24 @@ end
 function Ped:putInto(vehicle, seat: number?)
 	names.ped.setIntoVehicle(self.handle, vehicle.handle, seat or game.SEAT_DRIVER)
 end
+-- _SET_PED_BLACKBOARD_HASH: set the ped blackboard variable `variable` to the hash `value` (each a name or a
+-- number, see game.hashOf). removeTimer is passed unchanged; its unit and special values are not established.
+-- Evidence: same handler code as _SET_PED_BLACKBOARD_INT (core 0x144be2090, key tagged with bit 33);
+-- variableName compare-proven (findings/phase5/34), value a hash by script evidence (findings/phase5/38 §2.2).
+-- No getter: whether _GET_PED_BLACKBOARD_HASH reads this back is not established (findings/phase5/36 §3).
+-- Unverified live.
+function Ped:setBlackboardHash(variable: string | number, value: string | number, removeTimer: number)
+	names.ped.setBlackboardHash(self.handle, game.hashOf(variable), game.hashOf(value), removeTimer)
+end
+-- TASK_REACT: give this ped the react task toward reactingTo (an entity, or nil for a null handle) at coords, with
+-- the reaction `reaction` (a name or a number). Evidence: the handler builds a task (vtable 0x1464089a0) and copies
+-- the reaction key into it (findings/phase5/36 §3); the key is a hash by script evidence, shared with TASK_COWER
+-- and the emotional-preset natives (findings/phase5/38 §2.2). p6, p7 (floats) and p8 (int) are passed unchanged;
+-- their meaning, and the reactions the game accepts, are unknown. Unverified live.
+function Ped:taskReact(reactingTo, coords: vector, reaction: string | number, p6: number, p7: number, p8: number)
+	local target = if reactingTo ~= nil then reactingTo.handle else 0
+	names.task.react(self.handle, target, coords, game.hashOf(reaction), p6, p7, p8)
+end
 
 function Vehicle:repair()
 	names.vehicle.setFixed(self.handle)
@@ -190,10 +226,142 @@ end
 function Entity:release()
 	self.handle = names.entity.setAsNoLongerNeeded(self.handle)
 end
+-- DECOR_SET_STRING: store the 32-bit `value` under the decorator `name` on this entity (each a name or a number,
+-- see game.hashOf); returns the native's BOOL. propertyName is compare-proven (findings/phase5/34); value is a hash
+-- by script evidence, stored at decorator entry +0x18 only after the handler checks that entry's type is 4
+-- (findings/phase5/38 §2.2). Which game.decor.register type makes it so is not established. Unverified live.
+function Entity:decorSetString(name: string | number, value: string | number): boolean
+	return names.decorator.decorSetString(self.handle, game.hashOf(name), game.hashOf(value))
+end
 
 game.Entity = Entity
 game.Ped = Ped
 game.Vehicle = Vehicle
+
+-- ------------------------------------------------------------------ decorators
+local decor = {}
+-- DECOR_REGISTER: register the decorator `name` (a name or a number) with the int decorType, passed unchanged.
+-- propertyName is compare-proven (a hash map keyed by it, findings/phase5/34); what the type values mean in GTA VI
+-- is not established (DECOR_SET_STRING stores only into an entry of type 4). Unverified live.
+function decor.register(name: string | number, decorType: number)
+	names.decorator.decorRegister(game.hashOf(name), decorType)
+end
+game.decor = decor
+
+-- ------------------------------------------------------------------ script entity registry
+-- The GTA VI way story scripts get their peds, vehicles, props, pickups, trains, volumes and scenario points
+-- (findings/phase5/32, G-030; the _GET_REGISTERED_* natives, named at high confidence from their handler chains):
+-- a 32-bit id is resolved in the running script's scope, and a typed builder returns the member's 16-byte handle
+-- only when its type tag matches (joaat of ped, vehicle, prop, pickup, weaponpickup, train); otherwise a null
+-- handle, which these helpers return as nil. What the id is, is not established, so it is a number only (a string
+-- is refused, not hashed into a guess). Observed natives, unverified live.
+local registry = {}
+
+local function registryId(id: number): number
+	if typeof(id) ~= "number" then
+		error("registry id must be a number, got " .. typeof(id), 3)
+	end
+	return id % 4294967296
+end
+
+local function nonNull(h): any
+	return if handleIsValid(h) then h else nil
+end
+
+-- _GET_REGISTERED_PED: a member tagged ped, or the ped of a member tagged perschar.
+function registry.ped(id: number)
+	local p = Ped.new(names.unknown.getRegisteredPed(registryId(id)))
+	return if p:isValid() then p else nil
+end
+-- _GET_REGISTERED_VEHICLE: a member tagged vehicle.
+function registry.vehicle(id: number)
+	local v = Vehicle.new(names.unknown.getRegisteredVehicle(registryId(id)))
+	return if v:isValid() then v else nil
+end
+-- _GET_REGISTERED_TRAIN: a member tagged train (its results go to Vehicle parameters).
+function registry.train(id: number)
+	local v = Vehicle.new(names.unknown.getRegisteredTrain(registryId(id)))
+	return if v:isValid() then v else nil
+end
+-- _GET_REGISTERED_PROP: a member tagged prop.
+function registry.prop(id: number)
+	local e = Entity.new(names.unknown.getRegisteredProp(registryId(id)))
+	return if e:isValid() then e else nil
+end
+-- _GET_REGISTERED_PICKUP: a member tagged pickup.
+function registry.pickup(id: number)
+	local e = Entity.new(names.unknown.getRegisteredPickup(registryId(id)))
+	return if e:isValid() then e else nil
+end
+-- _GET_REGISTERED_WEAPON_PICKUP: a member tagged weaponpickup.
+function registry.weaponPickup(id: number)
+	local e = Entity.new(names.unknown.getRegisteredWeaponPickup(registryId(id)))
+	return if e:isValid() then e else nil
+end
+-- _GET_REGISTERED_PERSCHAR_PED: the ped handle of the member's perschar store entry (+0x18).
+function registry.perscharPed(id: number)
+	local p = Ped.new(names.unknown.getRegisteredPerscharPed(registryId(id)))
+	return if p:isValid() then p else nil
+end
+-- _GET_REGISTERED_PERSCHAR: the persistent-character handle (+0x8 of the perschar store entry) as the 16-byte
+-- buffer the native returned (a PersChar is not an entity, so no wrapper), or nil.
+function registry.perschar(id: number): buffer?
+	return nonNull(names.unknown.getRegisteredPerschar(registryId(id)))
+end
+-- _GET_REGISTERED_VOLUME: the 32-bit volume handle (+0x4 of the volume store entry), or nil when the game returns
+-- -1 (the store's value for no volume).
+function registry.volume(id: number): number?
+	local v = names.unknown.getRegisteredVolume(registryId(id))
+	return if v == -1 then nil else v
+end
+-- _GET_REGISTERED_SCENARIO_POINT: the member's 16-byte scenario-point handle (the 'h' code, G-099) as a buffer to
+-- pass to scenario-point natives, or nil when it is null.
+function registry.scenarioPoint(id: number): buffer?
+	return nonNull(names.unknown.getRegisteredScenarioPoint(registryId(id)))
+end
+game.registry = registry
+
+-- ------------------------------------------------------------------ 2D drawing
+-- The script draw builder 0x143c34710 (findings/phase5/34, "the script 2D draw builder"); both natives are named
+-- at MEDIUM confidence and unverified live. Observed: a centre x/y, width and height (stored as x +- w/2,
+-- y +- h/2), a float at item +0x1c, four ints clamped to 0..255 packed into one colour word, two UV pairs; items
+-- come from a per-frame buffer, so draw again every tick [inferred]. Not established: the coordinate units (GTA V:
+-- 0..1 of the screen), what the +0x1c float does (nativedb's name "heading"), and the colour order (nativedb:
+-- red, green, blue, alpha). color = { r, g, b, a? } (0..255, alpha default 255). Call from a script tick, never
+-- from an @gta6/ui frame function.
+local draw = {}
+
+local function rgba(color: { number }): (number, number, number, number)
+	local n = #color
+	if n ~= 3 and n ~= 4 then
+		error("color must be { r, g, b } or { r, g, b, a }, got " .. n .. " values", 3)
+	end
+	return color[1], color[2], color[3], if n == 4 then color[4] else 255
+end
+
+-- _DRAW_RECT (medium): a filled rectangle centred on (x, y), units 0..1 of the screen. For boxes, text, images and
+-- menus on a 1920 x 1080 canvas use @gta6/draw and @gta6/menu instead (sdk/docs/draw.md). heading: rotation in
+-- radians (the renderer feeds it to cosf/sinf), default 0. p0: the native's first int; 0..7 picks an entry of the
+-- 8-entry table 0x14ab42e40, and a non-zero entry draws a game texture by id instead of a flat colour, so the
+-- default is -1 (always a plain rectangle; findings/phase5/41_native_draw.md).
+function draw.rect(x: number, y: number, width: number, height: number, color: { number }, heading: number?, p0: number?)
+	local r, g, b, a = rgba(color)
+	names.unknown.drawRect(p0 or -1, x, y, width, height, heading or 0, r, g, b, a)
+end
+-- _DRAW_SPRITE_WITH_UV (medium): a textured rectangle centred on (x, y) with uv = { u1, v1, u2, v2 }.
+-- textureDictRaw / textureNameRaw: the native's two 64-bit arguments, passed unchanged (a Luau number holds 53
+-- bits); they go to the texture lookup 0x1444fb010, and whether they are script string objects or 64-bit keys is
+-- not established, so the SDK cannot build them from a name yet. color and heading as for draw.rect.
+function draw.spriteWithUv(textureDictRaw: number, textureNameRaw: number, x: number, y: number, width: number,
+	height: number, color: { number }, uv: { number }, heading: number?)
+	local r, g, b, a = rgba(color)
+	if #uv ~= 4 then
+		error("uv must be { u1, v1, u2, v2 }, got " .. #uv .. " values", 2)
+	end
+	names.graphics.drawSpriteWithUv(textureDictRaw, textureNameRaw, x, y, width, height, heading or 0, r, g, b, a,
+		uv[1], uv[2], uv[3], uv[4])
+end
+game.draw = draw
 
 -- ------------------------------------------------------------------ models
 -- Models are names (hashed with joaat) or hashes.
@@ -296,6 +464,13 @@ end
 function player.clearWanted()
 	names.player.clearWantedLevel(player.ped().handle)
 end
+-- SET_PLAYER_WANTED_LEVEL (medium, findings/phase5/32): request wanted level `level` for the player ped (same ped
+-- resolver as GET/CLEAR, G-090; then player.wanted.request_level 0x142367480 with three fixed flags of unknown
+-- meaning; level 0 takes the clear path). Whether it applies in the same frame, and whether the max wanted level
+-- caps it, is not established. Unverified live.
+function player.setWanted(level: number)
+	names.player.setWantedLevel(player.ped().handle, level)
+end
 function player.maxWanted(): number
 	return names.player.getMaxWantedLevel()
 end
@@ -337,6 +512,19 @@ function world.findGround(x: number, y: number, timeoutMs: number?, probeZ: numb
 end
 function world.setTimeScale(scale: number)
 	names.misc.setTimeScale(scale)
+end
+-- ADD_RELATIONSHIP_GROUP (medium, findings/phase5/32): find or create the relationship group `name` (a name or a
+-- number; GTA VI passes a 32-bit hash where GTA V took a string) and return the group hash the handler writes back,
+-- or nil when it returns false (it does for name 0). The group is a script resource of the calling script's thread.
+-- Unverified live.
+function world.addRelationshipGroup(name: string | number): number?
+	local ok, group = names.ped.addRelationshipGroup(game.hashOf(name))
+	return if ok then group % 4294967296 else nil
+end
+-- REMOVE_RELATIONSHIP_GROUP: release a group made by addRelationshipGroup (same group table and script resource
+-- type, findings/phase5/32). Unverified live.
+function world.removeRelationshipGroup(group: string | number)
+	names.ped.removeRelationshipGroup(game.hashOf(group))
 end
 game.world = world
 
@@ -390,6 +578,286 @@ function controls.enable(action: number | string, pad: number?)
 end
 game.controls = controls
 
+-- ------------------------------------------------------------------ mod input (sdk/docs/input.md)
+-- Host pads and keys as named mod actions, through the runtime's input layer (@gta6/input). Bindings are text:
+-- game.Pad.RB is "PAD_RB", game.Key.PGUP is "KEY_PGUP"; game.chord(Pad.LB, Pad.A) is "PAD_LB+PAD_A" (modifiers
+-- first); game.threshold(Pad.LT, 0.3) is "PAD_LT>0.30". Defaults a mod picks are its own choice, not the game's.
+local Pad = table.freeze({
+	A = "PAD_A", B = "PAD_B", X = "PAD_X", Y = "PAD_Y", LB = "PAD_LB", RB = "PAD_RB", LS = "PAD_LS", RS = "PAD_RS",
+	START = "PAD_START", BACK = "PAD_BACK", UP = "PAD_UP", DOWN = "PAD_DOWN", LEFT = "PAD_LEFT", RIGHT = "PAD_RIGHT",
+	LT = "PAD_LT", RT = "PAD_RT", LS_UP = "PAD_LS_UP", LS_DOWN = "PAD_LS_DOWN", LS_LEFT = "PAD_LS_LEFT",
+	LS_RIGHT = "PAD_LS_RIGHT", RS_UP = "PAD_RS_UP", RS_DOWN = "PAD_RS_DOWN", RS_LEFT = "PAD_RS_LEFT",
+	RS_RIGHT = "PAD_RS_RIGHT",
+})
+-- The G6_PAD_* bits of g6_pad_state.buttons (XInput's values), for input.pad() and m.inject.
+local PadBit = table.freeze({
+	UP = 0x0001, DOWN = 0x0002, LEFT = 0x0004, RIGHT = 0x0008, START = 0x0010, BACK = 0x0020, LS = 0x0040,
+	RS = 0x0080, LB = 0x0100, RB = 0x0200, A = 0x1000, B = 0x2000, X = 0x4000, Y = 0x8000,
+})
+local Key = setmetatable({}, {
+	__index = function(_, k: string): string
+		return "KEY_" .. k
+	end,
+})
+game.Pad = Pad
+game.PadBit = PadBit
+game.Key = Key
+game.input = input
+
+function game.chord(...: string): string
+	return table.concat({ ... }, "+")
+end
+
+function game.threshold(axis: string, value: number): string
+	return string.format("%s>%.2f", axis, value)
+end
+
+-- A bindings value of m.action: nil, a token, or a list of tokens -> a list of tokens.
+local function tokenList(v: any): { string }
+	if v == nil then
+		return {}
+	elseif type(v) == "string" then
+		return { v }
+	end
+	return v :: { string }
+end
+
+-- ------------------------------------------------------------------ vehicle state and drivetrain (sdk/docs/vehicle.md)
+-- game.vehicle is @gta6/vehicle (seat, in play, vehicle id: memory reads, no natives) and game.drivetrain is
+-- @gta6/drivetrain (reads, one-shot targets). A hold keeps targets for you: each setter takes effect now and is
+-- refreshed every tick (script "gta6.drivetrain") until h:release(). It follows the vehicle the player drove when its
+-- first target was accepted: in another vehicle or on foot every held target is dropped (h.lost says why); paused or
+-- briefly a passenger of the same car, the targets stay held and the refresh is refused (the runtime lets them lapse).
+--   local dt = m.drivetrain()          -- released by m.stop(); game.player.drivetrain() and Vehicle:drivetrain() by
+--   dt:setGear(2); dt:setClutch(0)     -- h:release() or the host's stop event
+--   local r = dt:read()                -- nil on foot, as a passenger, in an aircraft, paused or unavailable
+game.vehicle = vehicleLib
+game.drivetrain = drivetrainLib
+game.Seat = table.freeze({ NONE = "none", DRIVER = "driver", AIRCRAFT_PILOT = "aircraft_pilot", PASSENGER = "passenger" })
+
+local DT_BIT = table.freeze({ gear = 1, clutch = 2, throttle = 4, limiter = 8, reverseClamp = 16, engine = 32, shiftTime = 64 })
+local DT_ALL = 127
+
+local Hold = {}
+Hold.__index = Hold
+local liveHolds: { any } = {}
+local vehicleHolds: { any } = {}   -- Vehicle:drivetrain(): one hold per handle
+local playerHold: any = nil
+local refreshing = false
+
+local function newHold(handle: any, lapseMs: number?)
+	return setmetatable({
+		handle = handle,
+		lapseMs = lapseMs or 0,
+		bits = 0,
+		spec = {
+			gear = 0, clutch = 1, throttleMode = 0, throttleValue = 0, throttleMin = -1, throttleMax = 1, reverseClamp = 0,
+			limiterRadS = 0, limiterBandRadS = 0, engineMode = 0, engineRadS = 0, engineMatchGear = 0, engineOffsetRadS = 0,
+			shiftTimeS = 0,
+		},
+		vehicleId = 0,
+		lastStatus = "ok",
+		lost = "",
+	}, Hold)
+end
+
+local function forgetHold(h)
+	local i = table.find(liveHolds, h)
+	if i then
+		table.remove(liveHolds, i)
+	end
+end
+
+-- The player drives the vehicle this hold is for (a handle hold checks it with a native, on the script thread).
+function Hold._mine(self): boolean
+	if self.handle == nil then
+		return true
+	end
+	local v = player.vehicle()
+	return v ~= nil and handlesEqual(v.handle, self.handle)
+end
+
+function Hold._drop(self, why: string)
+	self.bits = 0
+	self.vehicleId = 0
+	self.lost = why
+	forgetHold(self)
+end
+
+function Hold._push(self): boolean
+	if self.bits == 0 then
+		return true
+	end
+	local vid = vehicleLib.playerVehicleId()
+	if self.vehicleId ~= 0 and vid ~= self.vehicleId then
+		self:_drop(if vid == 0 then "the player left the vehicle" else "the player is in another vehicle")
+		return false
+	end
+	if not self:_mine() then
+		self.lastStatus = "invalid argument"
+		return false
+	end
+	local spec = table.clone(self.spec)
+	spec.set = self.bits
+	spec.clear = 0
+	spec.lapseMs = self.lapseMs
+	local ok, st = drivetrainLib.send(spec)
+	self.lastStatus = st
+	if ok and self.vehicleId == 0 then
+		self.vehicleId = vid
+	end
+	return ok
+end
+
+local function ensureRefresh()
+	if refreshing then
+		return
+	end
+	refreshing = true
+	script.register("gta6.drivetrain", function()
+		while true do
+			for _, h in table.clone(liveHolds) do
+				h:_push()
+			end
+			script.wait(0)
+		end
+	end)
+end
+
+function Hold._hold(self, bit: number, values: { [string]: any }): boolean
+	for k, v in values do
+		self.spec[k] = v
+	end
+	self.bits = bit32.bor(self.bits, bit)
+	self.lost = ""
+	if not table.find(liveHolds, self) then
+		table.insert(liveHolds, self)
+	end
+	ensureRefresh()
+	return self:_push()
+end
+
+function Hold.setGear(self, gear: number): boolean
+	return self:_hold(DT_BIT.gear, { gear = gear })
+end
+function Hold.setClutch(self, engagement: number): boolean
+	return self:_hold(DT_BIT.clutch, { clutch = engagement })
+end
+function Hold.setThrottle(self, value: number): boolean
+	return self:_hold(DT_BIT.throttle, { throttleMode = 0, throttleValue = value, throttleMin = -1, throttleMax = 1 })
+end
+function Hold.scaleThrottle(self, scale: number, lo: number?, hi: number?): boolean
+	return self:_hold(DT_BIT.throttle, { throttleMode = 1, throttleValue = scale, throttleMin = lo or -1, throttleMax = hi or 1 })
+end
+function Hold.setLimiter(self, limitRadS: number, bandRadS: number?): boolean
+	return self:_hold(DT_BIT.limiter, { limiterRadS = limitRadS, limiterBandRadS = bandRadS or 0 })
+end
+function Hold.setLimiterRpm(self, limitRpm: number, bandRpm: number?): boolean
+	return self:setLimiter(limitRpm / drivetrainLib.RAD_TO_RPM, (bandRpm or 0) / drivetrainLib.RAD_TO_RPM)
+end
+-- mode: "forward" (default; negative throttle -> 0 outside reverse), "all" or "off"
+function Hold.clampReverse(self, mode: string?): boolean
+	local m = mode or "forward"
+	local v = if m == "forward" then 1 elseif m == "all" then 2 elseif m == "off" then 0 else error("clampReverse: \"forward\", \"all\" or \"off\"")
+	return self:_hold(DT_BIT.reverseClamp, { reverseClamp = v })
+end
+function Hold.setEngine(self, radS: number): boolean
+	return self:_hold(DT_BIT.engine, { engineMode = 0, engineRadS = radS })
+end
+function Hold.setEngineRpm(self, rpm: number): boolean
+	return self:setEngine(rpm / drivetrainLib.RAD_TO_RPM)
+end
+function Hold.matchGear(self, gear: number, offsetRadS: number?): boolean
+	return self:_hold(DT_BIT.engine, { engineMode = 1, engineMatchGear = gear, engineOffsetRadS = offsetRadS or 0 })
+end
+function Hold.setShiftTime(self, seconds: number): boolean
+	return self:_hold(DT_BIT.shiftTime, { shiftTimeS = seconds })
+end
+-- Stop holding these targets ("gear", "clutch", "throttle", "limiter", "reverseClamp", "engine", "shiftTime"; none =
+-- every target) and drop them in the runtime now.
+function Hold.release(self, ...: string)
+	local kinds = { ... }
+	local bits = if #kinds == 0 then DT_ALL else 0
+	for _, k in kinds do
+		bits = bit32.bor(bits, DT_BIT[k] or error("release: unknown target " .. tostring(k)))
+	end
+	local dropped = bit32.band(self.bits, bits)
+	self.bits = bit32.band(self.bits, bit32.bnot(bits))
+	if dropped ~= 0 and self.vehicleId ~= 0 and self:_mine() then
+		local _, st = drivetrainLib.send({ clear = dropped })
+		self.lastStatus = st
+	end
+	if self.bits == 0 then
+		self.vehicleId = 0
+		forgetHold(self)
+	end
+end
+function Hold.read(self)
+	if not self:_mine() then
+		return nil
+	end
+	local r, st = drivetrainLib.read()
+	self.lastStatus = st
+	return r
+end
+function Hold.status(_self)
+	return drivetrainLib.status()
+end
+function Hold.held(self): { string }
+	local out = {}
+	for _, k in { "gear", "clutch", "throttle", "limiter", "reverseClamp", "engine", "shiftTime" } do
+		if bit32.band(self.bits, DT_BIT[k]) ~= 0 then
+			table.insert(out, k)
+		end
+	end
+	return out
+end
+function Hold.active(self): boolean
+	return self.bits ~= 0
+end
+
+-- Seat, vehicle id, in play, aircraft, cinematic camera in one pass (@gta6/vehicle read()).
+function player.vehicleState()
+	return vehicleLib.read()
+end
+-- The hold on the drivetrain of the vehicle the player drives (one per host; released by release() or the host stop).
+function player.drivetrain()
+	if playerHold == nil then
+		playerHold = newHold(nil)
+	end
+	return playerHold
+end
+-- The hold on this vehicle's drivetrain (the same one on every call): reads and targets apply only while the player
+-- drives this vehicle.
+function Vehicle:drivetrain()
+	for _, e in vehicleHolds do
+		if handlesEqual(e.handle, self.handle) then
+			return e.hold
+		end
+	end
+	local h = newHold(self.handle)
+	table.insert(vehicleHolds, { handle = self.handle, hold = h })
+	return h
+end
+
+-- Rumble the pad: SET_CONTROL_SHAKE(pad, durationMs, frequency), frequency = strength 0..1 scaled to 0..255 (rounded).
+-- The native is observed by hash (48B3886C1358D0D5); its argument meanings are GTA V's. Unverified live.
+function game.vibrate(durationMs: number, strength: number?, pad: number?)
+	local st = strength or 1
+	if st ~= st then
+		st = 0
+	end
+	st = math.clamp(st, 0, 1)
+	names.pad.setControlShake(pad or 0, math.max(0, math.floor(durationMs)), math.floor(st * 255 + 0.5))
+end
+
+-- The host's stop event releases every hold (a mod's own are released by its m.stop() first).
+pcall(script.onStop, function()
+	for _, h in table.clone(liveHolds) do
+		pcall(h.release, h)
+	end
+end)
+
 -- ------------------------------------------------------------------ mod structure
 -- One named type for a toggle's enable and disable lists: `if on then enable else disable` is then a
 -- single type the analyzer can iterate (two inferred {() -> ()} tables form a union it cannot).
@@ -419,6 +887,12 @@ function game.mod(name: string)
 	local stopHandlers = {}
 	local inputRegistered = false
 	local keySeq = 0
+	local triggers = actionsLib.new()
+	local myActions: { any } = {}
+	local claims = {}
+	local injecting = false
+	local modalHeld = false
+	local myHolds: { any } = {}
 
 	function m.log(msg: string)
 		script.log("info", msg, name)
@@ -495,11 +969,31 @@ function game.mod(name: string)
 		return controls[query](action, pad)
 	end
 
+	local function readAction(id: number): (boolean, boolean, boolean, number)
+		local p, jp, jr, _, held = input.state(id)
+		return p, jp, jr, held
+	end
+
 	-- Bindings are read first, then the blocks are applied, every tick.
 	local function inputLoop()
 		while not m.stopped do
 			for _, b in keys.poll(readControls, game.now()) do
 				dispatch(b)
+				if m.stopped then
+					return
+				end
+			end
+			for _, c in claims do
+				local on = c.active()
+				if on ~= c.on then
+					c.on = on
+					for _, a in c.actions do
+						input.claim(a.id, on)
+					end
+				end
+			end
+			for _, t in triggers.poll(readAction, game.now()) do
+				dispatch(t)
 				if m.stopped then
 					return
 				end
@@ -617,6 +1111,118 @@ function game.mod(name: string)
 		return fn
 	end
 
+	-- A game-style menu drawn by the game (@gta6/menu; F4 or RB + D-pad left opens it). Its keys are given back and
+	-- its actions unregistered when the mod stops. Call menu.begin() ... menu.endMenu() from m.loop.
+	function m.menu(title: string, style: { [string]: any }?)
+		local mu = menuLib.new(title, style)
+		table.insert(stopHandlers, mu.release)
+		return mu
+	end
+
+	-- A named input action "<mod>.<part>" (sdk/docs/input.md). opts: default (pad token or list), key (key token
+	-- or list), bindings (text; replaces default and key), analog (value 0..1 from a trigger or stick), label.
+	-- gta6mod_input.ini overrides the defaults. Reads are this tick's frame: a:pressed(), a:justPressed(),
+	-- a:justReleased(), a:value(), a:heldMs(), a:claimed(); a:bindings(), a:rebind(text?).
+	function m.action(part: string, opts)
+		opts = opts or {}
+		local text = opts.bindings
+		if text == nil then
+			local all = tokenList(opts.default)
+			for _, k in tokenList(opts.key) do
+				table.insert(all, k)
+			end
+			text = table.concat(all, ", ")
+		end
+		local full = name .. "." .. part
+		local id = input.register(full, if opts.analog then "analog" else "digital", text, opts.label)
+		local a = { id = id, name = full }
+		function a.pressed(_self): boolean
+			local p = input.state(id)
+			return p
+		end
+		function a.justPressed(_self): boolean
+			local _, jp = input.state(id)
+			return jp
+		end
+		function a.justReleased(_self): boolean
+			local _, _, jr = input.state(id)
+			return jr
+		end
+		function a.value(_self): number
+			local _, _, _, v = input.state(id)
+			return v
+		end
+		function a.heldMs(_self): number
+			local _, _, _, _, h = input.state(id)
+			return h
+		end
+		function a.claimed(_self): boolean
+			local _, _, _, _, _, c = input.state(id)
+			return c
+		end
+		function a.bindings(_self): string?
+			return input.bindings(id)
+		end
+		function a.rebind(_self, t: string?): boolean
+			return input.rebind(id, t)
+		end
+		table.insert(myActions, a)
+		return a
+	end
+
+	-- Call fn when an action of m.action fires. opts: { on = "press" (default) | "release" | "hold", ms (hold),
+	-- repeatMs (hold), maxMs (release: only after a press that short) }. fn runs in the mod's input script on the
+	-- tick the action fires, so a:value() and a:heldMs() read that tick's frame; it must not wait (use m.loop).
+	function m.onAction(a, fn: () -> (), opts)
+		opts = opts or {}
+		local kind = opts.on or "press"
+		local ms = if kind == "release" then opts.maxMs else opts.ms
+		triggers.add(kind, a.id, { f = fn, inline = true }, ms, opts.repeatMs)
+		ensureInput()
+	end
+
+	-- While opts.when is on (a toggle, a function, or nil for always), the actions' bound inputs are held back from
+	-- the game (sdk/docs/input.md, "Claiming": needs LarpCity's input page; game.input.caps() tells). Checked once
+	-- per tick in the mod's input script; released when the mod stops.
+	function m.claim(list, opts)
+		opts = opts or {}
+		local acts = if list.id ~= nil then { list } else list
+		local c = { actions = acts, on = false, active = hotkeysLib.block({ 0 }, 0, opts.when).active }
+		table.insert(claims, c)
+		ensureInput()
+		return c
+	end
+
+	-- Add pad input the game sees this tick and the next (call it every tick while it should hold): state is
+	-- { buttons = game.PadBit bits, lt, rt, lx, ly, rx, ry }; nil ends it. False when the host cannot inject.
+	function m.inject(state): boolean
+		injecting = state ~= nil
+		return input.inject(name, state)
+	end
+
+	-- Take (true) or give back (false) the input modal for this mod (sdk/docs/input.md, "Modal"): while it is held,
+	-- every other mod's actions read released and their claims and injections are suspended; this mod's own actions
+	-- ("<name>.*") keep working. For menus. Given back by m.stop(). False on a runtime without it (input ABI 1.0).
+	function m.modal(active: boolean): boolean
+		if not input.hasModal() then
+			return false
+		end
+		local ok = input.setModal(name, active)
+		if ok then
+			modalHeld = active
+		end
+		return ok
+	end
+
+	-- A hold on the drivetrain of the vehicle the player drives (sdk/docs/vehicle.md): targets set through it stay until
+	-- h:release() (refreshed every tick) and are released by m.stop(). lapseMs: how long the runtime keeps a target
+	-- after a missed refresh (nil / 0 = its default, 250 ms).
+	function m.drivetrain(lapseMs: number?)
+		local h = newHold(nil, lapseMs)
+		table.insert(myHolds, h)
+		return h
+	end
+
 	-- Stop the mod: cancel its scripts first (a suspended handler never resumes; models it was waiting
 	-- for are released), then turn every toggle off and run onStop handlers. Each cleanup callback runs
 	-- even if an earlier one fails; failures are logged and returned. If called from one of the mod's
@@ -638,6 +1244,40 @@ function game.mod(name: string)
 			if not ok then
 				table.insert(errors, tostring(err))
 				m.error("stop: cleanup failed: " .. tostring(err))
+			end
+		end
+		for _, c in claims do
+			if c.on then
+				c.on = false
+				for _, a in c.actions do
+					guarded(function()
+						input.claim(a.id, false)
+					end)
+				end
+			end
+		end
+		if injecting then
+			injecting = false
+			guarded(function()
+				input.inject(name, nil)
+			end)
+		end
+		if modalHeld then
+			modalHeld = false
+			guarded(function()
+				input.setModal(name, false)
+			end)
+		end
+		for _, a in myActions do
+			guarded(function()
+				input.unregister(a.id)
+			end)
+		end
+		for _, h in myHolds do
+			if h:active() then
+				guarded(function()
+					h:release()
+				end)
 			end
 		end
 		for _, t in toggles do

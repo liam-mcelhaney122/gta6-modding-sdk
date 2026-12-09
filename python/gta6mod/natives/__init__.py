@@ -439,9 +439,9 @@ class AUDIO:
         return _rt().call(0xE600F61F54A444A6, '>i', '_0xE600F61F54A444A6', 'observed', ())
 
     @staticmethod
-    def _0xF232C2C546AC16D0(p0: str | None) -> None:
-        """void _0xF232C2C546AC16D0(const char* p0) [observed]"""
-        return _rt().call(0xF232C2C546AC16D0, 's>n', '_0xF232C2C546AC16D0', 'observed', (p0,))
+    def _0xF232C2C546AC16D0(p0: int | str) -> None:
+        """void _0xF232C2C546AC16D0(Hash p0) [observed]"""
+        return _rt().call(0xF232C2C546AC16D0, 'u>n', '_0xF232C2C546AC16D0', 'observed', (p0,))
 
     @staticmethod
     def _0xFE5C6177064BD390(p0: bool) -> bool:
@@ -1181,9 +1181,9 @@ class DECORATOR:
         return _rt().call(0xE88F4D7F52A6090F, 'eui>b', 'DECOR_SET_INT', 'observed', (entity, propertyName, value))
 
     @staticmethod
-    def DECOR_SET_STRING(entity: int, propertyName: int | str, value: str | None) -> bool:
-        """BOOL DECOR_SET_STRING(Entity entity, Hash propertyName, const char* value) [observed]"""
-        return _rt().call(0x0671C1A3FF7AFDFC, 'eus>b', 'DECOR_SET_STRING', 'observed', (entity, propertyName, value))
+    def DECOR_SET_STRING(entity: int, propertyName: int | str, value: int | str) -> bool:
+        """BOOL DECOR_SET_STRING(Entity entity, Hash propertyName, Hash value) [observed]"""
+        return _rt().call(0x0671C1A3FF7AFDFC, 'euu>b', 'DECOR_SET_STRING', 'observed', (entity, propertyName, value))
 
     @staticmethod
     def _DECOR_REGISTER_NETWORKED(propertyName: int | str, type: int, isNetworked: bool) -> None:
@@ -2064,9 +2064,9 @@ class ENTITY:
         return _rt().call(0x4B436BAC8CBE9B07, 'eib>n', '_SET_ENTITY_THREAT_TIER', 'observed', (entity, tier, p2))
 
     @staticmethod
-    def _SET_MATERIAL_FILL_LEVEL_FOR_ENTITY(entity: int, expressionType: int, dofName: str | None, fillState: float) -> None:
-        """void _SET_MATERIAL_FILL_LEVEL_FOR_ENTITY(Entity entity, int expressionType, const char* dofName, float fillState) [observed]"""
-        return _rt().call(0x669655FFB29EF1A9, 'eisf>n', '_SET_MATERIAL_FILL_LEVEL_FOR_ENTITY', 'observed', (entity, expressionType, dofName, fillState))
+    def _SET_MATERIAL_FILL_LEVEL_FOR_ENTITY(entity: int, expressionType: int, dofName: int | str, fillState: float) -> None:
+        """void _SET_MATERIAL_FILL_LEVEL_FOR_ENTITY(Entity entity, int expressionType, Hash dofName, float fillState) [observed]"""
+        return _rt().call(0x669655FFB29EF1A9, 'eiuf>n', '_SET_MATERIAL_FILL_LEVEL_FOR_ENTITY', 'observed', (entity, expressionType, dofName, fillState))
 
     @staticmethod
     def _UNPIN_MAP_ENTITY(pinId: int) -> None:
@@ -2595,9 +2595,9 @@ class GRAPHICS:
         return _rt().call(0x22970F3A088B133B, 'ib>n', 'STOP_PARTICLE_FX_LOOPED', 'observed', (ptfxHandle, p1))
 
     @staticmethod
-    def USE_PARTICLE_FX_ASSET(fxName: str | None) -> None:
-        """void USE_PARTICLE_FX_ASSET(const char* fxName) [observed]"""
-        return _rt().call(0xA10DB07FC234DD12, 's>n', 'USE_PARTICLE_FX_ASSET', 'observed', (fxName,))
+    def USE_PARTICLE_FX_ASSET(fxName: int | str) -> None:
+        """void USE_PARTICLE_FX_ASSET(Hash fxName) [observed]"""
+        return _rt().call(0xA10DB07FC234DD12, 'u>n', 'USE_PARTICLE_FX_ASSET', 'observed', (fxName,))
 
     @staticmethod
     def _0x38D9D50F2085E9B3(effectNameHash: int | str) -> None:
@@ -2700,9 +2700,9 @@ class GRAPHICS:
         return _rt().call(0xEDA5CBECF56E1386, 'u>n', '_ANIMPOSTFX_STOP_STACKHASH_POSTFX', 'observed', (effectNameHash,))
 
     @staticmethod
-    def _ANIMPOSTFX_STOP_TAG(effectName: str | None) -> None:
-        """void _ANIMPOSTFX_STOP_TAG(const char* effectName) [observed]"""
-        return _rt().call(0xAD74C22A541AB987, 's>n', '_ANIMPOSTFX_STOP_TAG', 'observed', (effectName,))
+    def _ANIMPOSTFX_STOP_TAG(effectName: int | str) -> None:
+        """void _ANIMPOSTFX_STOP_TAG(Hash effectName) [observed]"""
+        return _rt().call(0xAD74C22A541AB987, 'u>n', '_ANIMPOSTFX_STOP_TAG', 'observed', (effectName,))
 
     @staticmethod
     def _BLOCK_PICKUP_OBJECT_LIGHT(pickupObject: int, toggle: bool) -> None:
@@ -4115,9 +4115,9 @@ class MISC:
         return _rt().call(0xDC057B86FC157031, '>i', '_0xDC057B86FC157031', 'observed', ())
 
     @staticmethod
-    def _0xF63FA29D4A9ACA86(entity: int, string: str | None) -> None:
-        """void _0xF63FA29D4A9ACA86(Entity entity, const char* string) [observed]"""
-        return _rt().call(0xF63FA29D4A9ACA86, 'es>n', '_0xF63FA29D4A9ACA86', 'observed', (entity, string))
+    def _0xF63FA29D4A9ACA86(entity: int, string: int | str) -> None:
+        """void _0xF63FA29D4A9ACA86(Entity entity, Hash string) [observed]"""
+        return _rt().call(0xF63FA29D4A9ACA86, 'eu>n', '_0xF63FA29D4A9ACA86', 'observed', (entity, string))
 
     @staticmethod
     def _ADD_DISPATCH_SPAWN_BLOCKING_AREA(volume: int) -> int:
@@ -6905,9 +6905,9 @@ class PED:
         return _rt().call(0x437C08DB4FEBE2BD, 'eufi>n', '_SET_PED_BLACKBOARD_FLOAT', 'observed', (ped, variableName, value, removeTimer))
 
     @staticmethod
-    def _SET_PED_BLACKBOARD_HASH(ped: int, variableName: int | str, value: str | None, removeTimer: int) -> None:
-        """void _SET_PED_BLACKBOARD_HASH(Ped ped, Hash variableName, const char* value, int removeTimer) [observed]"""
-        return _rt().call(0xA762C9D6CF165E0D, 'eusi>n', '_SET_PED_BLACKBOARD_HASH', 'observed', (ped, variableName, value, removeTimer))
+    def _SET_PED_BLACKBOARD_HASH(ped: int, variableName: int | str, value: int | str, removeTimer: int) -> None:
+        """void _SET_PED_BLACKBOARD_HASH(Ped ped, Hash variableName, Hash value, int removeTimer) [observed]"""
+        return _rt().call(0xA762C9D6CF165E0D, 'euui>n', '_SET_PED_BLACKBOARD_HASH', 'observed', (ped, variableName, value, removeTimer))
 
     @staticmethod
     def _SET_PED_BLACKBOARD_INT(ped: int, variableName: int | str, value: int, removeTimer: int) -> None:
@@ -7746,7 +7746,7 @@ class PROPSET:
 
 
 class RAW:
-    """Namespace RAW (4668 natives)."""
+    """Namespace RAW (4667 natives)."""
 
     @staticmethod
     def N_0015BC74CB805D12(p0: int, p1: int, p2: int) -> int:
@@ -24324,11 +24324,6 @@ class RAW:
         return _rt().call(0xB692D7810FFC2C46, '>n', 'N_B692D7810FFC2C46', 'observed', ())
 
     @staticmethod
-    def N_B6969AE552C6E537() -> int:
-        """int N_B6969AE552C6E537() [observed]"""
-        return _rt().call(0xB6969AE552C6E537, '>i', 'N_B6969AE552C6E537', 'observed', ())
-
-    @staticmethod
     def N_B697DC995E15E684(p0: int) -> None:
         """void N_B697DC995E15E684(Any p0) [observed]"""
         return _rt().call(0xB697DC995E15E684, 'i>n', 'N_B697DC995E15E684', 'observed', (p0,))
@@ -32233,9 +32228,9 @@ class TASK:
         return _rt().call(0x09693B0312F91649, 'ef>n', 'TASK_RAPPEL_FROM_HELI', 'observed', (ped, minHeightAboveGround))
 
     @staticmethod
-    def TASK_REACT(ped: int, reactingTo: int, coords: Vector3, reactionName: str | None, p6: float, p7: float, p8: int) -> None:
-        """void TASK_REACT(Ped ped, Entity reactingTo, Vector3 coords, const char* reactionName, float p6, float p7, int p8) [observed]"""
-        return _rt().call(0xC4C32C31920E1B70, 'eewsffi>n', 'TASK_REACT', 'observed', (ped, reactingTo, coords, reactionName, p6, p7, p8))
+    def TASK_REACT(ped: int, reactingTo: int, coords: Vector3, reactionName: int | str, p6: float, p7: float, p8: int) -> None:
+        """void TASK_REACT(Ped ped, Entity reactingTo, Vector3 coords, Hash reactionName, float p6, float p7, int p8) [observed]"""
+        return _rt().call(0xC4C32C31920E1B70, 'eewuffi>n', 'TASK_REACT', 'observed', (ped, reactingTo, coords, reactionName, p6, p7, p8))
 
     @staticmethod
     def TASK_RELOAD_WEAPON(ped: int, unused: bool) -> None:
@@ -32946,12 +32941,17 @@ class UIEVENTS:
 
 
 class UILOG:
-    """Namespace UILOG (3 natives)."""
+    """Namespace UILOG (4 natives)."""
 
     @staticmethod
     def _UILOG_CLEAR_CACHED_OBJECTIVE() -> None:
         """void _UILOG_CLEAR_CACHED_OBJECTIVE() [observed]"""
         return _rt().call(0xDFF0D417277B41F8, '>n', '_UILOG_CLEAR_CACHED_OBJECTIVE', 'observed', ())
+
+    @staticmethod
+    def _UILOG_IS_CACHED_OBJECTIVE_DISPLAYED() -> bool:
+        """BOOL _UILOG_IS_CACHED_OBJECTIVE_DISPLAYED() [observed]"""
+        return _rt().call(0xB6969AE552C6E537, '>b', '_UILOG_IS_CACHED_OBJECTIVE_DISPLAYED', 'observed', ())
 
     @staticmethod
     def _UILOG_PRINT_CACHED_OBJECTIVE(a0: int = 0) -> None:
@@ -34534,7 +34534,7 @@ BY_HASH = {
     0xD47D47EFBF103FB8: ('AUDIO', '_0xD47D47EFBF103FB8', 'iiq>n', 'observed'),
     0xDC93F0948F2C28F4: ('AUDIO', '_0xDC93F0948F2C28F4', 'i>n', 'observed'),
     0xE600F61F54A444A6: ('AUDIO', '_0xE600F61F54A444A6', '>i', 'observed'),
-    0xF232C2C546AC16D0: ('AUDIO', '_0xF232C2C546AC16D0', 's>n', 'observed'),
+    0xF232C2C546AC16D0: ('AUDIO', '_0xF232C2C546AC16D0', 'u>n', 'observed'),
     0xFE5C6177064BD390: ('AUDIO', '_0xFE5C6177064BD390', 'b>b', 'observed'),
     0xEF51242E35242B47: ('AUDIO', '_CLEAR_CONVERSATION_HISTORY_FOR_SCRIPTED_CONVERSATION', 'u>n', 'observed'),
     0x72E4D1C4639BC465: ('AUDIO', '_CREATE_NEW_SCRIPTED_PED_AMBIENT_SPEECH', 'eI>i', 'observed'),
@@ -34676,7 +34676,7 @@ BY_HASH = {
     0x2BA7F5877A088A1D: ('DECORATOR', 'DECOR_REMOVE', 'eu>b', 'observed'),
     0xFE26E4609B1C3772: ('DECORATOR', 'DECOR_SET_BOOL', 'eub>b', 'observed'),
     0xE88F4D7F52A6090F: ('DECORATOR', 'DECOR_SET_INT', 'eui>b', 'observed'),
-    0x0671C1A3FF7AFDFC: ('DECORATOR', 'DECOR_SET_STRING', 'eus>b', 'observed'),
+    0x0671C1A3FF7AFDFC: ('DECORATOR', 'DECOR_SET_STRING', 'euu>b', 'observed'),
     0x4587374F88B7F6C2: ('DECORATOR', '_DECOR_REGISTER_NETWORKED', 'uib>n', 'observed'),
     0x71D4BF5890659B0C: ('DLC', 'GET_IS_LOADING_SCREEN_ACTIVE', '>b', 'observed'),
     0xF15E8F5D333F09C4: ('ENTITY', 'APPLY_FORCE_TO_ENTITY', 'eiwwibbbbb>n', 'observed'),
@@ -34851,7 +34851,7 @@ BY_HASH = {
     0xAF7F3099B9FEB535: ('ENTITY', '_SET_ENTITY_LOCKON_POINT_OFFSET', 'ew>n', 'observed'),
     0xD45BB89B53FC0CFD: ('ENTITY', '_SET_ENTITY_ROTATION_PARALLEL_TO_LINE', 'ewwi>n', 'observed'),
     0x4B436BAC8CBE9B07: ('ENTITY', '_SET_ENTITY_THREAT_TIER', 'eib>n', 'observed'),
-    0x669655FFB29EF1A9: ('ENTITY', '_SET_MATERIAL_FILL_LEVEL_FOR_ENTITY', 'eisf>n', 'observed'),
+    0x669655FFB29EF1A9: ('ENTITY', '_SET_MATERIAL_FILL_LEVEL_FOR_ENTITY', 'eiuf>n', 'observed'),
     0xD2B9C78537ED5759: ('ENTITY', '_UNPIN_MAP_ENTITY', 'i>n', 'observed'),
     0xD9F8455409B525E9: ('EVENT', 'ADD_SHOCKING_EVENT_AT_POSITION', 'uwfffffiiqqfqq>i', 'observed'),
     0x7FD8F3BE76F89422: ('EVENT', 'ADD_SHOCKING_EVENT_FOR_ENTITY', 'ueffffffbbiifqqq>i', 'observed'),
@@ -34954,7 +34954,7 @@ BY_HASH = {
     0xFF927A09F481D80C: ('GRAPHICS', 'SET_TRANSITION_TIMECYCLE_MODIFIER', 'uf>n', 'observed'),
     0x46F246D6504F0031: ('GRAPHICS', 'START_PETROL_TRAIL_DECALS', 'ii>n', 'observed'),
     0x22970F3A088B133B: ('GRAPHICS', 'STOP_PARTICLE_FX_LOOPED', 'ib>n', 'observed'),
-    0xA10DB07FC234DD12: ('GRAPHICS', 'USE_PARTICLE_FX_ASSET', 's>n', 'observed'),
+    0xA10DB07FC234DD12: ('GRAPHICS', 'USE_PARTICLE_FX_ASSET', 'u>n', 'observed'),
     0x38D9D50F2085E9B3: ('GRAPHICS', '_0x38D9D50F2085E9B3', 'u>n', 'observed'),
     0x41F88A85A579A61D: ('GRAPHICS', '_0x41F88A85A579A61D', 'f>n', 'observed'),
     0x812C1563185C6FB2: ('GRAPHICS', '_0x812C1563185C6FB2', '>n', 'observed'),
@@ -34975,7 +34975,7 @@ BY_HASH = {
     0xF972F0AB16DC5260: ('GRAPHICS', '_ANIMPOSTFX_SET_POTENCY', 'uif>n', 'observed'),
     0xCAB4DD2D5B2B7246: ('GRAPHICS', '_ANIMPOSTFX_SET_STRENGTH', 'uf>n', 'observed'),
     0xEDA5CBECF56E1386: ('GRAPHICS', '_ANIMPOSTFX_STOP_STACKHASH_POSTFX', 'u>n', 'observed'),
-    0xAD74C22A541AB987: ('GRAPHICS', '_ANIMPOSTFX_STOP_TAG', 's>n', 'observed'),
+    0xAD74C22A541AB987: ('GRAPHICS', '_ANIMPOSTFX_STOP_TAG', 'u>n', 'observed'),
     0x50C14328119E1DD1: ('GRAPHICS', '_BLOCK_PICKUP_OBJECT_LIGHT', 'eb>n', 'observed'),
     0xCD284E2F6AC27EE9: ('GRAPHICS', '_DISABLE_FAR_ARTIFICIAL_LIGHTS', 'b>n', 'observed'),
     0x5D318F9A72B2464F: ('GRAPHICS', '_DRAW_SPRITE_WITH_UV', 'qqfffffiiiiffff>n', 'observed'),
@@ -35250,7 +35250,7 @@ BY_HASH = {
     0x8BB99B85444544D9: ('MISC', '_0x8BB99B85444544D9', 'iiq>i', 'observed'),
     0xA3A8926951471C82: ('MISC', '_0xA3A8926951471C82', '>n', 'observed'),
     0xDC057B86FC157031: ('MISC', '_0xDC057B86FC157031', '>i', 'observed'),
-    0xF63FA29D4A9ACA86: ('MISC', '_0xF63FA29D4A9ACA86', 'es>n', 'observed'),
+    0xF63FA29D4A9ACA86: ('MISC', '_0xF63FA29D4A9ACA86', 'eu>n', 'observed'),
     0xA2D5A26208421426: ('MISC', '_ADD_DISPATCH_SPAWN_BLOCKING_AREA', 'i>i', 'observed'),
     0x2FCD528A397E5C88: ('MISC', '_CLEAR_VOLUME_AREA', 'ii>n', 'observed'),
     0xBDC6E364C9C78178: ('MISC', '_DOES_ITEM_HAVE_VALID_BASE', 'i>b', 'observed'),
@@ -35804,7 +35804,7 @@ BY_HASH = {
     0xB285AD0EC870B2DF: ('PED', '_SET_PED_ACTIVE_PLAYER_TYPE', 'eu>n', 'observed'),
     0xCB9401F918CB0F75: ('PED', '_SET_PED_BLACKBOARD_BOOL', 'eubi>n', 'observed'),
     0x437C08DB4FEBE2BD: ('PED', '_SET_PED_BLACKBOARD_FLOAT', 'eufi>n', 'observed'),
-    0xA762C9D6CF165E0D: ('PED', '_SET_PED_BLACKBOARD_HASH', 'eusi>n', 'observed'),
+    0xA762C9D6CF165E0D: ('PED', '_SET_PED_BLACKBOARD_HASH', 'euui>n', 'observed'),
     0x5F53010C4C3F6BAF: ('PED', '_SET_PED_BLACKBOARD_INT', 'euii>n', 'observed'),
     0x8BA83CC4288CD56D: ('PED', '_SET_PED_BRAWLING_STYLE', 'eu>n', 'observed'),
     0xFD6943B6DF77E449: ('PED', '_SET_PED_CAN_BE_LASSOED', 'eb>n', 'observed'),
@@ -39283,7 +39283,6 @@ BY_HASH = {
     0xB67EDB56477A58DB: ('RAW', 'N_B67EDB56477A58DB', 'iiiiiififi>n', 'observed'),
     0xB68338AFB4BEA8D2: ('RAW', 'N_B68338AFB4BEA8D2', 'i>i', 'observed'),
     0xB692D7810FFC2C46: ('RAW', 'N_B692D7810FFC2C46', '>n', 'observed'),
-    0xB6969AE552C6E537: ('RAW', 'N_B6969AE552C6E537', '>i', 'observed'),
     0xB697DC995E15E684: ('RAW', 'N_B697DC995E15E684', 'i>n', 'observed'),
     0xB6A0E4A04BB726E5: ('RAW', 'N_B6A0E4A04BB726E5', '>n', 'observed'),
     0xB6C3A29C5D6A5C18: ('RAW', 'N_B6C3A29C5D6A5C18', 'iiiifiif>n', 'observed'),
@@ -40860,7 +40859,7 @@ BY_HASH = {
     0xA05F3F20889D7A5B: ('TASK', 'TASK_PUT_PED_DIRECTLY_INTO_GRAPPLE', 'eeuffbi>n', 'observed'),
     0x1C6CD14A876FFE39: ('TASK', 'TASK_PUT_PED_DIRECTLY_INTO_MELEE', 'eeuffbi>n', 'observed'),
     0x09693B0312F91649: ('TASK', 'TASK_RAPPEL_FROM_HELI', 'ef>n', 'observed'),
-    0xC4C32C31920E1B70: ('TASK', 'TASK_REACT', 'eewsffi>n', 'observed'),
+    0xC4C32C31920E1B70: ('TASK', 'TASK_REACT', 'eewuffi>n', 'observed'),
     0x62D2916F56B9CD2D: ('TASK', 'TASK_RELOAD_WEAPON', 'eb>n', 'observed'),
     0x8D7F2A63688C20A4: ('TASK', 'TASK_SEEK_CLEAR_LOS_TO_ENTITY', 'eefff>n', 'observed'),
     0x90D2156198831D69: ('TASK', 'TASK_SET_BLOCKING_OF_NON_TEMPORARY_EVENTS', 'eb>n', 'observed'),
@@ -41001,6 +41000,7 @@ BY_HASH = {
     0x90237103F27F7937: ('UIEVENTS', 'EVENTS_UI_PEEK_MESSAGE', 'uI>b', 'observed'),
     0x8E8A2369F48EC839: ('UIEVENTS', 'EVENTS_UI_POP_MESSAGE', 'u>n', 'observed'),
     0xDFF0D417277B41F8: ('UILOG', '_UILOG_CLEAR_CACHED_OBJECTIVE', '>n', 'observed'),
+    0xB6969AE552C6E537: ('UILOG', '_UILOG_IS_CACHED_OBJECTIVE_DISPLAYED', '>b', 'observed'),
     0xE9990552DEC71600: ('UILOG', '_UILOG_PRINT_CACHED_OBJECTIVE', 'q>n', 'observed'),
     0x0CB5D1E14473D8A5: ('UILOG', '_UILOG_SET_CACHED_OBJECTIVE', 'T>n', 'observed'),
     0x1AF02E3CB79849DC: ('UNKNOWN', 'ADD_PETROL_TRAIL_DECAL_INFO', 'wf>n', 'observed'),
@@ -46120,7 +46120,6 @@ HANDLER_RVA = {
     0xB67EDB56477A58DB: 72130448,
     0xB68338AFB4BEA8D2: 79632912,
     0xB692D7810FFC2C46: 63806592,
-    0xB6969AE552C6E537: 72140144,
     0xB697DC995E15E684: 72105200,
     0xB6A0E4A04BB726E5: 72370432,
     0xB6C3A29C5D6A5C18: 72126016,
@@ -47834,6 +47833,7 @@ HANDLER_RVA = {
     0x90237103F27F7937: 72141728,
     0x8E8A2369F48EC839: 72141824,
     0xDFF0D417277B41F8: 72075168,
+    0xB6969AE552C6E537: 72140144,
     0xE9990552DEC71600: 72141984,
     0x0CB5D1E14473D8A5: 72144112,
     0x1AF02E3CB79849DC: 62935104,

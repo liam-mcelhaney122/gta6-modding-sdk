@@ -29,7 +29,11 @@ if not exist "%POUT%\g6probe.ini" copy /y "%HERE%plugins\g6probe\g6probe.ini" "%
 
 "%CXX%" %FLAGS% %INCS% /I"%HERE%src" "%HERE%tests\probe\g6probe_test.cpp" %OBJ% /Fe"%TOUT%\g6probe_test.exe" -fuse-ld=lld
 if errorlevel 1 (echo BUILD FAILED: g6probe_test.exe & exit /b 1)
-"%CXX%" /nologo /O2 /W4 /WX /std:c11 /MT /I"%HERE%..\..\include" /LD "%HERE%..\src\mock_backend.c" %OBJ% /Fe"%TOUT%\gta6mod_mock.dll" -fuse-ld=lld
+rem The mock with mod settings: settings_core.cpp and mock_settings.cpp are C++, compiled apart and linked in.
+if not exist "%OUT%\obj\probe\mocksettings" mkdir "%OUT%\obj\probe\mocksettings"
+"%CXX%" /nologo /O2 /W4 /WX /std:c++20 /EHsc /MT /DWIN32_LEAN_AND_MEAN /DNOMINMAX /DUNICODE /D_UNICODE /I"%HERE%..\..\include" /c "%HERE%..\src\settings_core.cpp" "%HERE%..\src\mock_settings.cpp" /Fo"%OUT%\obj\probe\mocksettings\\"
+if errorlevel 1 (echo BUILD FAILED: mock settings objects & exit /b 1)
+"%CXX%" /nologo /O2 /W4 /WX /std:c11 /MT /DG6_MOCK_SETTINGS=1 /I"%HERE%..\..\include" /LD "%HERE%..\src\mock_backend.c" "%OUT%\obj\probe\mocksettings\settings_core.obj" "%OUT%\obj\probe\mocksettings\mock_settings.obj" %OBJ% /Fe"%TOUT%\gta6mod_mock.dll" -fuse-ld=lld
 if errorlevel 1 (echo BUILD FAILED: gta6mod_mock.dll & exit /b 1)
 "%CXX%" %FLAGS% /LD "%HERE%tests\probe\fake_title.cpp" %OBJ% /Fe"%TOUT%\fake_title.dll" -fuse-ld=lld
 if errorlevel 1 (echo BUILD FAILED: fake_title.dll & exit /b 1)

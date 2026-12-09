@@ -480,8 +480,8 @@ inline std::int32_t _0xE600F61F54A444A6() noexcept {
     return invoke<std::int32_t>(0xE600F61F54A444A6ull);
 }
 
-/* void _0xF232C2C546AC16D0(const char* p0) [observed] */
-inline void _0xF232C2C546AC16D0(const char* p0) noexcept {
+/* void _0xF232C2C546AC16D0(Hash p0) [observed] */
+inline void _0xF232C2C546AC16D0(std::uint32_t p0) noexcept {
     return invoke<void>(0xF232C2C546AC16D0ull, p0);
 }
 
@@ -1214,8 +1214,8 @@ inline bool DECOR_SET_INT(g6_entity entity, std::uint32_t propertyName, std::int
     return invoke<bool>(0xE88F4D7F52A6090Full, entity.lo, entity.hi, propertyName, value);
 }
 
-/* BOOL DECOR_SET_STRING(Entity entity, Hash propertyName, const char* value) [observed] */
-inline bool DECOR_SET_STRING(g6_entity entity, std::uint32_t propertyName, const char* value) noexcept {
+/* BOOL DECOR_SET_STRING(Entity entity, Hash propertyName, Hash value) [observed] */
+inline bool DECOR_SET_STRING(g6_entity entity, std::uint32_t propertyName, std::uint32_t value) noexcept {
     return invoke<bool>(0x0671C1A3FF7AFDFCull, entity.lo, entity.hi, propertyName, value);
 }
 
@@ -2095,8 +2095,8 @@ inline void _SET_ENTITY_THREAT_TIER(g6_entity entity, std::int32_t tier, bool p2
     return invoke<void>(0x4B436BAC8CBE9B07ull, entity.lo, entity.hi, tier, static_cast<std::uint64_t>(p2 ? 1 : 0));
 }
 
-/* void _SET_MATERIAL_FILL_LEVEL_FOR_ENTITY(Entity entity, int expressionType, const char* dofName, float fillState) [observed] */
-inline void _SET_MATERIAL_FILL_LEVEL_FOR_ENTITY(g6_entity entity, std::int32_t expressionType, const char* dofName, float fillState) noexcept {
+/* void _SET_MATERIAL_FILL_LEVEL_FOR_ENTITY(Entity entity, int expressionType, Hash dofName, float fillState) [observed] */
+inline void _SET_MATERIAL_FILL_LEVEL_FOR_ENTITY(g6_entity entity, std::int32_t expressionType, std::uint32_t dofName, float fillState) noexcept {
     return invoke<void>(0x669655FFB29EF1A9ull, entity.lo, entity.hi, expressionType, dofName, fillState);
 }
 
@@ -2622,8 +2622,8 @@ inline void STOP_PARTICLE_FX_LOOPED(std::int32_t ptfxHandle, bool p1) noexcept {
     return invoke<void>(0x22970F3A088B133Bull, ptfxHandle, static_cast<std::uint64_t>(p1 ? 1 : 0));
 }
 
-/* void USE_PARTICLE_FX_ASSET(const char* fxName) [observed] */
-inline void USE_PARTICLE_FX_ASSET(const char* fxName) noexcept {
+/* void USE_PARTICLE_FX_ASSET(Hash fxName) [observed] */
+inline void USE_PARTICLE_FX_ASSET(std::uint32_t fxName) noexcept {
     return invoke<void>(0xA10DB07FC234DD12ull, fxName);
 }
 
@@ -2727,8 +2727,8 @@ inline void _ANIMPOSTFX_STOP_STACKHASH_POSTFX(std::uint32_t effectNameHash) noex
     return invoke<void>(0xEDA5CBECF56E1386ull, effectNameHash);
 }
 
-/* void _ANIMPOSTFX_STOP_TAG(const char* effectName) [observed] */
-inline void _ANIMPOSTFX_STOP_TAG(const char* effectName) noexcept {
+/* void _ANIMPOSTFX_STOP_TAG(Hash effectName) [observed] */
+inline void _ANIMPOSTFX_STOP_TAG(std::uint32_t effectName) noexcept {
     return invoke<void>(0xAD74C22A541AB987ull, effectName);
 }
 
@@ -4132,8 +4132,8 @@ inline std::int32_t _0xDC057B86FC157031() noexcept {
     return invoke<std::int32_t>(0xDC057B86FC157031ull);
 }
 
-/* void _0xF63FA29D4A9ACA86(Entity entity, const char* string) [observed] */
-inline void _0xF63FA29D4A9ACA86(g6_entity entity, const char* string) noexcept {
+/* void _0xF63FA29D4A9ACA86(Entity entity, Hash string) [observed] */
+inline void _0xF63FA29D4A9ACA86(g6_entity entity, std::uint32_t string) noexcept {
     return invoke<void>(0xF63FA29D4A9ACA86ull, entity.lo, entity.hi, string);
 }
 
@@ -6917,8 +6917,8 @@ inline void _SET_PED_BLACKBOARD_FLOAT(g6_entity ped, std::uint32_t variableName,
     return invoke<void>(0x437C08DB4FEBE2BDull, ped.lo, ped.hi, variableName, value, removeTimer);
 }
 
-/* void _SET_PED_BLACKBOARD_HASH(Ped ped, Hash variableName, const char* value, int removeTimer) [observed] */
-inline void _SET_PED_BLACKBOARD_HASH(g6_entity ped, std::uint32_t variableName, const char* value, std::int32_t removeTimer) noexcept {
+/* void _SET_PED_BLACKBOARD_HASH(Ped ped, Hash variableName, Hash value, int removeTimer) [observed] */
+inline void _SET_PED_BLACKBOARD_HASH(g6_entity ped, std::uint32_t variableName, std::uint32_t value, std::int32_t removeTimer) noexcept {
     return invoke<void>(0xA762C9D6CF165E0Dull, ped.lo, ped.hi, variableName, value, removeTimer);
 }
 
@@ -24330,11 +24330,6 @@ inline void N_B692D7810FFC2C46() noexcept {
     return invoke<void>(0xB692D7810FFC2C46ull);
 }
 
-/* int N_B6969AE552C6E537() [observed] */
-inline std::int32_t N_B6969AE552C6E537() noexcept {
-    return invoke<std::int32_t>(0xB6969AE552C6E537ull);
-}
-
 /* void N_B697DC995E15E684(Any p0) [observed] */
 inline void N_B697DC995E15E684(std::int32_t p0) noexcept {
     return invoke<void>(0xB697DC995E15E684ull, p0);
@@ -32233,8 +32228,8 @@ inline void TASK_RAPPEL_FROM_HELI(g6_entity ped, float minHeightAboveGround) noe
     return invoke<void>(0x09693B0312F91649ull, ped.lo, ped.hi, minHeightAboveGround);
 }
 
-/* void TASK_REACT(Ped ped, Entity reactingTo, Vector3 coords, const char* reactionName, float p6, float p7, int p8) [observed] */
-inline void TASK_REACT(g6_entity ped, g6_entity reactingTo, g6_vec3 coords, const char* reactionName, float p6, float p7, std::int32_t p8) noexcept {
+/* void TASK_REACT(Ped ped, Entity reactingTo, Vector3 coords, Hash reactionName, float p6, float p7, int p8) [observed] */
+inline void TASK_REACT(g6_entity ped, g6_entity reactingTo, g6_vec3 coords, std::uint32_t reactionName, float p6, float p7, std::int32_t p8) noexcept {
     return invoke<void>(0xC4C32C31920E1B70ull, ped.lo, ped.hi, reactingTo.lo, reactingTo.hi, g6_arg_vec3_lo(coords), g6_arg_vec3_hi(coords), reactionName, p6, p7, p8);
 }
 
@@ -32948,6 +32943,11 @@ namespace uilog {
 /* void _UILOG_CLEAR_CACHED_OBJECTIVE() [observed] */
 inline void _UILOG_CLEAR_CACHED_OBJECTIVE() noexcept {
     return invoke<void>(0xDFF0D417277B41F8ull);
+}
+
+/* BOOL _UILOG_IS_CACHED_OBJECTIVE_DISPLAYED() [observed] */
+inline bool _UILOG_IS_CACHED_OBJECTIVE_DISPLAYED() noexcept {
+    return invoke<bool>(0xB6969AE552C6E537ull);
 }
 
 /* void _UILOG_PRINT_CACHED_OBJECTIVE(uint64_t a0) [observed] */

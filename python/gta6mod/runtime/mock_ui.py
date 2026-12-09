@@ -13,6 +13,9 @@ in sdk/docs/script_layer.md, "Mock UI"), so a Python UI mod and its Luau twin ca
 * Tree nodes start closed; the first tab of a bar is selected until another is clicked; windows are open.
 * Unbalanced begin/end, tree, tab bar or tab item calls are errors (``errors``, logged at ERROR).
 * While a frame runs, the owning backend refuses natives (in-game frames run on the render thread).
+* Drawing (``gta6mod.ui.draw``) writes one ``draw ...`` line per call, the same as the C mock (formats:
+  sdk/docs/ui_draw.md, "Mock transcript"); a clip rect left pushed by a frame function is an error. The mock font is
+  13 px with a 7 px advance; the viewport is 1920x1080 at DPI scale 1.
 """
 from __future__ import annotations
 
@@ -20,6 +23,63 @@ import struct
 from typing import Sequence
 
 from .ui_backend import FRAME_ALWAYS, Color, Frame, FrameFn, UiBackend
+
+MAX_CLIP_DEPTH = 32
+
+
+def _p1(v: float) -> str:
+    """printf("%.1f") of a C float."""
+    return f"{_f32(v):.1f}"
+
+
+def _p3(v: float) -> str:
+    return f"{_f32(v):.3f}"
+
+
+def _col(c: int) -> str:
+    return f"#{c & 0xFF:02x}{(c >> 8) & 0xFF:02x}{(c >> 16) & 0xFF:02x}{(c >> 24) & 0xFF:02x}"
+
+
+_HALIGN = ("left", "center", "right", "?")
+_VALIGN = ("top", "middle", "bottom", "?")
+
+
+def draw_line_text(op: str, a: tuple) -> str:
+    """The transcript line of one drawing call (runtime/src/mock_backend.c, "mock HUD drawing")."""
+    if op == "set_layer":
+        return f"draw layer {'foreground' if a[0] == 1 else 'background'}"
+    if op == "push_clip_rect":
+        return f"draw clip {_p1(a[0])},{_p1(a[1])} {_p1(a[2])},{_p1(a[3])}"
+    if op == "pop_clip_rect":
+        return "draw unclip"
+    if op == "line":
+        return f"draw line {_p1(a[0])},{_p1(a[1])} {_p1(a[2])},{_p1(a[3])} {_col(a[4])} w={_p1(a[5])}"
+    if op == "polyline":
+        pts, c, t, flags = a
+        return (f"draw polyline {len(pts)} points from {_p1(pts[0][0])},{_p1(pts[0][1])} "
+                f"{'closed' if flags & 1 else 'open'} {_col(c)} w={_p1(t)}")
+    if op == "convex_poly_filled":
+        pts, c = a
+        return f"draw convex_poly_filled {len(pts)} points from {_p1(pts[0][0])},{_p1(pts[0][1])} {_col(c)}"
+    if op == "circle":
+        return f"draw circle {_p1(a[0])},{_p1(a[1])} r={_p1(a[2])} {_col(a[3])} seg={a[4]} w={_p1(a[5])}"
+    if op == "circle_filled":
+        return f"draw circle_filled {_p1(a[0])},{_p1(a[1])} r={_p1(a[2])} {_col(a[3])} seg={a[4]}"
+    if op == "arc":
+        return (f"draw arc {_p1(a[0])},{_p1(a[1])} r={_p1(a[2])} {_p3(a[3])}..{_p3(a[4])} {_col(a[5])} seg={a[6]} "
+                f"w={_p1(a[7])}")
+    if op == "ring_filled":
+        return (f"draw ring_filled {_p1(a[0])},{_p1(a[1])} r={_p1(a[2])}..{_p1(a[3])} {_p3(a[4])}..{_p3(a[5])} "
+                f"{_col(a[6])} seg={a[7]}")
+    if op == "rect":
+        return f"draw rect {_p1(a[0])},{_p1(a[1])} {_p1(a[2])},{_p1(a[3])} {_col(a[4])} round={_p1(a[5])} w={_p1(a[6])}"
+    if op == "rect_filled":
+        return f"draw rect_filled {_p1(a[0])},{_p1(a[1])} {_p1(a[2])},{_p1(a[3])} {_col(a[4])} round={_p1(a[5])}"
+    if op == "text":
+        x, y, size, c, align, text = a
+        return (f"draw text {_p1(x)},{_p1(y)} size={_p1(size)} {_col(c)} {_HALIGN[align & 3]} {_VALIGN[(align >> 2) & 3]} "
+                + text.replace("\n", "\\n"))
+    raise ValueError(f"unknown drawing call {op!r}")
 
 
 def _f32(v: float) -> float:
@@ -62,6 +122,7 @@ class MockUi(UiBackend):
         self._bar = ""
         self._depth = 0
         self._windows = self._trees = self._bars = self._tabs = 0
+        self._clips = 0
 
     # -- driver -----------------------------------------------------------------------------------------
     def click(self, label: str) -> None:
@@ -99,10 +160,19 @@ class MockUi(UiBackend):
                 if not self.menu_open and not (flags & FRAME_ALWAYS):
                     continue
                 self._depth = self._windows = self._trees = self._bars = self._tabs = 0
+                self._clips = 0
                 self._line(f"frame {name}")
                 self._depth = 1
                 fn(fr)
                 ran += 1
+                if self._clips:
+                    msg = f"ui frame '{name}' left {self._clips} clip rect(s) pushed"
+                    self._depth = 1
+                    self._line(f"error: {msg}")
+                    self.errors += 1
+                    self._clips = 0
+                    if self.backend is not None:
+                        self.backend.log("ERROR", "mock-ui", msg)
                 if self._windows or self._trees or self._bars or self._tabs:
                     msg = (f"ui frame '{name}' left {self._windows} window(s), {self._trees} tree node(s), "
                            f"{self._bars} tab bar(s), {self._tabs} tab item(s) open")
@@ -366,3 +436,34 @@ class MockUi(UiBackend):
                    width: float, height: float) -> None:
         if self.in_frame:
             self._line(f"plot_lines {label} ({len(values)} values{', ' + overlay if overlay else ''})")
+
+    # -- HUD drawing ----------------------------------------------------------------------------------------
+    draw_available = True
+
+    def draw(self, op: str, args: tuple) -> bool:
+        if not self.in_frame:
+            return False
+        if op == "push_clip_rect":
+            if self._clips >= MAX_CLIP_DEPTH:
+                self._error_line("draw push_clip_rect rejected: clip rects nested deeper than 32")
+                return False
+            self._clips += 1
+        elif op == "pop_clip_rect":
+            if self._clips <= 0:
+                self._error_line("draw pop_clip_rect rejected: no clip rect of this callback is pushed")
+                return False
+            self._clips -= 1
+        self._line(draw_line_text(op, args))
+        return True
+
+    def _error_line(self, text: str) -> None:
+        self._line(text)
+        self.errors += 1
+
+    def text_size(self, size: float, text: str) -> tuple[float, float]:
+        from ..ui_draw import mock_text_size
+        return mock_text_size(size, text)
+
+    def viewport(self):
+        from ..ui_draw import MOCK_FONT_SIZE, Viewport
+        return Viewport(1920.0, 1080.0, 1.0, MOCK_FONT_SIZE, max(0, self.frame_no - 1))

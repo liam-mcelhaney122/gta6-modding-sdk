@@ -1,0 +1,28 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="256" height="256" viewBox="0 0 256 256" role="img" aria-label="8Ball application icon">
+  <!-- Original vector artwork. No font or external image dependencies. -->
+  <defs>
+    <linearGradient id="sunset" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#2A1A4A"/>
+      <stop offset="0.23" stop-color="#4A2462"/>
+      <stop offset="0.47" stop-color="#8A3F66"/>
+      <stop offset="0.67" stop-color="#E292B4"/>
+      <stop offset="0.85" stop-color="#FFA77F"/>
+      <stop offset="1" stop-color="#FFD592"/>
+    </linearGradient>
+    <linearGradient id="ball" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#4A2462"/>
+      <stop offset="0.46" stop-color="#2A1A4A"/>
+      <stop offset="1" stop-color="#1A1130"/>
+    </linearGradient>
+  </defs>
+  <rect x="8" y="8" width="240" height="240" rx="50" fill="url(#sunset)"/>
+  <circle cx="128" cy="134" r="90" fill="url(#ball)"/>
+  <path data-detail="true" d="M 63 107 C 72 74 101 52 135 52 C 107 60 84 79 76 108 C 72 113 65 113 63 107 Z" fill="#E292B4" opacity="0.42"/>
+  <circle cx="142" cy="119" r="40" fill="#FFE9C8"/>
+  <!-- Hand-drawn eight: one connected silhouette and two open counters. -->
+  <g data-detail="true">
+    <path d="M 142 92 C 121 92 118 110 129 118 C 112 126 118 147 142 147 C 166 147 172 126 155 118 C 166 110 163 92 142 92 Z" fill="#1A1130"/>
+    <ellipse cx="142" cy="106" rx="6" ry="6" fill="#FFE9C8"/>
+    <ellipse cx="142" cy="132" rx="8" ry="7" fill="#FFE9C8"/>
+  </g>
+</svg>

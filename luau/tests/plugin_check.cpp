@@ -4,7 +4,7 @@
 // Passes when the plugin loads, its scheduler tick drives the Luau scripts (where_am_i
 // logs twice), god_mode's toggle (INPUT_DETONATE pressed at 1008 ms) is switched off by the stop event
 // (g6_plugin_stop) and not again by unload, nothing is logged at ERROR, and the tick is unregistered
-// on unload. UI: trainer_menu registers its menu through the host's g6_ui_api (the mock UI draws a frame after
+// on unload. UI: trainer_menu registers its menu and hud_gauge its HUD (ui.draw) through the host's g6_ui_api (the mock UI draws a frame after
 // every tick) and g6_plugin_unload unregisters it.
 #include "gta6mod/gta6mod.h"
 #include "gta6mod/controls.h"
@@ -78,6 +78,8 @@ int main(int argc, char** argv) {
     // trainer_menu's view loop: observed GET_ENTITY_COORDS_F44D and GET_PLAYER_WANTED_LEVEL
     g6_mock_register_native(0xA86D5F069399F44Dull, n_coords, nullptr);
     g6_mock_register_native(0xABC532F9098BFD9Dull, n_false, nullptr);
+    // objective_overlay's loop: _UILOG_IS_CACHED_OBJECTIVE_DISPLAYED (never displayed here, so nothing is drawn)
+    g6_mock_register_native(0xB6969AE552C6E537ull, n_false, nullptr);
 
     _putenv_s("G6_LUAU_LIB", argv[2]);
     _putenv_s("G6_LUAU_MODS", argv[3]);
@@ -96,13 +98,15 @@ int main(int argc, char** argv) {
 
     if (load(&g_api) != G6_OK) return fail("g6_plugin_load");
     if (g_registered != 1) return fail("scheduler tick not registered");
-    if (g6_mock_ui_registered() != 1) return fail("trainer_menu's UI frame not registered");
-    bool menu_drawn = false;
+    if (g6_mock_ui_registered() != 2) return fail("trainer_menu's and hud_gauge's UI frames not registered");
+    bool menu_drawn = false, hud_drawn = false;
     for (int t = 0; t <= 2016; t += 16) {
         g6_mock_step(16);
-        if (g6_mock_ui_frame() == 1 && std::strstr(g6_mock_ui_transcript(), "text Player: 1.0 2.0 3.0")) menu_drawn = true;
+        if (g6_mock_ui_frame() == 2 && std::strstr(g6_mock_ui_transcript(), "text Player: 1.0 2.0 3.0")) menu_drawn = true;
+        if (std::strstr(g6_mock_ui_transcript(), "draw convex_poly_filled 5 points")) hud_drawn = true;
     }
     if (!menu_drawn) return fail("trainer_menu's menu never showed the player's coordinates");
+    if (!hud_drawn) return fail("hud_gauge never drew its needle");
     if (g_god_on != 1 || g_god_off != 0) return fail("god_mode should be on before the stop event");
     stop();  // the runtime's stop event, before unload
     if (g_god_off != 1) return fail("stop event did not switch god_mode off");

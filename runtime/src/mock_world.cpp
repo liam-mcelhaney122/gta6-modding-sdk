@@ -6,6 +6,7 @@
 #include "mock_world.hpp"
 
 #include "gta6mod/script_objects.h"
+#include "g6_input_engine.h"
 
 #include <algorithm>
 #include <cmath>
@@ -13,7 +14,10 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <map>
+#include <set>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace g6mock {
@@ -29,6 +33,8 @@ struct Ent {
     float    vx, vy, vz;
     uint64_t in_vehicle;  // peds: handle of the vehicle they are in, 0 = none
     bool     script_owned; // created by a script (mission entity): DELETE_* removes it
+    bool     object;       // a prop or pickup (the mock registry's); neither a ped nor a vehicle
+    bool     aircraft;     // a helicopter made by --vehicle pilot
 };
 struct Model { uint32_t hash; uint64_t loaded_at; };
 struct Cell { long x, y; uint64_t loaded_at; };
@@ -56,13 +62,42 @@ int64_t              g_clock = 12 * 3600;  // seconds since midnight
 bool                 g_clock_paused = false;
 float                g_time_scale = 1.f;
 std::string          g_objective;          // _UILOG cached objective text (at most 511 bytes)
+bool                 g_objective_flag = false;     // +0x535: set by PRINT, cleared by CLEAR (and by the display time)
+bool                 g_objective_timed = false;    // false: PRINT got a negative time (no timeout, a mock assumption)
+uint64_t             g_objective_until = 0;        // game ms the display time runs out
+std::map<std::pair<uint64_t, uint32_t>, std::pair<uint32_t, int32_t>> g_blackboard;  // (ped, var) -> (value, timer)
+std::map<uint32_t, int32_t> g_decor_types;                       // DECOR_REGISTER: name -> type
+std::map<std::pair<uint64_t, uint32_t>, uint32_t> g_decors;      // DECOR_SET_STRING: (entity, name) -> value
+std::set<uint32_t>   g_relationship_groups;
+std::string          g_draw_last_rect, g_draw_last_sprite;  // the last draw item of each kind logged
+// host input (sdk/docs/input.md, "Offline"): held pad buttons / keys / trigger presses until their release time,
+// axis ramps, the gate bits; pushed into gta6mod_mock.dll (g6_mock_input_*) whenever they change
+struct HeldIn { g6ie_input in; uint64_t until; };
+struct Ramp { g6ie_input in; float from, to; uint64_t start, dur; };
+std::vector<HeldIn>  g_in_held;
+std::vector<Ramp>    g_ramps;
+float                g_axis[G6_INPUT_MAX_PADS][G6IE_AX_COUNT] = {};   // set by --axis (ramps end at their value)
+uint32_t             g_gate = 0;
+// the scenario's vehicles (--vehicle): the car and the helicopter it made, reused by later events
+uint64_t             g_scn_car = 0, g_scn_heli = 0;
 
 uint64_t world_now() { return g_mock->game_time_ms(); }
+void world_log(const std::string& msg) { if (g_mock && g_mock->log) g_mock->log(G6_LOG_INFO, "mock", msg.c_str()); }
 
 uint64_t spawn(bool vehicle, uint32_t model, float x, float y, float z, float heading) {
     const int32_t hp = vehicle ? 1000 : 200;
-    g_ents.push_back({ g_next_handle, vehicle, model, x, y, z, heading, hp, hp, false, true, false, true, 0.f, 0.f, 0.f, 0, false });
+    g_ents.push_back({ g_next_handle, vehicle, model, x, y, z, heading, hp, hp, false, true, false, true, 0.f, 0.f, 0.f, 0, false, false, false });
     return g_next_handle++;
+}
+std::string hex(uint64_t v, int width = 0) {
+    char b[32];
+    std::snprintf(b, sizeof b, "0x%0*llx", width, (unsigned long long)v);
+    return b;
+}
+std::string fmt(const char* f, double v) {
+    char b[64];
+    std::snprintf(b, sizeof b, f, v);
+    return b;
 }
 // Entity = 2 slots (lo, hi), findings/phase5/23_handle_abi.md. Mock handles have hi == 0.
 Ent* ent_at(const uint64_t* slots) {
@@ -163,12 +198,18 @@ void G6_CALL n_vehicle_using(g6_native_call* c, void*) {
     c->ret[0] = (e && e->in_vehicle && by_handle(e->in_vehicle)) ? e->in_vehicle : 0;
     c->ret[1] = 0;
 }
-void G6_CALL n_set_into_vehicle(g6_native_call* c, void*) {  // (e ped, e vehicle, int seat): seat ignored
+// The player's seat as the vehicle-state table reports it (g6_mock_vehicle_seat): -1 = driver, other seats passenger.
+void seat_player(const Ent& v, int32_t seat) {
+    const int32_t s = seat == -1 ? (v.aircraft ? G6_SEAT_AIRCRAFT_PILOT : G6_SEAT_DRIVER) : G6_SEAT_PASSENGER;
+    g6_mock_vehicle_seat(s, v.h, v.aircraft ? 1 : 0);
+}
+void G6_CALL n_set_into_vehicle(g6_native_call* c, void*) {  // (e ped, e vehicle, int seat): -1 driver, else passenger
     Ent* p = ent(c->args);
     const Ent* v = ent_at(c->args + 2);
     if (!p || !v) return;
     p->in_vehicle = v->h;
     p->x = v->x; p->y = v->y; p->z = v->z;
+    if (p->h == kPlayer) seat_player(*v, i32(c->args[4]));
 }
 void G6_CALL n_create_vehicle(g6_native_call* c, void*) {
     const uint32_t m = (uint32_t)c->args[0];
@@ -187,7 +228,11 @@ void G6_CALL n_delete_entity(g6_native_call* c, void*) {  // DELETE_ENTITY / _PE
     if (const Ent* e = ent_at(slots); e && e->script_owned) {
         const uint64_t h = e->h;
         g_ents.erase(g_ents.begin() + (e - g_ents.data()));
-        for (auto& q : g_ents) if (q.in_vehicle == h) q.in_vehicle = 0;
+        for (auto& q : g_ents)
+            if (q.in_vehicle == h) {
+                q.in_vehicle = 0;
+                if (q.h == kPlayer) g6_mock_vehicle_seat(G6_SEAT_NONE, 0, 0);
+            }
     }
     p->lo = 0; p->hi = 0;
 }
@@ -274,18 +319,81 @@ void G6_CALL n_set_max_wanted(g6_native_call* c, void*) {
     g_max_wanted = i32(c->args[0]);
     g_wanted = std::min(g_wanted, g_max_wanted);
 }
+// SET_PLAYER_WANTED_LEVEL ('ei>n'): the player ped only; level <= 0 clears; the max is not applied (not established).
+void G6_CALL n_set_wanted(g6_native_call* c, void*) { if (is_player_ped(c->args)) g_wanted = std::max(i32(c->args[2]), 0); }
+
+// ---- hashed-name natives (Python mock: same semantics and log text)
+// _SET_PED_BLACKBOARD_HASH ('euui>n'): stored per (ped, variable) for an existing ped, and logged.
+void G6_CALL n_blackboard_hash(g6_native_call* c, void*) {
+    const Ent* e = ent(c->args);
+    if (!e || e->vehicle || e->object) return;  // peds only
+    const uint32_t var = (uint32_t)c->args[2], val = (uint32_t)c->args[3];
+    const int32_t timer = i32(c->args[4]);
+    g_blackboard[{ e->h, var }] = { val, timer };
+    world_log("blackboard hash on " + hex(e->h) + ": " + hex(var, 8) + " = " + hex(val, 8) + " (remove timer " + std::to_string(timer) + ")");
+}
+// DECOR_REGISTER ('ui>n') records the type; DECOR_SET_STRING ('euu>b') stores the value and returns true only for an
+// existing entity and a decorator registered with type 4 (the handler's type check, findings 38 §2.2; that the
+// registered type is the checked field is a mock assumption).
+void G6_CALL n_decor_register(g6_native_call* c, void*) { g_decor_types[(uint32_t)c->args[0]] = i32(c->args[1]); }
+void G6_CALL n_decor_set_string(g6_native_call* c, void*) {
+    const Ent* e = ent(c->args);
+    const uint32_t name = (uint32_t)c->args[2], val = (uint32_t)c->args[3];
+    const auto t = g_decor_types.find(name);
+    if (!e || t == g_decor_types.end() || t->second != 4) { c->ret[0] = 0; return; }
+    g_decors[{ e->h, name }] = val;
+    world_log("decor string on " + hex(e->h) + ": " + hex(name, 8) + " = " + hex(val, 8));
+    c->ret[0] = 1;
+}
+// TASK_REACT ('eewuffi>n'): logged for an existing ped.
+void G6_CALL n_task_react(g6_native_call* c, void*) {
+    const Ent* e = ent(c->args);
+    if (!e || e->vehicle || e->object) return;
+    const g6_vec3 p = vec_at(c->args + 4);
+    world_log("task react " + hex(e->h) + ": to " + hex(c->args[2]) + " at " + fmt("%.1f", p.x) + " " + fmt("%.1f", p.y) + " " +
+              fmt("%.1f", p.z) + " reaction " + hex((uint32_t)c->args[6], 8) + " p6 " + fmt("%.2f", f(c->args[7])) + " p7 " +
+              fmt("%.2f", f(c->args[8])) + " p8 " + std::to_string(i32(c->args[9])));
+}
+// ADD_RELATIONSHIP_GROUP ('uI>b'): name 0 -> false; otherwise the group hash written back is the name (a mock
+// assumption) and the result is true. REMOVE_RELATIONSHIP_GROUP ('u>n') drops it. Both log.
+void G6_CALL n_add_relationship_group(g6_native_call* c, void*) {
+    const uint32_t name = (uint32_t)c->args[0];
+    if (!name) { c->ret[0] = 0; return; }
+    g_relationship_groups.insert(name);
+    if (auto* out = (int64_t*)(uintptr_t)c->args[1]) *out = (int64_t)name;
+    world_log("relationship group added " + hex(name, 8));
+    c->ret[0] = 1;
+}
+void G6_CALL n_remove_relationship_group(g6_native_call* c, void*) {
+    const uint32_t name = (uint32_t)c->args[0];
+    if (g_relationship_groups.erase(name)) world_log("relationship group removed " + hex(name, 8));
+}
 
 // ---- _UILOG cached objective (G-087): 'T>n', 'q>n', '>n'. The text object is read the game's way
 // (g6_script_text_read: +0x18, virtual +0x18); SET keeps at most 511 bytes, PRINT shows a non-empty text and logs
 // "objective shown: TEXT (MS ms)", CLEAR empties it and logs "objective cleared" when there was one.
-void world_log(const std::string& msg) { if (g_mock && g_mock->log) g_mock->log(G6_LOG_INFO, "mock", msg.c_str()); }
+// PRINT sets the display flag and time (a negative time: no timeout, a mock assumption); the time runs out after
+// that many game ms. SET while the objective is displayed re-shows it with 7500 ms (findings 35 §5).
+// _UILOG_IS_CACHED_OBJECTIVE_DISPLAYED: flag set, time left and text not empty (findings 38 §3.1).
+constexpr uint64_t kObjectiveReshowMs = 7500;
+bool objective_displayed() {
+    return !g_objective.empty() && g_objective_flag && (!g_objective_timed || world_now() < g_objective_until);
+}
 void G6_CALL n_objective_set(g6_native_call* c, void*) {
     const char* t = g6_script_text_read(reinterpret_cast<const void*>(static_cast<uintptr_t>(c->args[0])));
+    const bool shown = objective_displayed();
     g_objective = t ? std::string(t, std::min<size_t>(std::strlen(t), 511)) : std::string();
+    if (shown) { g_objective_timed = true; g_objective_until = world_now() + kObjectiveReshowMs; }
 }
 void G6_CALL n_objective_print(g6_native_call* c, void*) {
-    if (!g_objective.empty()) world_log("objective shown: " + g_objective + " (" + std::to_string(i32(c->args[0])) + " ms)");
+    if (g_objective.empty()) return;
+    const int32_t ms = i32(c->args[0]);
+    g_objective_flag = true;
+    g_objective_timed = ms >= 0;
+    g_objective_until = ms >= 0 ? world_now() + (uint64_t)ms : 0;
+    world_log("objective shown: " + g_objective + " (" + std::to_string(ms) + " ms)");
 }
+void G6_CALL n_objective_displayed(g6_native_call* c, void*) { c->ret[0] = objective_displayed() ? 1 : 0; }
 // _BUSYSPINNER_SET_TEXT ('S>n'): logs "busyspinner: TEXT" with the text read from the String the game's way.
 void G6_CALL n_busyspinner_text(g6_native_call* c, void*) {
     const char* t = g6_script_string_text(reinterpret_cast<const void*>(static_cast<uintptr_t>(c->args[0])));
@@ -294,6 +402,84 @@ void G6_CALL n_busyspinner_text(g6_native_call* c, void*) {
 void G6_CALL n_objective_clear(g6_native_call*, void*) {
     if (!g_objective.empty()) world_log("objective cleared");
     g_objective.clear();
+    g_objective_flag = false;
+}
+
+// ---- script entity registry (_GET_REGISTERED_*, 'u>e' / 'u>i' / 'u>h'). Mock ids only, and only for a lookup of
+// the id's type (the game's typed builder returns a null handle otherwise); the ped lookup also takes a perschar id
+// and returns its ped, as the game's does. Entities are created on first lookup (not script-owned): at the origin,
+// heading 0, model joaat(type tag), health as for spawn(). Same table as the Python mock (MOCK_REGISTRY).
+struct RegEntry { uint32_t id; const char* tag; uint64_t value; bool vehicle, object; };
+constexpr RegEntry kRegistry[] = {
+    { 0xA001u, "ped", 0x2001, false, false },         { 0xA002u, "vehicle", 0x2002, true, false },
+    { 0xA003u, "prop", 0x2003, false, true },         { 0xA004u, "pickup", 0x2004, false, true },
+    { 0xA005u, "weaponpickup", 0x2005, false, true }, { 0xA006u, "train", 0x2006, true, false },
+    { 0xA007u, "perschar", 0x2007, false, false },    { 0xA008u, "volume", 8, false, false },
+};
+constexpr uint64_t kPerscharLo = 0x9C00000000000000ull, kPerscharHi = 0x9C9Cull;
+const RegEntry* reg_find(uint64_t slot, const char* tag1, const char* tag2 = nullptr) {
+    const uint32_t id = (uint32_t)slot;
+    for (const auto& r : kRegistry)
+        if (r.id == id && (!std::strcmp(r.tag, tag1) || (tag2 && !std::strcmp(r.tag, tag2)))) return &r;
+    return nullptr;
+}
+uint64_t reg_entity(const RegEntry& r) {
+    if (!by_handle(r.value)) {
+        const int32_t hp = r.vehicle ? 1000 : 200;
+        g_ents.push_back({ r.value, r.vehicle, g6_joaat(r.tag), 0.f, 0.f, 0.f, 0.f, hp, hp, false, true, false, true, 0.f, 0.f, 0.f, 0, false, r.object, false });
+    }
+    return r.value;
+}
+void reg_lookup(g6_native_call* c, const char* tag1, const char* tag2 = nullptr) {
+    const RegEntry* r = reg_find(c->args[0], tag1, tag2);
+    c->ret[0] = r ? reg_entity(*r) : 0;
+    c->ret[1] = 0;
+}
+void G6_CALL n_registered_ped(g6_native_call* c, void*) { reg_lookup(c, "ped", "perschar"); }
+void G6_CALL n_registered_vehicle(g6_native_call* c, void*) { reg_lookup(c, "vehicle"); }
+void G6_CALL n_registered_train(g6_native_call* c, void*) { reg_lookup(c, "train"); }
+void G6_CALL n_registered_prop(g6_native_call* c, void*) { reg_lookup(c, "prop"); }
+void G6_CALL n_registered_pickup(g6_native_call* c, void*) { reg_lookup(c, "pickup"); }
+void G6_CALL n_registered_weapon_pickup(g6_native_call* c, void*) { reg_lookup(c, "weaponpickup"); }
+void G6_CALL n_registered_perschar_ped(g6_native_call* c, void*) { reg_lookup(c, "perschar"); }
+void G6_CALL n_registered_perschar(g6_native_call* c, void*) {
+    const RegEntry* r = reg_find(c->args[0], "perschar");
+    c->ret[0] = r ? (kPerscharLo | r->id) : 0;
+    c->ret[1] = r ? kPerscharHi : 0;
+}
+void G6_CALL n_registered_volume(g6_native_call* c, void*) {
+    const RegEntry* r = reg_find(c->args[0], "volume");
+    c->ret[0] = r ? r->value : 0xFFFFFFFFull;  // -1: no volume
+}
+
+// ---- 2D draw builder (_DRAW_RECT 'ifffffiiii>n', _DRAW_SPRITE_WITH_UV 'qqfffffiiiiffff>n'): colours clamped to
+// 0..255 as the builder does; one "draw rect ..." / "draw sprite ..." log line whenever the item differs from the
+// last one of its kind logged (a mod draws every tick). Same text as the Python mock.
+int32_t chan(uint64_t slot) { return std::clamp(i32(slot), 0, 255); }
+void draw_line(std::string& last, const std::string& line) {
+    if (last != line) { last = line; world_log(line); }
+}
+std::string rgba(const uint64_t* a) {
+    return "rgba " + std::to_string(chan(a[0])) + " " + std::to_string(chan(a[1])) + " " + std::to_string(chan(a[2])) + " " +
+           std::to_string(chan(a[3]));
+}
+std::string box(const uint64_t* a) {  // x y w h heading
+    return fmt("%.3f", f(a[0])) + " " + fmt("%.3f", f(a[1])) + " " + fmt("%.3f", f(a[2])) + " " + fmt("%.3f", f(a[3])) +
+           " heading " + fmt("%.1f", f(a[4]));
+}
+// SET_CONTROL_SHAKE (int control, int duration, int frequency), 'iii>n' (observed; the helper game.vibrate uses it)
+void G6_CALL n_control_shake(g6_native_call* c, void*) {
+    world_log("control shake " + std::to_string(i32(c->args[0])) + " " + std::to_string(i32(c->args[1])) + " ms frequency " +
+              std::to_string(i32(c->args[2])));
+}
+void G6_CALL n_draw_rect(g6_native_call* c, void*) {
+    draw_line(g_draw_last_rect, "draw rect " + box(c->args + 1) + " " + rgba(c->args + 6) + " p0 " + std::to_string(i32(c->args[0])));
+}
+void G6_CALL n_draw_sprite(g6_native_call* c, void*) {
+    const uint64_t* a = c->args;
+    draw_line(g_draw_last_sprite, "draw sprite " + hex(a[0]) + " " + hex(a[1]) + " " + box(a + 2) + " " + rgba(a + 7) + " uv " +
+                                      fmt("%.3f", f(a[11])) + " " + fmt("%.3f", f(a[12])) + " " + fmt("%.3f", f(a[13])) + " " +
+                                      fmt("%.3f", f(a[14])));
 }
 
 // Scenario points ('h', 16-byte non-entity handles, G-099): a non-zero registry id gives lo = 0x5C<<56 | id,
@@ -308,6 +494,47 @@ void G6_CALL n_scenario_point_exists(g6_native_call* c, void*) {
     const uint64_t lo = c->args[0], hi = c->args[1];
     c->ret[0] = ((uint32_t)lo != 0 && (lo >> 32) == (kScenarioLo >> 32) && hi == kScenarioHi) ? 1 : 0;
 }
+
+// ---- host input
+uint32_t slot_of(const g6ie_input& in) { return in.slot == G6IE_SLOT_ANY ? 0u : in.slot; }
+void push_input() {
+    g6_pad_state pads[G6_INPUT_MAX_PADS];
+    uint8_t keys[256] = {};
+    for (uint32_t s = 0; s < G6_INPUT_MAX_PADS; ++s) {
+        pads[s] = g6_pad_state{};
+        pads[s].size = sizeof(g6_pad_state);
+        float ax[G6IE_AX_COUNT];
+        for (uint32_t k = 0; k < G6IE_AX_COUNT; ++k) ax[k] = g_axis[s][k];
+        for (const HeldIn& h : g_in_held) {
+            if (h.in.type == G6IE_IN_BUTTON && slot_of(h.in) == s) pads[s].buttons |= h.in.code;
+            if (h.in.type == G6IE_IN_AXIS && slot_of(h.in) == s) ax[h.in.code] = 1.f;   // a pressed trigger: fully in
+        }
+        pads[s].lt = ax[G6IE_AX_LT];
+        pads[s].rt = ax[G6IE_AX_RT];
+        pads[s].ly = ax[G6IE_AX_LS_UP] - ax[G6IE_AX_LS_DOWN];
+        pads[s].lx = ax[G6IE_AX_LS_RIGHT] - ax[G6IE_AX_LS_LEFT];
+        pads[s].ry = ax[G6IE_AX_RS_UP] - ax[G6IE_AX_RS_DOWN];
+        pads[s].rx = ax[G6IE_AX_RS_RIGHT] - ax[G6IE_AX_RS_LEFT];
+    }
+    for (const HeldIn& h : g_in_held) if (h.in.type == G6IE_IN_KEY && h.in.code < 256) keys[h.in.code] = 1;
+    g6_mock_input_set_pad(0, &pads[0]);   // slot 0 always connected; others only once something used them
+    for (uint32_t s = 1; s < G6_INPUT_MAX_PADS; ++s) {
+        bool used = false;
+        for (const HeldIn& h : g_in_held) used |= h.in.type != G6IE_IN_KEY && slot_of(h.in) == s;
+        for (uint32_t k = 0; k < G6IE_AX_COUNT; ++k) used |= g_axis[s][k] != 0.f;
+        g6_mock_input_set_pad(s, used ? &pads[s] : nullptr);
+    }
+    for (uint32_t vk = 0; vk < 256; ++vk) g6_mock_input_set_key(vk, keys[vk]);
+    g6_mock_input_set_gate(g_gate);
+}
+void run_ramps(uint64_t now) {
+    for (auto it = g_ramps.begin(); it != g_ramps.end();) {
+        const double f = it->dur == 0 || now >= it->start + it->dur ? 1.0 : double(now - it->start) / double(it->dur);
+        g_axis[slot_of(it->in)][it->in.code] = float(it->from + (it->to - it->from) * f);
+        if (f >= 1.0) it = g_ramps.erase(it); else ++it;
+    }
+}
+bool parse_token(const char* s, size_t n, g6ie_input& out) { return g6ie_parse_input(s, n, &out) != 0; }
 
 // CTL of --press: an INPUT_* name (hashed like GET_HASH_KEY) or a u32 (decimal or 0x hex).
 bool parse_control(const char* spec, int32_t& out) {
@@ -347,6 +574,27 @@ bool parse_at(const char* spec, uint64_t& at) {
 
 void fire(const Event& ev) {
     switch (ev.kind) {
+    case Ev::Input: {
+        g6ie_input in{};
+        in.type = (uint8_t)ev.in_type; in.slot = (uint8_t)ev.in_slot; in.code = (uint16_t)ev.in_code;
+        const uint64_t until = world_now() + ev.hold;
+        auto it = std::find_if(g_in_held.begin(), g_in_held.end(), [&](const HeldIn& h) { return g6ie_input_eq(&h.in, &in); });
+        if (it != g_in_held.end()) it->until = until; else g_in_held.push_back({ in, until });
+        push_input();
+        break;
+    }
+    case Ev::Axis: {
+        g6ie_input in{};
+        in.type = (uint8_t)ev.in_type; in.slot = (uint8_t)ev.in_slot; in.code = (uint16_t)ev.in_code;
+        g_ramps.erase(std::remove_if(g_ramps.begin(), g_ramps.end(), [&](const Ramp& r) { return g6ie_input_eq(&r.in, &in); }), g_ramps.end());
+        g_ramps.push_back({ in, ev.from, ev.to, world_now(), ev.hold });
+        run_ramps(world_now());
+        push_input();
+        break;
+    }
+    case Ev::Focus: g_gate = ev.n ? (g_gate & ~G6_INPUT_GATE_UNFOCUSED) : (g_gate | G6_INPUT_GATE_UNFOCUSED); push_input(); break;
+    case Ev::Menu: g_gate = ev.n ? (g_gate | G6_INPUT_GATE_MENU) : (g_gate & ~G6_INPUT_GATE_MENU); push_input(); break;
+    case Ev::Page: g6_mock_input_page(ev.n); break;
     case Ev::Press: {
         g_just_pressed.push_back(ev.n);
         const uint64_t until = world_now() + ev.hold;
@@ -366,6 +614,29 @@ void fire(const Event& ev) {
     }
     case Ev::Wanted: g_wanted = ev.n; break;
     case Ev::Waypoint: g_waypoint = true; g_wp[0] = ev.x; g_wp[1] = ev.y; g_wp[2] = ev.z; break;
+    case Ev::Vehicle: {
+        Ent* p = by_handle(kPlayer);
+        if (!p) break;
+        if (ev.n == G6_SEAT_NONE) {
+            p->in_vehicle = 0;
+            g6_mock_vehicle_seat(G6_SEAT_NONE, 0, 0);
+            break;
+        }
+        const bool heli = ev.n == G6_SEAT_AIRCRAFT_PILOT;
+        uint64_t& h = heli ? g_scn_heli : g_scn_car;
+        if (!h || !by_handle(h)) {   // a vehicle at the player, not script-owned (the world's own)
+            h = spawn(true, g6_joaat(heli ? "buzzard" : "adder"), p->x, p->y, p->z, p->heading);
+            g_ents.back().aircraft = heli;
+            p = by_handle(kPlayer);   // spawn() may have moved every entity (vector growth)
+        }
+        const Ent* v = by_handle(h);
+        p->in_vehicle = v->h;
+        p->x = v->x; p->y = v->y; p->z = v->z;
+        seat_player(*v, ev.n == G6_SEAT_PASSENGER ? 0 : -1);
+        break;
+    }
+    case Ev::Pause: g6_mock_vehicle_pause(ev.n); break;
+    case Ev::Pedal: g6_mock_vehicle_pedal(ev.x); break;
     }
 }
 
@@ -385,6 +656,15 @@ bool install(const g6_host_api* mock) {
     g_clock = 12 * 3600;
     g_clock_paused = false;
     g_time_scale = 1.f;
+    g_objective.clear();
+    g_objective_flag = false; g_objective_timed = false; g_objective_until = 0;
+    g_blackboard.clear(); g_decor_types.clear(); g_decors.clear(); g_relationship_groups.clear();
+    g_draw_last_rect.clear(); g_draw_last_sprite.clear();
+    g_in_held.clear(); g_ramps.clear(); g_gate = 0;
+    for (auto& p : g_axis) for (float& v : p) v = 0.f;
+    g6_mock_input_reset();
+    g6_mock_vehicle_reset();
+    g_scn_car = g_scn_heli = 0;
     spawn(false, g6_joaat("player_zero"), -1000.f, -2000.f, 15.f, 0.f);  // player ped, handle 0x100
     const struct { uint64_t hash; g6_mock_native_fn fn; } fakes[] = {
         // seed (GTA V) hashes, kept for the raw-native examples and tests
@@ -432,6 +712,23 @@ bool install(const g6_host_api* mock) {
         // _UILOG cached objective (G-087): SET ('T'), PRINT, CLEAR
         { 0x0CB5D1E14473D8A5ull, n_objective_set }, { 0xE9990552DEC71600ull, n_objective_print },
         { 0xDFF0D417277B41F8ull, n_objective_clear }, { 0x7F78CD75CC4539E4ull, n_busyspinner_text },
+        { 0xB6969AE552C6E537ull, n_objective_displayed },
+        // script entity registry (findings 32): _GET_REGISTERED_PED / VEHICLE / TRAIN / PROP / PICKUP / WEAPON_PICKUP /
+        // PERSCHAR_PED / PERSCHAR / VOLUME
+        { 0x4CF27CB4CA538E0Dull, n_registered_ped },  { 0x756CD37D14B03371ull, n_registered_vehicle },
+        { 0x58B552E6A5652281ull, n_registered_train }, { 0x1660AC5AAF47CE2Eull, n_registered_prop },
+        { 0x29454F052443C9EBull, n_registered_pickup }, { 0xD4DC75D4B87334BAull, n_registered_weapon_pickup },
+        { 0x5E355622C5AF21D1ull, n_registered_perschar_ped }, { 0xBD3BAFF6D642EFC4ull, n_registered_perschar },
+        { 0xD9711FCEA997E8F7ull, n_registered_volume },
+        // 2D draw builder (findings 34): _DRAW_RECT, _DRAW_SPRITE_WITH_UV
+        { 0x2A73138A3AA3F3CCull, n_draw_rect },      { 0x5D318F9A72B2464Full, n_draw_sprite },
+        { 0x48B3886C1358D0D5ull, n_control_shake },
+        // SET_PLAYER_WANTED_LEVEL, _SET_PED_BLACKBOARD_HASH, DECOR_REGISTER, DECOR_SET_STRING, TASK_REACT,
+        // ADD_RELATIONSHIP_GROUP, REMOVE_RELATIONSHIP_GROUP
+        { 0xC827D3A0773681A1ull, n_set_wanted },     { 0xA762C9D6CF165E0Dull, n_blackboard_hash },
+        { 0x0B253D644E3C36B3ull, n_decor_register }, { 0x0671C1A3FF7AFDFCull, n_decor_set_string },
+        { 0xC4C32C31920E1B70ull, n_task_react },     { 0x387E306529592436ull, n_add_relationship_group },
+        { 0xB6BA2444AB393DA2ull, n_remove_relationship_group },
     };
     for (const auto& fk : fakes)
         if (g6_mock_register_native(fk.hash, fk.fn, nullptr) != G6_OK) return false;
@@ -442,6 +739,74 @@ bool parse_event(const char* kind, const char* spec, Event& out, std::string& er
     out = Event{ 0, Ev::Press, 0, 0.f, 0.f, 0.f, 0 };
     if (!kind || !spec) { err = "missing value"; return false; }
     parse_at(spec, out.at);
+    if (!std::strcmp(kind, "press") && (!std::strncmp(spec, "PAD", 3) || !std::strncmp(spec, "KEY_", 4))) {
+        g6ie_input in{};
+        uint64_t hold = 0;
+        if (!parse_token(spec, std::strcspn(spec, "@"), in) || !std::strchr(spec, '@') || !parse_hold(spec, hold)) {
+            err = std::string("bad --press ") + spec + " (want PAD_RB@MS[+HOLD], PAD_LT@MS or KEY_PGUP@MS[+HOLD])";
+            return false;
+        }
+        out.kind = Ev::Input;
+        out.hold = hold;
+        out.in_type = in.type; out.in_slot = in.slot; out.in_code = in.code;
+        return true;
+    }
+    if (!std::strcmp(kind, "axis")) {
+        const char* eq = std::strchr(spec, '=');
+        const char* at = std::strchr(spec, '@');
+        g6ie_input in{};
+        uint64_t ramp = 0;
+        float from = 0.f, to = 0.f;
+        bool ok = eq && at && eq < at && parse_token(spec, size_t(eq - spec), in) && in.type == G6IE_IN_AXIS && parse_hold(spec, ramp);
+        if (ok) {
+            const std::string v(eq + 1, at);
+            char* end = nullptr;
+            from = std::strtof(v.c_str(), &end);
+            if (end && *end == ':') to = std::strtof(end + 1, &end); else to = from;
+            ok = end && *end == '\0' && end != v.c_str() && std::isfinite(from) && std::isfinite(to);
+            if (ok && to == from) from = to;
+        }
+        if (!ok) { err = std::string("bad --axis ") + spec + " (want PAD_LT=V@MS or PAD_LT=FROM:TO@MS+RAMP)"; return false; }
+        out.kind = Ev::Axis;
+        out.hold = ramp;
+        out.from = from; out.to = to;
+        out.in_type = in.type; out.in_slot = in.slot; out.in_code = in.code;
+        return true;
+    }
+    if (!std::strcmp(kind, "focus") || !std::strcmp(kind, "input-menu") || !std::strcmp(kind, "larp-page")) {
+        if ((spec[0] != '0' && spec[0] != '1') || spec[1] != '@') { err = std::string("bad --") + kind + " " + spec + " (want 0@MS or 1@MS)"; return false; }
+        out.kind = kind[0] == 'f' ? Ev::Focus : kind[0] == 'i' ? Ev::Menu : Ev::Page;
+        out.n = spec[0] - '0';
+        return true;
+    }
+    if (!std::strcmp(kind, "vehicle")) {
+        const char* at = std::strchr(spec, '@');
+        const std::string v = at ? std::string(spec, at) : std::string();
+        out.kind = Ev::Vehicle;
+        if (v == "driver") out.n = G6_SEAT_DRIVER;
+        else if (v == "passenger") out.n = G6_SEAT_PASSENGER;
+        else if (v == "pilot") out.n = G6_SEAT_AIRCRAFT_PILOT;
+        else if (v == "exit") out.n = G6_SEAT_NONE;
+        else { err = std::string("bad --vehicle ") + spec + " (want driver|passenger|pilot|exit@MS)"; return false; }
+        return true;
+    }
+    if (!std::strcmp(kind, "pause")) {
+        if ((spec[0] != '0' && spec[0] != '1') || spec[1] != '@') { err = std::string("bad --pause ") + spec + " (want 0@MS or 1@MS)"; return false; }
+        out.kind = Ev::Pause;
+        out.n = spec[0] - '0';
+        return true;
+    }
+    if (!std::strcmp(kind, "pedal")) {
+        char* end = nullptr;
+        const float v = std::strtof(spec, &end);
+        if (end == spec || *end != '@' || !std::isfinite(v) || v < -1.f || v > 1.f) {
+            err = std::string("bad --pedal ") + spec + " (want V@MS with -1 <= V <= 1)";
+            return false;
+        }
+        out.kind = Ev::Pedal;
+        out.x = v;
+        return true;
+    }
     if (!std::strcmp(kind, "press")) {
         int32_t ctl = 0;
         uint64_t hold = 0;
@@ -488,6 +853,11 @@ void end_tick() {
         if (it->until <= world_now()) { g_just_released.push_back(it->ctl); it = g_held.erase(it); }
         else ++it;
     }
+    const std::size_t held = g_in_held.size(), ramps = g_ramps.size();
+    g_in_held.erase(std::remove_if(g_in_held.begin(), g_in_held.end(), [](const HeldIn& h) { return h.until <= world_now(); }),
+                    g_in_held.end());
+    run_ramps(world_now());
+    if (held || ramps) push_input();
 }
 
 uint64_t now_ms() { return world_now(); }
