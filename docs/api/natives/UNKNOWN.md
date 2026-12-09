@@ -4,7 +4,7 @@
 
 [API index](../index.md) · [ABI and marshalling](../abi.md)
 
-2994 natives in re-db namespace `UNKNOWN`: 42 named, 2952 unnamed. Confidence: high 10, low 27, medium 5, none 2952.
+2993 natives in re-db namespace `UNKNOWN`: 42 named, 2951 unnamed. Confidence: high 10, low 27, medium 5, none 2951.
 
 Unnamed natives have no cross-title name. The bindings expose them as `N.RAW.N_<hash>` (C `G6_N_<hash>`), and the namespace shown here is the re-db namespace, inferred from handler clustering where the provenance says `cluster:`. Their parameters are synthesised from the observed slot reads (`Any` = an untyped 8-byte slot, `float` where a 32-bit float load was seen).
 
@@ -16901,14 +16901,6 @@ Python: `from gta6mod import natives as N`. Luau: `local N = require("@gta6/nati
 - C: `void G6_N_B692D7810FFC2C46(const g6_host_api* api)`
 - Python: `N.RAW.N_B692D7810FFC2C46() -> None`
 - Luau: `N.RAW.N_B692D7810FFC2C46(): ()`
-
-### N_B6969AE552C6E537
-
-`0xB6969AE552C6E537` · sig `>i` · params 0, argc_inferred 0, arg slots 0 · returns `int` · name: unnamed · confidence **none** · status observed · handler RVA `0x44CC570`
-
-- C: `int32_t G6_N_B6969AE552C6E537(const g6_host_api* api)`
-- Python: `N.RAW.N_B6969AE552C6E537() -> int`
-- Luau: `N.RAW.N_B6969AE552C6E537(): number`
 
 ### N_B6EEBACB9D9E46EF
 

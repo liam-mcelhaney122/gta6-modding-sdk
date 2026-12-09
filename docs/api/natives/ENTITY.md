@@ -2639,12 +2639,13 @@ Python: `from gta6mod import natives as N`. Luau: `local N = require("@gta6/nati
 
 ### _SET_MATERIAL_FILL_LEVEL_FOR_ENTITY
 
-`0x669655FFB29EF1A9` · sig `eisf>n` · params 4, argc_inferred 5, arg slots 5 · returns `void` · name: nativedb hash match (rdr3) · confidence **high** · status observed · handler RVA `0x3C158E0`
+`0x669655FFB29EF1A9` · sig `eiuf>n` · params 4, argc_inferred 5, arg slots 5 · returns `void` · name: nativedb hash match (rdr3) · confidence **high** · status observed · handler RVA `0x3C158E0`
 
-- nativedb form: `void _SET_MATERIAL_FILL_LEVEL_FOR_ENTITY(Entity entity, int expressionType, const char* dofName, float fillState)`
-- C: `void G6_ENTITY__SET_MATERIAL_FILL_LEVEL_FOR_ENTITY(const g6_host_api* api, g6_entity entity, int32_t expressionType, const char* dofName, float fillState)`
-- Python: `N.ENTITY._SET_MATERIAL_FILL_LEVEL_FOR_ENTITY(entity: int, expressionType: int, dofName: str | None, fillState: float) -> None`
-- Luau: `N.ENTITY._SET_MATERIAL_FILL_LEVEL_FOR_ENTITY(entity: buffer | number, expressionType: number, dofName: string?, fillState: number): ()`
+- nativedb form: `void _SET_MATERIAL_FILL_LEVEL_FOR_ENTITY(Entity entity, int expressionType, Hash dofName, float fillState)`
+- C: `void G6_ENTITY__SET_MATERIAL_FILL_LEVEL_FOR_ENTITY(const g6_host_api* api, g6_entity entity, int32_t expressionType, uint32_t dofName, float fillState)`
+- Python: `N.ENTITY._SET_MATERIAL_FILL_LEVEL_FOR_ENTITY(entity: int, expressionType: int, dofName: int | str, fillState: float) -> None`
+- Luau: `N.ENTITY._SET_MATERIAL_FILL_LEVEL_FOR_ENTITY(entity: buffer | number, expressionType: number, dofName: number | string, fillState: number): ()`
+- provenance: nativedb hash match (rdr3); param 2 typed Hash (nativedb const char*) from script evidence: slot 3 read as 32 bits (0x143c1590f); 6 call sites pass the scripts' hashed-name wrapper (a one-slot value holding a 32-bit constant); script-vm.param_types.observed.json (G-117)
 
 ### _UNPIN_MAP_ENTITY
 

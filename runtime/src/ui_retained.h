@@ -29,7 +29,8 @@
 #  define G6_UI_RETAINED_EXPORT
 #endif
 
-#define G6_UI_RETAINED_VERSION  1u            /* wire format version (program and poll result) */
+#define G6_UI_RETAINED_VERSION  2u            /* wire format version: 2 adds drawing commands; programs of version 1
+                                                 are still accepted; poll results are the same in both */
 #define G6_UI_RETAINED_MAX_FRAMES 64u         /* frame slots per process */
 #define G6_UI_RETAINED_MAX_PROGRAM (8u << 20) /* bytes per submitted program */
 
@@ -51,6 +52,10 @@ G6_UI_RETAINED_EXPORT g6_status G6_CALL g6_ui_retained_submit(uint32_t handle, c
 /* Write the results gathered since the last poll into `out` and mark them delivered. When `cap` is too small
    nothing is consumed: *out_size is the size needed and the call returns G6_E_INVALID_ARG. */
 G6_UI_RETAINED_EXPORT g6_status G6_CALL g6_ui_retained_poll(uint32_t handle, void* out, size_t cap, size_t* out_size);
+/* Version 2, any thread: the bound host's g6_ui_draw_api text_size / viewport (gta6mod.ui.draw measures text on the
+   script thread). G6_E_NOT_IMPLEMENTED when the host has no drawing table (no overlay, or UI ABI 1.0). */
+G6_UI_RETAINED_EXPORT g6_status G6_CALL g6_ui_retained_text_size(float size_px, const char* text, float* out_w, float* out_h);
+G6_UI_RETAINED_EXPORT g6_status G6_CALL g6_ui_retained_viewport(g6_ui_viewport* out);
 
 #ifdef __cplusplus
 }

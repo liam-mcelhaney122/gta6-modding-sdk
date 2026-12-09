@@ -1,7 +1,7 @@
 {
  "game_build": "1.0.2.1",
  "exe_sha256": "e95020b2fa4a721db3df59fdecf75621730ac559d8835252f6c3b658d5a08993",
- "generated_on": "2026-11-26",
+ "generated_on": "2026-12-09",
  "image": {
   "image_base": "0x140000000",
   "entry_rva": "0x56a1ec8",
@@ -1054,6 +1054,16 @@
    "pattern": "C4 E3 79 22 05 ? ? ? ? 01 C5 F8 5B C0 C5 F0 5E C0 C4",
    "confidence": "medium"
   },
+  "gfx.texture.create": {
+   "rva": "34beb0",
+   "pattern": "41 57 41 56 41 55 41 54 56 57 55 53 48 83 EC 68 49 89 CC",
+   "confidence": "medium"
+  },
+  "gfx.texture.release": {
+   "rva": "4fb0380",
+   "pattern": "56 48 83 EC 20 66 B8 FF FF 66 F0 0F",
+   "confidence": "high"
+  },
   "gfx.viewport.array": {
    "rva": "a94bbb0",
    "pattern": "48 8D 0D ? ? ? ? 48 69 C0 30 07 00 00 48 01 C1 E8 ? ? ? ? 85",
@@ -1660,6 +1670,11 @@
    "pattern": "4C 8D 05 ? ? ? ? 49 8B 44 00 28",
    "confidence": "medium"
   },
+  "script.draw.queue_sprite": {
+   "rva": "3c34710",
+   "pattern": "41 57 41 56 41 55 41 54 56 57 55 53 48 81 EC 88 00 00 00 C5 78 29 54 24 70 C5 78 29 4C 24 60 C5 78 29 44 24 50 C5 F8 29 7C 24 40 C5 F8 29 74 24 30 48 8B 84",
+   "confidence": "high"
+  },
   "script.exec.ctor": {
    "rva": "1c180c0",
    "pattern": "41 56 56 57 53 48 83 EC 38 8B 84 24 98",
@@ -1753,6 +1768,11 @@
   "script.native.lock_fn": {
    "rva": "4b40",
    "pattern": "41 57 41 56 56 57 55 53 48 83 EC 28 8B 69 1C 48",
+   "confidence": "high"
+  },
+  "script.native.unlock_fn": {
+   "rva": "4d9dab0",
+   "pattern": "48 8B 01 FF 49 10 75 2A 49 B8 00 00",
    "confidence": "high"
   },
   "script.program.entry_check": {
@@ -2099,14 +2119,39 @@
    "pattern": "56 57 48 83 EC 38 89 D6 48 89 CF 48 8D 4C 24 2C 31 D2 E8 ? ? ? ? E8 ? ? ? ? 8B 17 48 89 C1 E8 ? ? ? ? 48 85 C0 75",
    "confidence": "medium"
   },
+  "streaming.info.is_resource": {
+   "rva": "4efc8e0",
+   "pattern": "81 E1 FF FF FF 0F 81 F9 FF FF FF 0F 74 16 48 8B 05 ? ? ? ? 89 CA C1 EA 05 8B 04 90 0F A3 C8 0F 92 C0 C3 B9 FF FF FF FF EB E3 CC CC CC CC CC 56",
+   "confidence": "medium"
+  },
+  "streaming.info.resource_bits": {
+   "rva": "abcc5b0",
+   "pattern": "48 8B 05 ? ? ? ? 89 CA C1 EA 05 8B 04 90 0F A3 C8 0F 92 C0 C3 B9 FF FF FF FF EB E3 CC CC CC CC CC 56",
+   "confidence": "medium"
+  },
   "streaming.info.set_flags": {
    "rva": "b8740",
    "pattern": "56 57 48 83 EC 38 89 D6 48 89 CF 48 8D 4C 24 2C 31 D2 E8 ? ? ? ? E8 ? ? ? ? 8B 17 48 89 C1 E8 ? ? ? ? 48 85 C0 74",
    "confidence": "medium"
   },
+  "streaming.metadata.find_slot": {
+   "rva": "2221190",
+   "pattern": "45 8B 48 08 4C 8B 81 90 00 00 00 49 89 D2 31 D2 44 89 C8 F7 B1 98 00 00 00 45 8B 04 90 B8 FF FF 3F 00 41 83 F8 FF 74 3D",
+   "confidence": "high"
+  },
+  "streaming.metadata.load": {
+   "rva": "2221460",
+   "pattern": "41 57 41 56 41 55 41 54 56 57 55 53 48 81 EC 18 01 00 00 89 D6",
+   "confidence": "high"
+  },
   "streaming.metadata.store": {
    "rva": "abcc4b8",
    "pattern": "48 8D 0D ? ? ? ? E8 ? ? ? ? 48 8B 00 48 8B 88",
+   "confidence": "high"
+  },
+  "streaming.metadata.vtable": {
+   "rva": "61cf6b0",
+   "pattern": "48 8D 05 ? ? ? ? 48 8D 8E B0 00 00 00 48 89 06 E8 ? ? ? ? C5 F8 57 C0 C5",
    "confidence": "high"
   },
   "streaming.model.has_loaded": {
@@ -26599,11 +26644,6 @@
    "namespace": "RAW",
    "handler_rva": "3cd9c80"
   },
-  "0xB6969AE552C6E537": {
-   "name": "N_B6969AE552C6E537",
-   "namespace": "RAW",
-   "handler_rva": "44cc570"
-  },
   "0xB697DC995E15E684": {
    "name": "N_B697DC995E15E684",
    "namespace": "RAW",
@@ -35169,6 +35209,11 @@
    "namespace": "UILOG",
    "handler_rva": "44bc7a0"
   },
+  "0xB6969AE552C6E537": {
+   "name": "_UILOG_IS_CACHED_OBJECTIVE_DISPLAYED",
+   "namespace": "UILOG",
+   "handler_rva": "44cc570"
+  },
   "0xE9990552DEC71600": {
    "name": "_UILOG_PRINT_CACHED_OBJECTIVE",
    "namespace": "UILOG",
@@ -36636,7 +36681,7 @@
   }
  },
  "counts": {
-  "anchors": 412,
+  "anchors": 421,
   "chains": 18,
   "natives": 6829,
   "failed": 0

@@ -89,7 +89,13 @@ hand-traced `consumer_trace` (`findings/phase5/34_natives_round2.md`). A hand-tr
 its anchors decode as claimed (the slot load is a 32-bit read of the slot, the compare a 32-bit `cmp`, an integer
 use a 32-bit load; record field `traced: true`): `SET_PARTICLE_FX_OVERRIDE` (both asset keys) and
 `TASK_START_SCENARIO_AT_POSITION` `p9` are typed `Hash` this way, `_0xCA0BAC376C541978` `p0` is typed `int` (the game
-prints it with `%d`) (`findings/phase5/36_native_prototypes.md`).
+prints it with `%d`) (`findings/phase5/36_native_prototypes.md`). The remaining doubtful slots can also be settled by
+what the scripts pass (record field `script: true`, `findings/phase5/38_natives_round3.md`): the scripts build their
+hashed names as a one-slot value holding a 32-bit constant, and in the call-site scan (`sitescan -wrap`) 99.8 % of
+these wrapped constants that reach a typed slot go to a `Hash` or string parameter. A slot with at least 3 such
+sites (and no string literal, few small constants), or with at least 3 constants that `Hash` parameters of other
+natives also receive, is typed `Hash`: 8 parameters, among them `USE_PARTICLE_FX_ASSET` `fxName`,
+`DECOR_SET_STRING` `value` and `TASK_REACT` `reactionName`.
 
 **Parameter lists that differ from nativedb (G-118).** When every script call site passes the same number of slots
 and the nativedb list does not fit it, `tools/phase5/natives_prototypes.py` looks for the one order-preserving

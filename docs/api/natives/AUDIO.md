@@ -1289,12 +1289,13 @@ Python: `from gta6mod import natives as N`. Luau: `local N = require("@gta6/nati
 
 ### _0xF232C2C546AC16D0
 
-`0xF232C2C546AC16D0` · sig `s>n` · params 1, argc_inferred 1, arg slots 1 · returns `void` · name: nativedb hash match (rdr3) · confidence **high** · status observed · handler RVA `0x4BF87E0`
+`0xF232C2C546AC16D0` · sig `u>n` · params 1, argc_inferred 1, arg slots 1 · returns `void` · name: nativedb hash match (rdr3) · confidence **high** · status observed · handler RVA `0x4BF87E0`
 
-- nativedb form: `void _0xF232C2C546AC16D0(const char* p0)`
-- C: `void G6_AUDIO__0xF232C2C546AC16D0(const g6_host_api* api, const char* p0)`
-- Python: `N.AUDIO._0xF232C2C546AC16D0(p0: str | None) -> None`
-- Luau: `N.AUDIO._0xF232C2C546AC16D0(p0: string?): ()`
+- nativedb form: `void _0xF232C2C546AC16D0(Hash p0)`
+- C: `void G6_AUDIO__0xF232C2C546AC16D0(const g6_host_api* api, uint32_t p0)`
+- Python: `N.AUDIO._0xF232C2C546AC16D0(p0: int | str) -> None`
+- Luau: `N.AUDIO._0xF232C2C546AC16D0(p0: number | string): ()`
+- provenance: nativedb hash match (rdr3); param 0 typed Hash (nativedb const char*) from script evidence: slot 0 read as 32 bits (0x144bf8801); 40 call sites pass the scripts' hashed-name wrapper (a one-slot value holding a 32-bit constant); script-vm.param_types.observed.json (G-117)
 
 ### _0xFE5C6177064BD390
 

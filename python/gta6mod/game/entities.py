@@ -8,10 +8,9 @@ from __future__ import annotations
 import math
 from typing import Generator
 
-from ..joaat import joaat
 from ..types import Vector3
 from . import names as n
-from .core import now, wait
+from .core import hash_of, now, wait
 
 MASK64 = 0xFFFFFFFFFFFFFFFF
 
@@ -139,6 +138,20 @@ class Entity:
         clean it up later. The game clears the handle (the wrapper turns falsy) only when it accepted it."""
         (self.handle,) = n.entity.set_as_no_longer_needed(self.handle)
 
+    # -- decorators -------------------------------------------------------------
+    def decor_set_string(self, name, value) -> bool:
+        """DECOR_SET_STRING: store the 32-bit ``value`` under the decorator ``name`` on this entity; both are
+        hashed with ``hash_of`` (a name or an int). Returns the native's BOOL.
+
+        Evidence: ``propertyName`` is a key compared in the entity's decorator list (compare rule,
+        findings/phase5/34); ``value`` is a hash the scripts pass through their hashed-name wrapper (39 of 50
+        sites, findings/phase5/38 §2.2) and the handler stores it at decorator entry +0x18 only after checking
+        that entry's type is 4 (``0x14267ea86``). So the decorator has to exist with that type; which
+        ``decor.register`` type value makes it so is not established. Unverified live; the native is
+        ``observed`` (real backends need ``allow_unverified``).
+        """
+        return n.decorator.decor_set_string(self.handle, hash_of(name), hash_of(value))
+
 
 class Ped(Entity):
     __slots__ = ()
@@ -159,12 +172,47 @@ class Ped(Entity):
     def put_into(self, vehicle: "Vehicle", seat: int = SEAT_DRIVER) -> None:
         n.ped.set_into_vehicle(self.handle, vehicle.handle, int(seat))
 
+    def set_blackboard_hash(self, variable, value, remove_timer: int) -> None:
+        """_SET_PED_BLACKBOARD_HASH: set the ped blackboard variable ``variable`` to the hash ``value`` (both a
+        name or an int, see ``hash_of``). ``remove_timer`` is passed unchanged as the native's int; its unit and
+        special values are not established.
+
+        Evidence: the handler is the same code as _SET_PED_BLACKBOARD_INT (core ``0x144be2090``) with the
+        variable key tagged by bit 33 (``0x144be20ea``); ``variableName`` is compare-proven (findings/phase5/34),
+        ``value`` is a hash by script evidence (203 wrapped constants, findings/phase5/38 §2.2). Whether
+        _GET_PED_BLACKBOARD_HASH reads back what this writes is not established (its tag was not decoded,
+        findings/phase5/36 §3), so there is no getter helper. Unverified live.
+        """
+        n.ped.set_blackboard_hash(self.handle, hash_of(variable), hash_of(value), int(remove_timer))
+
+    def task_react(self, reacting_to: "Entity | None", coords, reaction, p6: float, p7: float, p8: int) -> None:
+        """TASK_REACT: give this ped the react task toward ``reacting_to`` (an entity, or None for a null
+        handle) at ``coords``, with the reaction ``reaction`` (a name or an int, see ``hash_of``).
+
+        Evidence: the handler builds a task object (vtable ``0x1464089a0``) and copies the reaction key into it
+        (``0x141392990``, task +0x120; findings/phase5/36 §3); the key is a hash by script evidence: 204
+        constants at the slot, 31 of 36 distinct ones also passed to TASK_COWER and the ped emotional-preset
+        natives (findings/phase5/38 §2.2). ``p6``, ``p7`` (floats) and ``p8`` (int) are passed unchanged; their
+        meaning is unknown, as are the reactions the game accepts. Unverified live.
+        """
+        target = reacting_to.handle if reacting_to is not None else 0
+        n.task.react(self.handle, target, _vec(coords), hash_of(reaction), float(p6), float(p7), int(p8))
+
 
 class Vehicle(Entity):
     __slots__ = ()
 
     def repair(self) -> None:
         n.vehicle.set_fixed(self.handle)
+
+    @property
+    def drivetrain(self):
+        """The script layer's hold on this vehicle's drivetrain (``gta6mod.vehicle.Hold``), the same object on every
+        access. Reads and targets apply only while the player drives this vehicle (checked with a native on each
+        refresh); otherwise ``read()`` returns None and setters return False. sdk/docs/vehicle.md."""
+        from .. import vehicle as _v
+        reg = _v.holds()
+        return reg.get(("vehicle", self.handle), lambda: _v.Hold(reg, handle=self.handle))
 
     @staticmethod
     def spawn(model, position, heading: float = 0.0,
@@ -182,12 +230,26 @@ class Vehicle(Entity):
         return veh if veh else None
 
 
+class _Decor:
+    """Entity decorators (the per-entity values are ``Entity.decor_set_string``)."""
+
+    def register(self, name, decor_type: int) -> None:
+        """DECOR_REGISTER: register the decorator ``name`` (a name or an int, see ``hash_of``) with the int
+        ``decor_type``, passed unchanged. ``propertyName`` is compare-proven: a chained hash map keyed by it
+        (``0x14267f000``, findings/phase5/34). The meaning of the type values in GTA VI is not established;
+        DECOR_SET_STRING stores only into an entry of type 4 (findings/phase5/38 §2.2). Unverified live."""
+        n.decorator.decor_register(hash_of(name), int(decor_type))
+
+
+decor = _Decor()
+
+
 class _Models:
     """Model streaming. Models are names (hashed with joaat) or hashes."""
 
     @staticmethod
     def hash_of(model) -> int:
-        return joaat(model) if isinstance(model, str) else int(model) & 0xFFFFFFFF
+        return hash_of(model) if isinstance(model, str) else int(model) & 0xFFFFFFFF
 
     def is_valid(self, model) -> bool:
         return n.streaming.is_model_valid(self.hash_of(model))

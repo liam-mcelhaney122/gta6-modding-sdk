@@ -1798,6 +1798,7 @@ names.uievents = {
 
 names.uilog = {
 	clearCachedObjective = N.UILOG._UILOG_CLEAR_CACHED_OBJECTIVE,
+	isCachedObjectiveDisplayed = N.UILOG._UILOG_IS_CACHED_OBJECTIVE_DISPLAYED,
 	printCachedObjective = N.UILOG._UILOG_PRINT_CACHED_OBJECTIVE,
 	setCachedObjective = N.UILOG._UILOG_SET_CACHED_OBJECTIVE,
 }

@@ -4,7 +4,7 @@
 
 [API index](../index.md) · [ABI and marshalling](../abi.md)
 
-3 natives in re-db namespace `UILOG`: 3 named, 0 unnamed. Confidence: high 2, medium 1.
+4 natives in re-db namespace `UILOG`: 4 named, 0 unnamed. Confidence: high 2, medium 2.
 
 Python: `from gta6mod import natives as N`. Luau: `local N = require("@gta6/natives")`. C: `#include "gta6mod/natives.h"`; `api` is the table passed to `g6_plugin_load`.
 
@@ -16,6 +16,16 @@ Python: `from gta6mod import natives as N`. Luau: `local N = require("@gta6/nati
 - C: `void G6_UILOG__UILOG_CLEAR_CACHED_OBJECTIVE(const g6_host_api* api)`
 - Python: `N.UILOG._UILOG_CLEAR_CACHED_OBJECTIVE() -> None`
 - Luau: `N.UILOG._UILOG_CLEAR_CACHED_OBJECTIVE(): ()`
+
+### _UILOG_IS_CACHED_OBJECTIVE_DISPLAYED
+
+`0xB6969AE552C6E537` · sig `>b` · params 0, argc_inferred 0, arg slots 0 · returns `BOOL` · name: behaviour-descriptive (not a nativedb name) · confidence **medium** · status observed · handler RVA `0x44CC570`
+
+- nativedb form: `BOOL _UILOG_IS_CACHED_OBJECTIVE_DISPLAYED()`
+- C: `int G6_UILOG__UILOG_IS_CACHED_OBJECTIVE_DISPLAYED(const g6_host_api* api)`
+- Python: `N.UILOG._UILOG_IS_CACHED_OBJECTIVE_DISPLAYED() -> bool`
+- Luau: `N.UILOG._UILOG_IS_CACHED_OBJECTIVE_DISPLAYED(): boolean`
+- provenance: method=observed-behaviour; no arguments; objective manager (0x145809fc0, [0x149e24de8]) -> true when its displayed flag +0x535 is set and the cached objective text +0x130 is not empty. The flag is set by the show routine 0x141503450 of _UILOG_PRINT_CACHED_OBJECTIVE (with the display time at +0x530) and cleared (0x142396e80) when the per-frame timer 0x142396ec0 runs out or by _UILOG_CLEAR_CACHED_OBJECTIVE (0x141a309e0); chain 0x1444cc570 -> 0x1444d15a0 -> 0x145809fc0 -> 0x142396eb0 -> 0x140b85020; call sites: 30 in 15 programs; findings/phase5/38_natives_round3.md
 
 ### _UILOG_PRINT_CACHED_OBJECTIVE
 

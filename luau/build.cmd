@@ -7,7 +7,8 @@ rem Luau itself is fetched (git, shallow) into sdk\build\_deps\luau-<tag> at the
 rem G6_LUAU_TAG in sdk\CMakeLists.txt, and compiled once into sdk\build\luau\luau-<tag>.lib.
 rem Usage: build.cmd [rebuild] [test]
 rem   rebuild  recompile the Luau library too
-rem   test     run the example mod, every sdk\luau\tests\*.luau (each must log "PASS <name>"), plugin_check
+rem   test     run the example mod, every sdk\luau\tests\*.luau (each must log "PASS <name>"), plugin_check,
+rem            the draw layer's C++ menu checks (menu_mock_test, menu_draw_log) and the @gta6/draw / @gta6/menu runs
 rem The tag below must equal G6_LUAU_TAG in sdk\CMakeLists.txt.
 setlocal enabledelayedexpansion
 set "HERE=%~dp0"
@@ -63,7 +64,11 @@ rem Our files: /W4 /WX.
 set FLAGS=/nologo /std:c++17 /O2 /W4 /WX /EHsc /MT /D_CRT_SECURE_NO_WARNINGS
 set INCS=/I"%SDK%\include" /I"%HERE%host" /I"%SDK%\runtime\src" /I"%LUAU%\VM\include" /I"%LUAU%\Compiler\include"
 
-"%CXX%" /nologo /O2 /W4 /WX /std:c11 /MT /I"%SDK%\include" /LD "%SDK%\runtime\src\mock_backend.c" /Fo"%OBJ%\host\\" /Fe"%OUT%\gta6mod_mock.dll" -fuse-ld=lld
+rem The mock with mod settings: settings_core.cpp and mock_settings.cpp are C++, compiled apart and linked in.
+if not exist "%OBJ%\mocksettings" mkdir "%OBJ%\mocksettings"
+"%CXX%" /nologo /O2 /W4 /WX /std:c++20 /EHsc /MT /DWIN32_LEAN_AND_MEAN /DNOMINMAX /DUNICODE /D_UNICODE /I"%SDK%\include" /c "%SDK%\runtime\src\settings_core.cpp" "%SDK%\runtime\src\mock_settings.cpp" /Fo"%OBJ%\mocksettings\\"
+if errorlevel 1 (echo BUILD FAILED: mock settings objects & exit /b 1)
+"%CXX%" /nologo /O2 /W4 /WX /std:c11 /MT /DG6_MOCK_SETTINGS=1 /I"%SDK%\include" /LD "%SDK%\runtime\src\mock_backend.c" "%OBJ%\mocksettings\settings_core.obj" "%OBJ%\mocksettings\mock_settings.obj" /Fo"%OBJ%\host\\" /Fe"%OUT%\gta6mod_mock.dll" -fuse-ld=lld
 if errorlevel 1 (echo BUILD FAILED: gta6mod_mock.dll & exit /b 1)
 
 "%CXX%" %FLAGS% %INCS% /c "%HERE%host\g6_luau.cpp" "%HERE%host\g6_luau_plugin.cpp" "%HERE%host\g6_luau_runner.cpp" "%SDK%\runtime\src\mock_world.cpp" /Fo"%OBJ%\host\\"
@@ -78,9 +83,38 @@ if errorlevel 1 (echo BUILD FAILED: g6_luau_runner.exe & exit /b 1)
 "%CXX%" %FLAGS% /I"%SDK%\include" "%HERE%tests\plugin_check.cpp" "%OUT%\gta6mod_mock.lib" /Fo"%OBJ%\host\\" /Fe"%OUT%\plugin_check.exe" -fuse-ld=lld
 if errorlevel 1 (echo BUILD FAILED: plugin_check.exe & exit /b 1)
 
+"%CXX%" /nologo /O2 /W4 /WX /std:c11 /MT /I"%SDK%\include" "%SDK%\tests\c\input_check.c" "%OUT%\gta6mod_mock.lib" /Fo"%OBJ%\host\\" /Fe"%OUT%\input_check.exe" -fuse-ld=lld
+if errorlevel 1 (echo BUILD FAILED: input_check.exe & exit /b 1)
+"%CXX%" /nologo /O2 /W4 /WX /std:c11 /MT /I"%SDK%\include" "%SDK%\tests\c\vehicle_check.c" "%OUT%\gta6mod_mock.lib" /Fo"%OBJ%\host\\" /Fe"%OUT%\vehicle_check.exe" -fuse-ld=lld
+if errorlevel 1 (echo BUILD FAILED: vehicle_check.exe & exit /b 1)
+
+rem gta6mod/menu.hpp needs C++20: the C++ menu's checks and the native_menu example's C++ twin (sdk\tests\draw).
+"%CXX%" /nologo /std:c++20 /O2 /W4 /WX /EHsc /MT /D_CRT_SECURE_NO_WARNINGS /I"%SDK%\include" "%SDK%\tests\c\menu_mock_test.cpp" "%OUT%\gta6mod_mock.lib" /Fo"%OBJ%\host\\" /Fe"%OUT%\menu_mock_test.exe" -fuse-ld=lld
+if errorlevel 1 (echo BUILD FAILED: menu_mock_test.exe & exit /b 1)
+"%CXX%" /nologo /std:c++20 /O2 /W4 /WX /EHsc /MT /D_CRT_SECURE_NO_WARNINGS /I"%SDK%\include" /I"%SDK%\runtime\src" "%SDK%\tests\c\menu_draw_log.cpp" "%OBJ%\host\mock_world.obj" "%OUT%\gta6mod_mock.lib" /Fo"%OBJ%\host\\" /Fe"%OUT%\menu_draw_log.exe" -fuse-ld=lld
+if errorlevel 1 (echo BUILD FAILED: menu_draw_log.exe & exit /b 1)
+
 echo built: %OUT%\g6_luau.dll %OUT%\g6_luau_runner.exe
 if "%TEST%"=="0" exit /b 0
 
+echo --- input layer of the C ABI against the mock (sdk\docs\input.md)
+"%OUT%\input_check.exe"
+if errorlevel 1 (echo FAILED: input_check & exit /b 1)
+echo --- vehicle state and drivetrain of the C ABI against the mock (sdk\docs\vehicle.md)
+"%OUT%\vehicle_check.exe"
+if errorlevel 1 (echo FAILED: vehicle_check & exit /b 1)
+echo --- example: manual_shift_input (host pads and keys, sdk\docs\input.md)
+"%OUT%\g6_luau_runner.exe" "%HERE%lib" "%HERE%examples\manual_shift_input\init.luau" 3500 --press PAD_RB@496 --press KEY_2@1008 --press PAD_LB@1504 --press KEY_1@2000 --press PAD_A@2496+300 --focus 0@3008 --press PAD_RB@3104 --focus 1@3200 --expect-clean --expect-log "input: claiming unavailable (no LarpCity input page)" --expect-log "gear up: N -> 1" --expect-log "gear up: 1 -> 2" --expect-log "gear down: 2 -> 1" --expect-log "gear down: 1 -> N" --expect-log "clutch in (1.00)" --expect-log "clutch out after 304 ms" --expect-log-count "gear up:" 2
+if errorlevel 1 (echo FAILED: manual_shift_input example & exit /b 1)
+"%OUT%\g6_luau_runner.exe" "%HERE%lib" "%HERE%tests\scenarios\input_page.luau" 2000 --larp-page 1@0 --press PAD_RB@496+200 --axis PAD_LT=0:1@1008+160 --press PAD_X@1504 --expect-clean --expect-log "PASS input_page"
+if errorlevel 1 (echo FAILED: input_page scenario & exit /b 1)
+"%OUT%\g6_luau_runner.exe" "%HERE%lib" "%HERE%tests\scenarios\input_modal.luau" 1400 --press PAD_RB@496+200 --press PAD_RB@1008+100 --expect-clean --expect-log "PASS input_modal"
+if errorlevel 1 (echo FAILED: input_modal scenario & exit /b 1)
+echo --- example: drivetrain_probe (the mock car; sdk\docs\vehicle.md)
+"%OUT%\g6_luau_runner.exe" "%HERE%lib" "%HERE%examples\drivetrain_probe\init.luau" 7000 --vehicle passenger@496 --vehicle driver@1008 --pedal 0.5@1008 --vehicle exit@6496 --expect-clean --expect-log "waiting: on foot" --expect-log "waiting: passenger" --expect-log "driving: gear 1, 802 rpm (idle 802, limit 6494), 6 forward gears" --expect-log "control shake 0 120 ms frequency 128" --expect-log "holding gear 2 for 3000 ms" --expect-log "gear 2 released: in gear 2," --expect-log "clutch open" --expect-log "revved to " --expect-log "probe done" --expect-log-count "waiting: on foot" 2
+if errorlevel 1 (echo FAILED: drivetrain_probe example & exit /b 1)
+"%OUT%\g6_luau_runner.exe" "%HERE%lib" "%HERE%tests\scenarios\vehicle.luau" 4000 --vehicle driver@96 --pedal 1@96 --pause 1@2000 --pause 0@2496 --vehicle passenger@2800 --vehicle driver@3008 --vehicle exit@3504 --expect-clean --expect-log "PASS vehicle"
+if errorlevel 1 (echo FAILED: vehicle scenario & exit /b 1)
 echo --- example: spawn_car (5000 ms, INPUT_CONTEXT pressed at 1008 ms)
 "%OUT%\g6_luau_runner.exe" "%HERE%lib" "%HERE%examples\spawn_car\init.luau" 5000 --press INPUT_CONTEXT@1008
 if errorlevel 1 (echo FAILED: spawn_car example & exit /b 1)
@@ -95,9 +129,23 @@ if errorlevel 1 (echo FAILED: waypoint_teleport example & exit /b 1)
 if errorlevel 1 (echo FAILED: vehicle_spawner example & exit /b 1)
 "%OUT%\g6_luau_runner.exe" "%HERE%lib" "%HERE%examples\time_control\init.luau" 3000 --press INPUT_MULTIPLAYER_INFO@496 --press INPUT_MULTIPLAYER_INFO@1008 --press INPUT_SPECIAL_ABILITY@1504 --press INPUT_MULTIPLAYER_INFO@1600+1200 --expect-clean --expect-log "time scale 0.50" --expect-log "time scale 0.20" --expect-log "clock 13:00" --expect-log "time scale reset to 1.00"
 if errorlevel 1 (echo FAILED: time_control example & exit /b 1)
+"%OUT%\g6_luau_runner.exe" "%HERE%lib" "%HERE%examples\objective_overlay\init.luau" 2000 --press INPUT_CONTEXT@496 --expect-clean --expect-log "objective set" --expect-log "objective displayed" --expect-log "objective gone" --expect-log "objective shown: Reach the marker (1000 ms)" --expect-log "draw rect 0.500 0.080 0.320 0.050 heading 0.0 rgba 0 0 0 160 p0 -1" --expect-log "objective cleared"
+if errorlevel 1 (echo FAILED: objective_overlay example & exit /b 1)
 echo --- UI example: trainer_menu (mock UI: clicks drive the menu)
 "%OUT%\g6_luau_runner.exe" "%HERE%lib" "%HERE%examples\trainer_menu\init.luau" 3000 --damage 30@240 --ui-click "God mode@496" --damage 50@1008 --ui-click "Never wanted@1504" --wanted 3@2000 --ui-click Heal@2496 --expect-clean --expect-log "god mode ON" --expect-log "never wanted ON (max wanted level was 5)" --expect-log "cleared wanted level 3" --expect-log "healed" --expect-ui "text Player: -1000.0 -2000.0 15.0" --expect-ui "checkbox God mode = 1" --expect-ui-log "%SDK%\tests\ui\trainer_menu.ui.txt"
 if errorlevel 1 (echo FAILED: trainer_menu example & exit /b 1)
+echo --- UI example: hud_gauge (ui.draw: a tachometer HUD, menu hidden; transcript shared with hud_gauge.py)
+"%OUT%\g6_luau_runner.exe" "%HERE%lib" "%HERE%examples\hud_gauge\init.luau" 1000 --ui-menu 0@0 --expect-clean --expect-ui "draw text 1755.0,954.8 size=36.0 #ffffffff center middle 3" --expect-ui-log "%SDK%\tests\ui\hud_gauge.ui.txt"
+if errorlevel 1 (echo FAILED: hud_gauge example & exit /b 1)
+echo --- draw layer: the C++ menu (menu.hpp), its native_menu twin, the Luau example and @gta6/draw + @gta6/menu checks
+"%OUT%\menu_mock_test.exe"
+if errorlevel 1 (echo FAILED: menu_mock_test & exit /b 1)
+"%OUT%\menu_draw_log.exe" "%SDK%\tests\draw\native_menu.draw.txt"
+if errorlevel 1 (echo FAILED: menu_draw_log & exit /b 1)
+"%OUT%\g6_luau_runner.exe" "%HERE%lib" "%HERE%examples\native_menu\init.luau" 1700 --press KEY_F4@96 --press KEY_ENTER@160 --press KEY_DOWN@224 --press KEY_ENTER@256 --press KEY_DOWN@320 --press KEY_LEFT@352 --press KEY_LEFT@384 --press KEY_DOWN@448 --press KEY_RIGHT@480 --press KEY_DOWN@544 --press KEY_ENTER@576 --press KEY_DOWN@640 --press KEY_LEFT@672 --press KEY_UP@736 --press KEY_ENTER@768 --press KEY_BACKSPACE@832 --press KEY_DOWN@896+600 --press KEY_BACKSPACE@1600 --expect-clean --expect-log "god mode ON" --expect-log "healed" --expect-log "time scale 0.50" --expect-log "clock 22:00 (Night)" --expect-log "max wanted level 4" --expect-log "wanted level cleared" --expect-draw-log "%SDK%\tests\draw\native_menu.draw.txt"
+if errorlevel 1 (echo FAILED: native_menu example & exit /b 1)
+"%OUT%\g6_luau_runner.exe" "%HERE%lib" "%HERE%tests\scenarios\draw_menu.luau" 1900 --press KEY_F4@48 --press KEY_ENTER@96 --press KEY_DOWN@128 --press KEY_ENTER@160 --press KEY_DOWN@192 --press KEY_RIGHT@224 --press KEY_RIGHT@256 --press KEY_DOWN@288 --press KEY_RIGHT@320 --press KEY_RIGHT@352 --press KEY_RIGHT@384 --press KEY_UP@416 --press KEY_UP@448 --press KEY_UP@480 --press KEY_UP@512 --press KEY_ENTER@544 --press KEY_ENTER@576 --press KEY_DOWN@608 --press KEY_DOWN@640 --press KEY_DOWN@672 --press KEY_DOWN@704 --press KEY_DOWN@736 --press KEY_DOWN@768 --press KEY_DOWN@800 --press KEY_DOWN@832 --press KEY_DOWN@864 --press KEY_DOWN@896 --press KEY_DOWN@928 --press KEY_DOWN@960 --press KEY_DOWN@992 --press KEY_DOWN@1024 --press KEY_DOWN@1056 --press KEY_DOWN@1088+640 --press KEY_BACKSPACE@1760 --press KEY_BACKSPACE@1792 --press KEY_F4@1824 --expect-clean --expect-log "PASS draw_menu" --expect-draw "rect 80.0 80.0 480.0 84.0 #2F6FB0FF" --expect-draw "1 / 5" --expect-draw "rect 80.0 244.0 480.0 42.0 #F0F0F0EB" --expect-draw "< 1.50 >" --expect-draw "VEHICLES" --expect-draw "16 / 21" --expect-draw "20 / 21" --expect-draw "rect 80.0 622.0 480.0 26.0 #000000E1" --expect-draw "You take no damage" --expect-draw "uv 0.000 0.000 0.500 1.000 rot 45.0" --expect-draw "layer 3" --expect-draw "rect 100.0 100.0 50.0 2.0 #50C85AFF"
+if errorlevel 1 (echo FAILED: draw_menu scenario & exit /b 1)
 echo --- stop event (g6_luau_stop at 1504 ms): god_mode switched off, every script cancelled
 "%OUT%\g6_luau_runner.exe" "%HERE%lib" "%HERE%examples\god_mode\init.luau" 3008 --press INPUT_DETONATE@496 --unload-at 1504 --damage 50@2000 --expect-clean --expect-log "god mode ON" --expect-log "god mode OFF" --expect-live 0
 if errorlevel 1 (echo FAILED: stop event & exit /b 1)
@@ -108,6 +156,9 @@ if errorlevel 1 (echo FAILED: hotkeys_hold scenario & exit /b 1)
 echo --- scenario: objective (script String / text arguments, ui.objective)
 "%OUT%\g6_luau_runner.exe" "%HERE%lib" "%HERE%tests\scenarios\objective.luau" 1500 --expect-clean --expect-log "busyspinner: Saving..." --expect-log "objective shown: Lose the cops (500 ms)" --expect-log "objective shown: Second (-1 ms)" --expect-log "objective cleared" --expect-log "PASS objective"
 if errorlevel 1 (echo FAILED: objective scenario & exit /b 1)
+echo --- scenario: script_helpers (registry, draw, objectiveDisplayed, hashed-name natives)
+"%OUT%\g6_luau_runner.exe" "%HERE%lib" "%HERE%tests\scenarios\script_helpers.luau" 1500 --expect-clean --expect-log "draw rect 0.500 0.080 0.320 0.050 heading 0.0 rgba 0 0 0 160 p0 -1" --expect-log "draw rect 0.250 0.750 0.100 0.200 heading 45.0 rgba 255 0 10 255 p0 -1" --expect-log "draw sprite 0x1 0x2 0.100 0.200 0.300 0.400 heading 0.0 rgba 255 255 255 128 uv 0.000 0.000 1.000 0.500" --expect-log "objective shown: Hold the line (200 ms)" --expect-log "objective cleared" --expect-log "objective shown: Forever (-1 ms)" --expect-log "blackboard hash on 0x100: 0x9f361a6c = 0x1081ee65 (remove timer -1)" --expect-log "decor string on 0x100: 0xbe70acad = 0x88f29488" --expect-log "task react 0x100: to 0x2001 at 1.0 2.0 3.0 reaction 0x88ff21d9 p6 0.50 p7 1.50 p8 2" --expect-log "relationship group added 0xd06c2511" --expect-log "relationship group removed 0xd06c2511" --expect-log "PASS script_helpers"
+if errorlevel 1 (echo FAILED: script_helpers scenario & exit /b 1)
 echo --- scenario: ui_widgets (every @gta6/ui widget through mock interactions)
 "%OUT%\g6_luau_runner.exe" "%HERE%lib" "%HERE%tests\scenarios\ui_widgets.luau" 1500 --ui-click Heal@96 --ui-click "God mode@96" --ui-set Wanted=4@96 --ui-set Speed=2.5@96 --ui-set Name=Jason@96 --ui-set Weather=Fog@96 --ui-click Advanced@96 --ui-click Second@96 --ui-set Tint=0.1,0.2,0.3,0.4@96 --ui-menu 0@496 --ui-menu 1@800 --expect-clean --expect-ui "checkbox God mode = 1" --expect-ui "tab_item Second (selected)" --expect-log "PASS ui_widgets" --expect-ui-log "%SDK%\tests\ui\ui_widgets.ui.txt"
 if errorlevel 1 (echo FAILED: ui_widgets scenario & exit /b 1)

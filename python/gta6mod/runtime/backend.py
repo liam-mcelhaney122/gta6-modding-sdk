@@ -12,7 +12,7 @@ Backends
   module (sdk/docs/python_host.md).
 
 Each backend may also carry ``ui``: a ``UiBackend`` (``MockUi`` / ``CAbiUi`` /
-``EmbeddedUi``) behind ``gta6mod.ui``.
+``EmbeddedUi``) behind ``gta6mod.ui``, ``input`` (``gta6mod.input``) and ``draw`` (``gta6mod.draw``).
 """
 from __future__ import annotations
 
@@ -51,6 +51,15 @@ class Backend(abc.ABC):
 
     #: the UI layer (``runtime/ui_backend.py``), or None when the backend has none; ``gta6mod.ui`` uses only this
     ui = None
+
+    #: the input layer (``gta6mod.input``: ``PyInput`` / ``CInput``), or None on a runtime older than API 0.5
+    input = None
+
+    #: the vehicle state and drivetrain (``gta6mod.vehicle``: ``PyVehicle`` / ``CVehicle``), or None before API 0.6
+    vehicle = None
+
+    #: the draw layer (``gta6mod.draw``: ``PyDraw`` / ``CDraw``), or None on a runtime older than API 0.7
+    draw = None
 
     @abc.abstractmethod
     def invoke(self, native_hash: int, slots: list[int], string_slots: int = 0, text_slots: int = 0) -> list[int]:

@@ -1922,6 +1922,28 @@
    "unsigned": false
   },
   {
+   "name": "gfx.texture.create",
+   "kind": "function",
+   "signature": "41 57 41 56 41 55 41 54 56 57 55 53 48 83 EC 68 49 89 CC",
+   "expected_rva": 3456688,
+   "offset": 0,
+   "rip": null,
+   "confidence": "medium",
+   "provenance": "Engine call sites that build a texture from CPU pixels use exactly (0, &desc, 0, 2, &init, 8, 0, &zero16, 0, 0): the boot splash 0x142258cc0 (desc = decoded PNG +8, init = {pixels = png+0x18, pitch = u32 png+0x24, 0...}) and the 1x1 constant texture 0x145c39630 (desc from 0x14501f4a0(desc, 0x1c, 1, 1, 1, 0, 0xff, 1, 1), init = {&rgba, 4, 0...}, name64 0x4698fb1f299289). The texture object's +0x28 is the view the script draw list binds (0x1429e3220 reads [tex+0x28]); +0x46 is its u16 reference count (gfx.texture.release). With init->pixels set and init->gpu (+0x10) zero, 0x14193de10 computes the layout (0x144ecc940), allocates GPU memory (0x142474690) and tiles the pixels in (0x1416f7100) during the call. findings/phase5/41_native_draw.md",
+   "unsigned": false
+  },
+  {
+   "name": "gfx.texture.release",
+   "kind": "function",
+   "signature": "56 48 83 EC 20 66 B8 FF FF 66 F0 0F",
+   "expected_rva": 83559296,
+   "offset": 0,
+   "rip": null,
+   "confidence": "high",
+   "provenance": "72 engine callers; the splash texture is released with it (0x142258d70) and so is the 1x1 texture of 0x145d5dc40 (0x1435b8cd0). Returns the reference count left.",
+   "unsigned": false
+  },
+  {
    "name": "gfx.viewport.array",
    "kind": "data",
    "signature": "48 8D 0D ? ? ? ? 48 69 C0 30 07 00 00 48 01 C1 E8 ? ? ? ? 85",
@@ -3321,6 +3343,17 @@
    "unsigned": false
   },
   {
+   "name": "script.draw.queue_sprite",
+   "kind": "function",
+   "signature": "41 57 41 56 41 55 41 54 56 57 55 53 48 81 EC 88 00 00 00 C5 78 29 54 24 70 C5 78 29 4C 24 60 C5 78 29 44 24 50 C5 F8 29 7C 24 40 C5 F8 29 74 24 30 48 8B 84",
+   "expected_rva": 63129360,
+   "offset": 0,
+   "rip": null,
+   "confidence": "high",
+   "provenance": "Called by _DRAW_RECT 0x143c34cc0 (texture 0, uv 0,0 / 1,1), _DRAW_SPRITE_WITH_UV 0x143c345d0, 0x143c34a60 and 0x14194b660. Claims one 0x50-byte entry of the list 0x1492c76f0 + updateIdx(0x14a210d10) * 0x7d08 (400 entries, count +0x7d00, full = silently dropped, 0x1429e31f0); x, y are the centre in normalized screen units (rect = x +- w/2, y +- h/2, 0x1429e2e70); colour channels clamped to 0..255 and packed at +0x2c; uv pairs stored at +0x40; id != 0 selects a texture by id instead (flag 0x80, +0x3c). The render thread (0x1450a69b0 -> 0x1401e9ff0 -> 0x1429e3220) binds [texture+0x28] and rotates by cosf/sinf(heading): radians.",
+   "unsigned": false
+  },
+  {
    "name": "script.exec.ctor",
    "kind": "function",
    "signature": "41 56 56 57 53 48 83 EC 38 8B 84 24 98",
@@ -3536,6 +3569,17 @@
    "rip": null,
    "confidence": "high",
    "provenance": "static analysis, tools/phase5/natives_arity.py; called by 6,802 of the 6,813 native handlers",
+   "unsigned": false
+  },
+  {
+   "name": "script.native.unlock_fn",
+   "kind": "function",
+   "signature": "48 8B 01 FF 49 10 75 2A 49 B8 00 00",
+   "expected_rva": 81386160,
+   "offset": 0,
+   "rip": null,
+   "confidence": "high",
+   "provenance": "Every native handler wrapper ends with lea rcx,[script.native.lock]; call 0x144d9dab0 (e.g. _DRAW_RECT 0x143c07a00, SET_SCRIPT_GFX_DRAW_ORDER 0x143c15f20). The lock is recursive: lock_fn compares the owner thread id in the high dword of [lock] and bumps the count at +0x10; unlock decrements it and releases at zero.",
    "unsigned": false
   },
   {
@@ -4331,6 +4375,31 @@
    "unsigned": false
   },
   {
+   "name": "streaming.info.is_resource",
+   "kind": "function",
+   "signature": "81 E1 FF FF FF 0F 81 F9 FF FF FF 0F 74 16 48 8B 05 ? ? ? ? 89 CA C1 EA 05 8B 04 90 0F A3 C8 0F 92 C0 C3 B9 FF FF FF FF EB E3 CC CC CC CC CC 56",
+   "expected_rva": 82823392,
+   "offset": 0,
+   "rip": null,
+   "confidence": "medium",
+   "provenance": "Leaf: index & 0xfffffff selects bit (index & 31) of word (index >> 5) of the u32 array whose address is stored at 0x14abcc5b0. MetaDataStore::Load takes the resource placement branch when it is set and the raw-file branch (parser.load_object_memory) when it is clear; every ui_content row is a non-resource entry in the archive inventory. That the bit means 'resource' is inferred from those two facts",
+   "unsigned": false
+  },
+  {
+   "name": "streaming.info.resource_bits",
+   "kind": "data",
+   "signature": "48 8B 05 ? ? ? ? 89 CA C1 EA 05 8B 04 90 0F A3 C8 0F 92 C0 C3 B9 FF FF FF FF EB E3 CC CC CC CC CC 56",
+   "expected_rva": 180143536,
+   "offset": 0,
+   "rip": {
+    "disp_at": 3,
+    "insn_len": 7
+   },
+   "confidence": "medium",
+   "provenance": "Global read by streaming.info.is_resource; holds the address of the bit array (one bit per streaming index)",
+   "unsigned": false
+  },
+  {
    "name": "streaming.info.set_flags",
    "kind": "function",
    "signature": "56 57 48 83 EC 38 89 D6 48 89 CF 48 8D 4C 24 2C 31 D2 E8 ? ? ? ? E8 ? ? ? ? 8B 17 48 89 C1 E8 ? ? ? ? 48 85 C0 74",
@@ -4339,6 +4408,28 @@
    "rip": null,
    "confidence": "medium",
    "provenance": "phase2 streaming-pools worker, static disassembly; findings/phase2/14_streaming_pools.md",
+   "unsigned": false
+  },
+  {
+   "name": "streaming.metadata.find_slot",
+   "kind": "function",
+   "signature": "45 8B 48 08 4C 8B 81 90 00 00 00 49 89 D2 31 D2 44 89 C8 F7 B1 98 00 00 00 45 8B 04 90 B8 FF FF 3F 00 41 83 F8 FF 74 3D",
+   "expected_rva": 35787152,
+   "offset": 0,
+   "rip": null,
+   "confidence": "high",
+   "provenance": "Hash map name32 -> slot without a lock: hash = [name+8]; head = heads[hash % buckets] with heads [store+0x90], buckets u32 [store+0x98]; nodes [store+0x80], 12 bytes {u32 hash, u32 slot, u32 next}, -1 ends a chain; result = slot & 0x3fffff | ([store+0xc] & 0x3f) << 22, else 0x3fffff. The only writer of the nodes is the map insert 0x1455aa720 (findings/phase3/12)",
+   "unsigned": false
+  },
+  {
+   "name": "streaming.metadata.load",
+   "kind": "function",
+   "signature": "41 57 41 56 41 55 41 54 56 57 55 53 48 81 EC 18 01 00 00 89 D6",
+   "expected_rva": 35787872,
+   "offset": 0,
+   "rip": null,
+   "confidence": "high",
+   "provenance": "Slot 3 of the MetaDataStore vtable 0x1461cf6b0 (and of the AnimSceneDictionaryStore vtable 0x14633c5e0: the detour must filter by store). info = {datResourceMap* +0, u32 streaming index +8, const char* name +0x10} (0x145441bc0). The streaming index (store+8 + (index & 0x3fffff), 0x144d9edb0) selects a bit of the resource bitset (0x144efc8e0); clear = a raw file: data = map+8, size = sum of the count byte's chunk sizes (map+0x20, stride 0x18), passed to parser.load_object_memory 0x1409df920 at 0x14222154a. Called only indirectly (0x142593e8e, 0x1409da89f call [rax+0x18]). findings/phase5/39_ui_content_override.md",
    "unsigned": false
   },
   {
@@ -4353,6 +4444,20 @@
    },
    "confidence": "high",
    "provenance": "Streaming module named \"MetaDataStore\" (registered at 0x145c0b5a6 with the string 0x1467822fd)",
+   "unsigned": false
+  },
+  {
+   "name": "streaming.metadata.vtable",
+   "kind": "vtable",
+   "signature": "48 8D 05 ? ? ? ? 48 8D 8E B0 00 00 00 48 89 06 E8 ? ? ? ? C5 F8 57 C0 C5",
+   "expected_rva": 102561456,
+   "offset": 0,
+   "rip": {
+    "disp_at": 3,
+    "insn_len": 7
+   },
+   "confidence": "high",
+   "provenance": "Installed by the MetaDataStore constructor 0x141ca01b0 (store 0x14abcc4b8, \"MetaDataStore\", type 0xb). Slot 2 (+0x10) = FindSlot 0x142221190, slot 3 (+0x18) = Load 0x142221460, slot 0x19 (+0xc8) = 0x140004810 (32-bit keys)",
    "unsigned": false
   },
   {

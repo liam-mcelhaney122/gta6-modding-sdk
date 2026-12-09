@@ -1186,12 +1186,13 @@ Python: `from gta6mod import natives as N`. Luau: `local N = require("@gta6/nati
 
 ### _0xF63FA29D4A9ACA86
 
-`0xF63FA29D4A9ACA86` · sig `es>n` · params 2, argc_inferred 3, arg slots 3 · returns `void` · name: nativedb hash match (rdr3) · confidence **high** · status observed · handler RVA `0x3E91340`
+`0xF63FA29D4A9ACA86` · sig `eu>n` · params 2, argc_inferred 3, arg slots 3 · returns `void` · name: nativedb hash match (rdr3) · confidence **high** · status observed · handler RVA `0x3E91340`
 
-- nativedb form: `void _0xF63FA29D4A9ACA86(Entity entity, const char* string)`
-- C: `void G6_MISC__0xF63FA29D4A9ACA86(const g6_host_api* api, g6_entity entity, const char* string)`
-- Python: `N.MISC._0xF63FA29D4A9ACA86(entity: int, string: str | None) -> None`
-- Luau: `N.MISC._0xF63FA29D4A9ACA86(entity: buffer | number, string: string?): ()`
+- nativedb form: `void _0xF63FA29D4A9ACA86(Entity entity, Hash string)`
+- C: `void G6_MISC__0xF63FA29D4A9ACA86(const g6_host_api* api, g6_entity entity, uint32_t string)`
+- Python: `N.MISC._0xF63FA29D4A9ACA86(entity: int, string: int | str) -> None`
+- Luau: `N.MISC._0xF63FA29D4A9ACA86(entity: buffer | number, string: number | string): ()`
+- provenance: nativedb hash match (rdr3); param 1 typed Hash (nativedb const char*) from script evidence: slot 2 read as 32 bits (0x143e9136a); 777 call sites pass the scripts' hashed-name wrapper (a one-slot value holding a 32-bit constant); script-vm.param_types.observed.json (G-117)
 
 ### _ADD_DISPATCH_SPAWN_BLOCKING_AREA
 

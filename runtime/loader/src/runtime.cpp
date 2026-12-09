@@ -4,6 +4,8 @@
 #include "gta6mod/patterns.hpp"
 
 #include "binder.hpp"
+#include "drivetrain.hpp"
+#include "draw.hpp"
 #include "g6ui.h"
 #include "build_consts.hpp"
 #include "g6rt_test_api.h"
@@ -11,13 +13,17 @@
 #include "guard.hpp"
 #include "hook.hpp"
 #include "identity.hpp"
+#include "input.hpp"
 #include "log.hpp"
 #include "manifest_1_0_2_1.inc"
 #include "natives.hpp"
 #include "pattern_scan.hpp"
 #include "scheduler.hpp"
+#include "settings_core.hpp"
 #include "script_objects.hpp"
+#include "ui_content.hpp"
 #include "ui_retained.h"
+#include "vehicle_state.hpp"
 #include "vfs.hpp"
 #include "x64_decode.hpp"
 
@@ -67,6 +73,15 @@ struct Config {
     bool ui_overlay = false;                   // [ui] overlay=1: load g6ui.dll (needs mode=full)
     std::uint32_t ui_toggle_vk = 0x2D;         // [ui] toggle_key: virtual-key code, default VK_INSERT
     std::uint32_t ui_queue = G6UI_QUEUE_AUTO;  // [ui] queue=auto|ecl
+    bool ui_content = false;                   // [ui] content_overrides=1: replace ui_content rows (G-119, needs mode=full)
+    wchar_t ui_content_root[1024] = {};        // [ui] content_root: mods folder; empty = [vfs] root, else <runtime>\mods
+    bool input_xinput = true;                  // [input] xinput=0: no XInput
+    bool input_page = true;                    // [input] page=off: ignore LarpCity's input page
+    bool dt_enable = false;                    // [drivetrain] enable=1: drivetrain reads and targets (default off until
+                                               // live check 1, sdk/docs/drivetrain_abi.md)
+    drivetrain::Config dt;                     // [drivetrain] hook_* / player_only / lapse_ms
+    bool draw_enabled = true;                  // [draw] enabled=0: no draw layer (needs mode=full)
+    std::uint32_t draw_max_items = 200;        // [draw] max_items: draw-list entries per frame for all plugins
     log::Level level = log::Level::info;
 };
 
@@ -120,6 +135,24 @@ void read_config() noexcept {
     if (g_cfg.ui_toggle_vk == 0 || g_cfg.ui_toggle_vk > 0xFE) g_cfg.ui_toggle_vk = 0x2D;
     GetPrivateProfileStringW(L"ui", L"queue", L"auto", v, 1024, ini);
     g_cfg.ui_queue = _wcsicmp(v, L"ecl") == 0 ? G6UI_QUEUE_ECL : G6UI_QUEUE_AUTO;
+    g_cfg.ui_content = GetPrivateProfileIntW(L"ui", L"content_overrides", 0, ini) == 1;
+    GetPrivateProfileStringW(L"ui", L"content_root", L"", g_cfg.ui_content_root, 1024, ini);
+    g_cfg.input_xinput = GetPrivateProfileIntW(L"input", L"xinput", 1, ini) != 0;
+    GetPrivateProfileStringW(L"input", L"page", L"auto", v, 1024, ini);
+    g_cfg.input_page = _wcsicmp(v, L"off") != 0;
+    g_cfg.dt_enable = GetPrivateProfileIntW(L"drivetrain", L"enable", 0, ini) == 1;
+    g_cfg.dt.hook_prestep = GetPrivateProfileIntW(L"drivetrain", L"hook_prestep", 1, ini) != 0;
+    g_cfg.dt.hook_throttle = GetPrivateProfileIntW(L"drivetrain", L"hook_throttle", 1, ini) != 0;
+    g_cfg.dt.hook_clutch = GetPrivateProfileIntW(L"drivetrain", L"hook_clutch", 1, ini) != 0;
+    g_cfg.dt.hook_upshift = GetPrivateProfileIntW(L"drivetrain", L"hook_upshift", 1, ini) != 0;
+    g_cfg.dt.player_only = GetPrivateProfileIntW(L"drivetrain", L"player_only", 1, ini) != 0;
+    {
+        const UINT lapse = GetPrivateProfileIntW(L"drivetrain", L"lapse_ms", drivetrain::kDefaultLapseMs, ini);
+        g_cfg.dt.default_lapse_ms = lapse < drivetrain::kMinLapseMs ? drivetrain::kMinLapseMs
+                                  : lapse > drivetrain::kMaxLapseMs ? drivetrain::kMaxLapseMs : lapse;
+    }
+    g_cfg.draw_enabled = GetPrivateProfileIntW(L"draw", L"enabled", 1, ini) != 0;
+    g_cfg.draw_max_items = static_cast<std::uint32_t>(GetPrivateProfileIntW(L"draw", L"max_items", 200, ini));
     GetPrivateProfileStringW(L"log", L"level", L"info", v, 1024, ini);
     if (_wcsicmp(v, L"debug") == 0) g_cfg.level = log::Level::debug;
     else if (_wcsicmp(v, L"warn") == 0) g_cfg.level = log::Level::warn;
@@ -151,6 +184,7 @@ struct AnchorResult {
 };
 std::vector<AnchorResult> g_anchors;
 const std::uint8_t* g_run = nullptr;
+ui_content::Engine g_uc_eng;   // G-119: derived read-only in init; used only with [ui] content_overrides=1 and mode=full
 
 // ------------------------------------------------------------------ anchors
 std::int64_t manifest_anchor_rva(const char* name) noexcept {
@@ -403,6 +437,47 @@ vfs::Anchors vfs_anchors(const std::vector<AnchorResult>& v) noexcept {
     a.vt_dstorage = get("fs.device.dstorage.vtable");
     a.vt_rawstreamer = get("fs.device.rawstreamer.vtable");
     return a;
+}
+
+// G-119: MetaDataStore::Load and what the override detour needs (ui_content.hpp).
+ui_content::Anchors ui_content_anchors(const std::vector<AnchorResult>& v) noexcept {
+    auto get = [&](const char* n) -> const std::uint8_t* {
+        const AnchorResult* r = find_result(v, n);
+        return r && r->count == 1 ? r->addr : nullptr;
+    };
+    ui_content::Anchors a;
+    a.load = get("streaming.metadata.load");
+    a.vtable = get("streaming.metadata.vtable");
+    a.store = get("streaming.metadata.store");
+    a.find_slot = get("streaming.metadata.find_slot");
+    a.is_resource = get("streaming.info.is_resource");
+    a.resource_bits = get("streaming.info.resource_bits");
+    a.load_object_memory = get("parser.load_object_memory");
+    return a;
+}
+
+// The draw layer: texture factory, the script draw list's sprite worker and the native lock (draw.hpp).
+draw::Anchors draw_anchors(const std::vector<AnchorResult>& v) noexcept {
+    auto get = [&](const char* n) -> const std::uint8_t* {
+        const AnchorResult* r = find_result(v, n);
+        return r && r->count == 1 ? r->addr : nullptr;
+    };
+    draw::Anchors a;
+    a.texture_create = get("gfx.texture.create");
+    a.texture_release = get("gfx.texture.release");
+    a.queue_sprite = get("script.draw.queue_sprite");
+    a.native_lock = get("script.native.lock");
+    a.lock_fn = get("script.native.lock_fn");
+    a.unlock_fn = get("script.native.unlock_fn");
+    a.screen_resolution = get("gfx.screen.resolution");
+    return a;
+}
+
+// The mods folder the overrides are read from: [ui] content_root, else [vfs] root, else <runtime folder>/mods.
+void ui_content_root(wchar_t* out, std::size_t cap) noexcept {
+    if (g_cfg.ui_content_root[0]) { std::swprintf(out, cap, L"%ls", g_cfg.ui_content_root); return; }
+    if (g_cfg.vfs_root[0] && MultiByteToWideChar(CP_ACP, 0, g_cfg.vfs_root, -1, out, static_cast<int>(cap)) > 0) return;
+    std::swprintf(out, cap, L"%ls\\mods", g_dir);
 }
 
 // ------------------------------------------------------------------ TLS publish
@@ -700,7 +775,11 @@ void after_run(void* ctx) {
     *slot = ctx;                       // natives see this script's exec context, as inside Run
     guard_evaluate();
     vfs::process_pending(guard_open());
+    input::tick_begin(g_game_ms.load());   // the frame's one input snapshot, before any plugin script
+    draw::tick_begin();                    // a new draw frame: budget reset, unused images released
     sched::tick_all(g_game_ms.load());
+    drivetrain::tick();                    // frees lapsed target slots (nothing while the drivetrain is off)
+    input::tick_end();                     // claims and injection to the host page, claim fallback disables
     *slot = g_pending_prev;
     g_pending_slot = nullptr;
     g_tick_tid.store(0);
@@ -746,48 +825,76 @@ template <class Fn> Fn proc(HMODULE mod, const char* name) noexcept {
     return reinterpret_cast<Fn>(reinterpret_cast<void*>(GetProcAddress(mod, name)));
 }
 
+// Loads one plugin DLL (full path). `shown` is the name for the log.
+void load_plugin_file(const wchar_t* path, const wchar_t* shown) noexcept {
+    if (g_nplugins >= 32) { G6LOG_W("plugin limit (32) reached; %ls not loaded", shown); return; }
+    for (std::size_t i = 0; i < g_nplugins; ++i) {   // a package DLL that is also in the plugins folder: once only
+        wchar_t have[1400] = {};
+        if (GetModuleFileNameW(g_plugins[i].mod, have, 1400) && _wcsicmp(have, path) == 0) return;
+    }
+    HMODULE mod = LoadLibraryExW(path, nullptr, LOAD_WITH_ALTERED_SEARCH_PATH);
+    if (!mod) { G6LOG_W("plugin %ls: LoadLibrary failed (%lu)", shown, GetLastError()); return; }
+    auto query = proc<g6_plugin_query_fn>(mod, "g6_plugin_query");
+    auto load = proc<g6_plugin_load_fn>(mod, "g6_plugin_load");
+    auto unload = proc<g6_plugin_unload_fn>(mod, "g6_plugin_unload");
+    const g6_plugin_info* info = query ? query() : nullptr;
+    if (!load || !info || info->size < sizeof(g6_plugin_info) || info->api_major != G6_API_VERSION_MAJOR) {
+        G6LOG_W("plugin %ls: missing exports or API %u.x (runtime %u.%u); not loaded", shown,
+                info ? info->api_major : 0xFFFFu, G6_API_VERSION_MAJOR, G6_API_VERSION_MINOR);
+        FreeLibrary(mod);
+        return;
+    }
+    Plugin& p = g_plugins[g_nplugins++];
+    p.mod = mod;
+    std::snprintf(p.name, sizeof p.name, "%s", info->name ? info->name : "?");
+    p.unload = unload;
+    p.stop = proc<g6_plugin_stop_fn>(mod, "g6_plugin_stop");
+    p.stop_called = false;
+    g_loading_plugin = &p;
+    const g6_status st = load(host_api());
+    g_loading_plugin = nullptr;
+    if (st != G6_OK) {
+        sched::unregister_owner(&p);
+        ui_unregister_owner(&p);
+        input::unregister_owner(&p);
+        draw::unregister_owner(&p);
+        g6settings::unregister_owner(&p);
+        G6LOG_W("plugin '%s' (%ls) g6_plugin_load returned %d; its scripts were removed, module left loaded", p.name,
+                shown, static_cast<int>(st));
+        return;
+    }
+    p.loaded = true;
+    G6LOG_I("plugin '%s' %s loaded from %ls", p.name, info->version ? info->version : "", shown);
+    g6_settings own = nullptr;   // list the plugin's package for menus even before the plugin opens it
+    const g6_status sst = g6settings::table()->open_self(reinterpret_cast<const void*>(mod), &own);
+    if (sst != G6_OK && sst != G6_E_NOT_FOUND)
+        G6LOG_W("plugin '%s': its settings did not open (%d); see the settings lines above", p.name, static_cast<int>(sst));
+}
+
+// The DLLs of the plugins folder first, then the "plugin" components of each packages/<mod>/mod.json (sdk/docs/mod_package.md).
 void load_plugins() noexcept {
     wchar_t pat[1100];
     std::swprintf(pat, 1100, L"%ls\\plugins\\*.dll", g_dir);
     WIN32_FIND_DATAW fd{};
     HANDLE f = FindFirstFileW(pat, &fd);
-    if (f == INVALID_HANDLE_VALUE) { G6LOG_I("no plugins in %ls\\plugins", g_dir); return; }
-    do {
-        if (g_nplugins >= 32) { G6LOG_W("plugin limit (32) reached"); break; }
-        wchar_t path[1400];
-        std::swprintf(path, 1400, L"%ls\\plugins\\%ls", g_dir, fd.cFileName);
-        HMODULE mod = LoadLibraryExW(path, nullptr, LOAD_WITH_ALTERED_SEARCH_PATH);
-        if (!mod) { G6LOG_W("plugin %ls: LoadLibrary failed (%lu)", fd.cFileName, GetLastError()); continue; }
-        auto query = proc<g6_plugin_query_fn>(mod, "g6_plugin_query");
-        auto load = proc<g6_plugin_load_fn>(mod, "g6_plugin_load");
-        auto unload = proc<g6_plugin_unload_fn>(mod, "g6_plugin_unload");
-        const g6_plugin_info* info = query ? query() : nullptr;
-        if (!load || !info || info->size < sizeof(g6_plugin_info) || info->api_major != G6_API_VERSION_MAJOR) {
-            G6LOG_W("plugin %ls: missing exports or API %u.x (runtime %u.%u); not loaded", fd.cFileName,
-                    info ? info->api_major : 0xFFFFu, G6_API_VERSION_MAJOR, G6_API_VERSION_MINOR);
-            FreeLibrary(mod);
-            continue;
-        }
-        Plugin& p = g_plugins[g_nplugins++];
-        p.mod = mod;
-        std::snprintf(p.name, sizeof p.name, "%s", info->name ? info->name : "?");
-        p.unload = unload;
-        p.stop = proc<g6_plugin_stop_fn>(mod, "g6_plugin_stop");
-        p.stop_called = false;
-        g_loading_plugin = &p;
-        const g6_status st = load(host_api());
-        g_loading_plugin = nullptr;
-        if (st != G6_OK) {
-            sched::unregister_owner(&p);
-            ui_unregister_owner(&p);
-            G6LOG_W("plugin '%s' (%ls) g6_plugin_load returned %d; its scripts were removed, module left loaded", p.name,
-                    fd.cFileName, static_cast<int>(st));
-            continue;
-        }
-        p.loaded = true;
-        G6LOG_I("plugin '%s' %s loaded from %ls", p.name, info->version ? info->version : "", fd.cFileName);
-    } while (FindNextFileW(f, &fd));
-    FindClose(f);
+    if (f == INVALID_HANDLE_VALUE) {
+        G6LOG_I("no plugins in %ls\\plugins", g_dir);
+    } else {
+        do {
+            wchar_t path[1400];
+            std::swprintf(path, 1400, L"%ls\\plugins\\%ls", g_dir, fd.cFileName);
+            load_plugin_file(path, fd.cFileName);
+        } while (FindNextFileW(f, &fd));
+        FindClose(f);
+    }
+    try {
+        const std::vector<std::wstring> pk = g6settings::package_plugins(g_dir, G6_API_VERSION_MAJOR, G6_API_VERSION_MINOR);
+        const std::size_t skip = std::wcslen(g_dir) + 1;
+        for (const std::wstring& path : pk) load_plugin_file(path.c_str(), path.size() > skip ? path.c_str() + skip : path.c_str());
+        if (!pk.empty()) G6LOG_I("packages: %zu plugin component(s) found in %ls\\packages", pk.size(), g_dir);
+    } catch (...) {
+        G6LOG_W("packages: listing the package plugins failed; none loaded");
+    }
 }
 
 // ------------------------------------------------------------------ UI overlay (g6ui.dll)
@@ -802,6 +909,8 @@ using UiUnownFn = void(G6_CALL*)(void*);
 UiStopFn g_ui_stop = nullptr;
 UiOwnedFn g_ui_register_owned = nullptr;
 UiUnownFn g_ui_unregister_owner = nullptr;
+using UiMenuOpenFn = std::int32_t(G6_CALL*)(void);
+std::atomic<UiMenuOpenFn> g_ui_menu_open{ nullptr };   // g6ui_menu_open (older g6ui.dll: absent, never gates)
 g6_ui_api g_ui_table{};
 std::atomic<bool> g_ui_running{ false };
 
@@ -821,12 +930,14 @@ std::int32_t G6_CALL stub_input_text(const char*, char*, std::size_t) { return 0
 std::int32_t G6_CALL stub_combo(const char*, std::int32_t*, const char* const*, std::int32_t) { return 0; }
 std::int32_t G6_CALL stub_color(const char*, float*, std::uint32_t) { return 0; }
 void G6_CALL stub_plot(const char*, const float*, std::int32_t, const char*, float, float, float, float) {}
+const g6_ui_draw_api* G6_CALL stub_draw(void) { return nullptr; }   // no overlay: no drawing (g6_ui_draw_get -> NULL)
 const g6_ui_api g_ui_stub = {
     sizeof(g6_ui_api), G6_UI_ABI_MAJOR, G6_UI_ABI_MINOR,
     stub_frame_register, stub_frame_unregister, stub_imgui_info,
     stub_begin, stub_void, stub_pos, stub_pos, stub_text, stub_text_colored, stub_label, stub_checkbox,
     stub_slider_int, stub_slider_float, stub_input_text, stub_combo, stub_void, stub_void,
     stub_label, stub_void, stub_label, stub_void, stub_label, stub_void, stub_color, stub_plot,
+    stub_draw,
 };
 
 g6_status G6_CALL ui_frame_register(const g6_ui_frame_desc* desc, g6_ui_id* out) {
@@ -860,7 +971,7 @@ void load_ui() noexcept {
     auto owned = reinterpret_cast<UiOwnedFn>(reinterpret_cast<void*>(GetProcAddress(mod, "g6ui_frame_register_owned")));
     auto unown = reinterpret_cast<UiUnownFn>(reinterpret_cast<void*>(GetProcAddress(mod, "g6ui_unregister_owner")));
     const g6_ui_api* t = api ? api() : nullptr;
-    if (!start || !stop || !owned || !unown || !t || t->size < sizeof(g6_ui_api) || t->abi_major != G6_UI_ABI_MAJOR) {
+    if (!start || !stop || !owned || !unown || !t || t->size < G6_UI_API_SIZE_1_0 || t->abi_major != G6_UI_ABI_MAJOR) {
         G6LOG_E("ui: %ls lacks the g6ui exports or has UI ABI %u (runtime %u); no overlay", path, t ? t->abi_major : 0u,
                 static_cast<unsigned>(G6_UI_ABI_MAJOR));
         return;   // left loaded: it pins itself
@@ -878,11 +989,15 @@ void load_ui() noexcept {
                 static_cast<int>(st));
         return;
     }
-    g_ui_table = *t;
+    // A g6ui.dll of UI ABI 1.0 has a shorter table: copy what it has; plugins then get no drawing table.
+    g_ui_table = g6_ui_api{};
+    std::memcpy(&g_ui_table, t, t->size < sizeof(g6_ui_api) ? t->size : sizeof(g6_ui_api));
+    g_ui_table.size = t->size < sizeof(g6_ui_api) ? static_cast<std::uint32_t>(G6_UI_API_SIZE_1_0) : static_cast<std::uint32_t>(sizeof(g6_ui_api));
     g_ui_table.frame_register = ui_frame_register;
     g_ui_register_owned = owned;
     g_ui_unregister_owner = unown;
     g_ui_stop = stop;
+    g_ui_menu_open.store(reinterpret_cast<UiMenuOpenFn>(reinterpret_cast<void*>(GetProcAddress(mod, "g6ui_menu_open"))));
     g_ui_running.store(true);
     G6LOG_I("ui: overlay started (g6ui.dll, Dear ImGui %s, toggle VK 0x%02X, queue=%s); mods' UI runs while the guard is open",
             G6_UI_IMGUI_VERSION, g_cfg.ui_toggle_vk, g_cfg.ui_queue == G6UI_QUEUE_ECL ? "ecl" : "auto");
@@ -978,6 +1093,282 @@ g6_status G6_CALL api_vfs_add_overlay(const char* mods_root, std::int32_t priori
 
 std::uint64_t G6_CALL api_game_time_ms(void) { return g_game_ms.load(); }
 
+const g6_input_api* G6_CALL api_input(void) { return input::api(); }
+const g6_draw_api* G6_CALL api_draw(void) { return draw::api(); }
+
+// draw::Config callbacks: the calling plugin, and SET_SCRIPT_GFX_DRAW_ORDER for set_layer (guarded like a plugin call).
+void* draw_owner() { void* o = sched::current_owner(); return o ? o : g_loading_plugin; }
+constexpr std::uint64_t kSetScriptGfxDrawOrder = 0xCFCC78391C8B3814ull;   // 'i>n', observed
+bool draw_set_order(std::int32_t layer) {
+    if (!guard_open()) return false;
+    const std::ptrdiff_t i = natives::find(kSetScriptGfxDrawOrder);
+    if (i < 0) return false;
+    g6_native_call c{};
+    c.size = sizeof c;
+    c.argc = 1;
+    c.args[0] = static_cast<std::uint64_t>(static_cast<std::int64_t>(layer));
+    return natives::call_handler(static_cast<std::size_t>(i), &c) == G6_OK;
+}
+
+// ------------------------------------------------------------------ vehicle state and drivetrain (API 0.6)
+// sdk/docs/vehicle.md. The vehicle-state readers (vehicle_state.cpp) are bound right after identity accepted the build;
+// the drivetrain module (drivetrain.cpp) resolves its hook sites read-only at init and starts only with
+// [drivetrain] enable=1 in mode=full. Its hooks install on the first accepted target; teardown() stops it.
+drivetrain::Sites g_dt_sites;
+char g_dt_reason[200] = "runtime not initialised: the game build was not accepted, or init has not finished";
+
+void dt_unavailable(const char* fmt, ...) noexcept {
+    va_list ap;
+    va_start(ap, fmt);
+    std::vsnprintf(g_dt_reason, sizeof g_dt_reason, fmt, ap);
+    va_end(ap);
+}
+
+// The vehicle's ECS id (+0x9c, build_consts.hpp kEntityEcsId) read under SEH: the generation the drivetrain module keys
+// targets by, so a vehicle slot reused at the same address with another id is a new vehicle. Whether the id changes
+// on reuse is not established (sdk/docs/vehicle.md, concerns); the module also checks the owner and this id per substep.
+__declspec(noinline) void load_u32(std::uint32_t* out, std::uintptr_t src) { *out = *reinterpret_cast<const volatile std::uint32_t*>(src); }
+bool guarded_u32(std::uint64_t addr, std::uint32_t& out) noexcept {
+    __try {
+        load_u32(&out, static_cast<std::uintptr_t>(addr));
+        return true;
+    } __except (GetExceptionCode() == EXCEPTION_ACCESS_VIOLATION || GetExceptionCode() == EXCEPTION_IN_PAGE_ERROR
+                    ? EXCEPTION_EXECUTE_HANDLER : EXCEPTION_CONTINUE_SEARCH) {
+        return false;
+    }
+}
+
+// The drivetrain's vehicle source: the vehicle the player DRIVES (vehicle_state.cpp: in play, driver seat, not an
+// aircraft). Script handles are refused: the runtime has no handle -> entity resolver yet.
+class PlayerVehicleSource final : public drivetrain::VehicleSource {
+public:
+    bool player_vehicle(drivetrain::VehicleRef& out) noexcept override {
+        vehicle::State s;
+        vehicle::read_state(s);
+        if (s.seat != vehicle::Seat::driver || s.vehicle == 0) return false;
+        std::uint32_t id = 0;
+        if (!guarded_u32(s.vehicle + bc::kEntityEcsId, id)) return false;
+        out.entity = reinterpret_cast<const void*>(static_cast<std::uintptr_t>(s.vehicle));
+        out.generation = id;
+        return true;
+    }
+    bool vehicle(std::int32_t, drivetrain::VehicleRef&) noexcept override { return false; }
+};
+PlayerVehicleSource g_dt_source;
+
+// Identity accepted the build: bind the readers, verify the drivetrain sites (reads only). Shared by run_init and
+// the self-test (t_vehicle_wire).
+void vehicle_wire(const std::uint8_t* base, std::size_t size, const std::uint8_t* text_lo, const std::uint8_t* text_hi) noexcept {
+    if (vehicle::bind(base, size, m::kGameBuild)) G6LOG_I("vehicle state: readers bound to build %s", m::kGameBuild);
+    else G6LOG_W("vehicle state: readers NOT bound (the image does not match build %s); every answer is none (why = unbound)",
+                 m::kGameBuild);
+    if (drivetrain::resolve_sites(base, size, text_lo, text_hi, g_dt_sites)) {
+        G6LOG_I("drivetrain: %s", g_dt_sites.why);
+        dt_unavailable("not started");
+    } else {
+        G6LOG_W("drivetrain: hook sites not verified (%s); the drivetrain stays unavailable", g_dt_sites.why);
+        dt_unavailable("hook sites not verified on this image: %s", g_dt_sites.why);
+    }
+}
+
+// mode=full, before the plugins load: start the module when [drivetrain] enable=1 (no byte is patched until a target).
+bool drivetrain_start(bool enable, const drivetrain::Config& cfg) noexcept {
+    if (!g_dt_sites.ok) return false;   // the reason was set by vehicle_wire
+    if (!enable) {
+        dt_unavailable("disabled: [drivetrain] enable=0 in gta6mod_runtime.ini (the default until live check 1, "
+                       "sdk/docs/drivetrain_abi.md)");
+        G6LOG_I("drivetrain: [drivetrain] enable=0 (the default): reads and targets are unavailable");
+        return false;
+    }
+    char rep[300] = {};
+    if (!drivetrain::start(g_dt_sites, &g_dt_source, cfg, rep, sizeof rep)) {
+        dt_unavailable("start refused: %s", rep);
+        G6LOG_E("drivetrain: start refused: %s", rep);
+        return false;
+    }
+    G6LOG_I("drivetrain: %s", rep);
+    return true;
+}
+
+// teardown(): drop every target, restore the originals, remove the patches; then unbind the readers.
+void vehicle_unwire(const char* why) noexcept {
+    if (drivetrain::running()) {
+        drivetrain::stop(why);
+        dt_unavailable("stopped (%s)", why);
+    }
+    vehicle::unbind();
+}
+
+std::int32_t G6_CALL vs_in_play(void) { return vehicle::in_play() ? 1 : 0; }
+std::int32_t G6_CALL vs_seat(void) { return static_cast<std::int32_t>(vehicle::seat()); }
+std::uint64_t G6_CALL vs_player_vehicle(void) { return vehicle::player_vehicle(); }
+std::int32_t G6_CALL vs_is_aircraft(std::uint64_t v) { return vehicle::vehicle_is_aircraft(v) ? 1 : 0; }
+std::int32_t G6_CALL vs_cinematic(void) { return vehicle::cinematic_camera_active() ? 1 : 0; }
+g6_status G6_CALL vs_read(g6_vehicle_state* out) {
+    if (!out || out->size < sizeof(g6_vehicle_state)) return G6_E_INVALID_ARG;
+    vehicle::State s;
+    vehicle::read_state(s);
+    const std::uint32_t size = out->size;
+    std::memset(out, 0, sizeof(g6_vehicle_state));
+    out->size = size;
+    out->bound = s.bound ? 1 : 0;
+    out->in_play = s.in_play ? 1 : 0;
+    out->aircraft = s.aircraft ? 1 : 0;
+    out->cinematic = s.cinematic ? 1 : 0;
+    out->seat = static_cast<std::int32_t>(s.seat);
+    out->why = static_cast<std::int32_t>(s.why);
+    out->vehicle_type = s.vehicle_type;
+    out->vehicle = s.vehicle;
+    return G6_OK;
+}
+const g6_vehicle_state_api g_vehicle_api = {
+    sizeof(g6_vehicle_state_api), G6_VEHICLE_ABI_MAJOR, G6_VEHICLE_ABI_MINOR,
+    vs_in_play, vs_seat, vs_player_vehicle, vs_is_aircraft, vs_cinematic, vs_read,
+};
+const g6_vehicle_state_api* G6_CALL api_vehicle_state(void) { return &g_vehicle_api; }
+
+static_assert(sizeof(drivetrain::Reading::ratios) == sizeof(g6_dt_reading::ratios), "ratio arrays");
+g6_status G6_CALL dt_read(std::int32_t vehicle, g6_dt_reading* out) {
+    if (!out || out->size < sizeof(g6_dt_reading)) return G6_E_INVALID_ARG;
+    const std::uint32_t size = out->size;
+    std::memset(out, 0, sizeof(g6_dt_reading));
+    out->size = size;
+    drivetrain::Reading r;
+    const g6_status st = drivetrain::read(vehicle, r);
+    if (st != G6_OK) return st;
+    out->valid = r.valid;
+    out->uncertain = r.uncertain;
+    out->gear = r.gear;
+    out->target_gear = r.target_gear;
+    out->gear_index = r.gear_index;
+    out->target_gear_index = r.target_gear_index;
+    out->gear_count = r.gear_count;
+    out->reverse_index = r.reverse_index;
+    out->first_forward_index = r.first_forward_index;
+    out->min_gear_index = r.min_gear_index;
+    out->max_gear_index = r.max_gear_index;
+    out->forward_gears = r.forward_gears;
+    out->ratio_count = r.ratio_count;
+    std::memcpy(out->ratios, r.ratios, sizeof out->ratios);
+    out->final_drive = r.final_drive;
+    out->overall_ratio = r.overall_ratio;
+    out->engine_rad_s = r.engine_rad_s;
+    out->engine_rpm = r.engine_rpm;
+    out->redline_rad_s = r.redline_rad_s;
+    out->idle_rad_s = r.idle_rad_s;
+    out->rev_limit_rad_s = r.rev_limit_rad_s;
+    out->clutch_mode = r.clutch_mode;
+    out->clutch_engagement = r.clutch_engagement;
+    out->clutch_position = r.clutch_position;
+    out->clutch_target = r.clutch_target;
+    out->throttle = r.throttle;
+    out->shift_timer_s = r.shift_timer_s;
+    out->continuous_ratio = r.continuous_ratio;
+    out->shifting = r.shifting;
+    out->engine_count = r.engine_count;
+    out->live_targets = r.live_targets;
+    return G6_OK;
+}
+g6_status G6_CALL dt_set_targets(std::int32_t vehicle, const g6_dt_targets* t) {
+    if (!t || t->size < sizeof(g6_dt_targets)) return G6_E_INVALID_ARG;
+    drivetrain::TargetRequest q;
+    q.set = t->set;
+    q.clear = t->clear;
+    q.lapse_ms = t->lapse_ms;
+    q.gear = t->gear;
+    q.clutch = t->clutch;
+    q.throttle_mode = static_cast<drivetrain::ThrottleMode>(t->throttle_mode);
+    q.throttle_value = t->throttle_value;
+    q.throttle_min = t->throttle_min;
+    q.throttle_max = t->throttle_max;
+    q.reverse_clamp = static_cast<drivetrain::ReverseClamp>(t->reverse_clamp);
+    q.limiter_rad_s = t->limiter_rad_s;
+    q.limiter_band_rad_s = t->limiter_band_rad_s;
+    q.engine_mode = static_cast<drivetrain::EngineMode>(t->engine_mode);
+    q.engine_rad_s = t->engine_rad_s;
+    q.engine_match_gear = t->engine_match_gear;
+    q.engine_offset_rad_s = t->engine_offset_rad_s;
+    q.shift_time_s = t->shift_time_s;
+    return drivetrain::set_targets(vehicle, q);
+}
+g6_status G6_CALL dt_clear(std::int32_t vehicle) { return drivetrain::clear_targets(vehicle); }
+g6_status G6_CALL dt_status(g6_dt_status* out) {
+    if (!out || out->size < sizeof(g6_dt_status)) return G6_E_INVALID_ARG;
+    const std::uint32_t size = out->size;
+    std::memset(out, 0, sizeof(g6_dt_status));
+    out->size = size;
+    const drivetrain::Stats s = drivetrain::stats();
+    out->available = drivetrain::running() ? 1u : 0u;
+    out->hooks = static_cast<std::uint32_t>(s.hooks);
+    out->live_vehicles = s.live_slots;
+    out->lost_restores = s.lost_restores;
+    out->faults = s.faults;
+    out->applied_gear = s.applied_gear;
+    out->applied_clutch = s.applied_clutch;
+    out->applied_throttle = s.applied_throttle;
+    out->applied_engine = s.applied_engine;
+    out->applied_shift = s.applied_shift;
+    out->upshift_blocked = s.upshift_blocked;
+    out->unmatched = s.unmatched;
+    out->owner_mismatch = s.owner_mismatch;
+    out->prestep_calls = s.prestep_calls;
+    out->throttle_calls = s.throttle_calls;
+    out->clutch_calls = s.clutch_calls;
+    out->upshift_calls = s.upshift_calls;
+    std::snprintf(out->reason, sizeof out->reason, "%s", out->available ? s.hook_error : g_dt_reason);
+    return G6_OK;
+}
+const g6_drivetrain_api g_drivetrain_api = {
+    sizeof(g6_drivetrain_api), G6_DRIVETRAIN_ABI_MAJOR, G6_DRIVETRAIN_ABI_MINOR,
+    dt_read, dt_set_targets, dt_clear, dt_status,
+};
+const g6_drivetrain_api* G6_CALL api_drivetrain(void) { return &g_drivetrain_api; }
+
+// input::Config callbacks
+bool input_on_script_thread() { return g_tick_tid.load(std::memory_order_relaxed) == GetCurrentThreadId(); }
+void* input_owner() { void* o = sched::current_owner(); return o ? o : g_loading_plugin; }
+bool input_menu_open() {
+    const UiMenuOpenFn f = g_ui_menu_open.load();
+    return g_ui_running.load() && f && f() != 0;
+}
+// Claim fallback (b): DISABLE_CONTROL_ACTION(0, action, false) on the script thread, like a plugin's call (guarded).
+constexpr std::uint64_t kDisableControlAction = 0xFE99B66D079CF6BCull;   // 'iub>n', observed
+std::atomic<std::uint32_t> g_disable_logs{ 0 };
+void input_disable_action(std::uint32_t action) {
+    if (!guard_open()) return;
+    const std::ptrdiff_t i = natives::find(kDisableControlAction);
+    if (i < 0) {
+        if (g_disable_logs.fetch_add(1) == 0) G6LOG_W("input: DISABLE_CONTROL_ACTION not in the manifest; claim_actions do nothing");
+        return;
+    }
+    g6_native_call c{};
+    c.size = sizeof c;
+    c.argc = 3;
+    c.args[0] = 0;
+    c.args[1] = action;
+    c.args[2] = 0;
+    const g6_status st = natives::call_handler(static_cast<std::size_t>(i), &c);
+    if (st != G6_OK && g_disable_logs.fetch_add(1) < 5) G6LOG_W("input: DISABLE_CONTROL_ACTION(0, 0x%08X) returned %d", action, static_cast<int>(st));
+}
+
+// Mod settings (runtime/src/settings_core.cpp). Change events run from a runtime-owned script, so callbacks are on
+// the script thread inside a fiber; subscriptions carry the plugin that made them (dropped at its unload).
+const g6_settings_api* G6_CALL api_settings(void) { return g6settings::table(); }
+void settings_log(int level, const char* message) {
+    log::write(static_cast<log::Level>(level < 0 ? 0 : level > 3 ? 3 : level), "settings", "%s", message ? message : "");
+}
+void* settings_owner() {
+    void* owner = sched::current_owner();
+    return owner ? owner : g_loading_plugin;
+}
+struct SettingsHooks {
+    SettingsHooks() noexcept {
+        g6settings::set_log(settings_log);
+        g6settings::set_owner_fn(settings_owner);
+    }
+} g_settings_hooks;
+void G6_CALL settings_events_tick(void*) { g6settings::dispatch(); }
+
 const g6_host_api g_api = {
     sizeof(g6_host_api), G6_API_VERSION_MAJOR, G6_API_VERSION_MINOR,
     api_get_build_info, api_log,
@@ -986,6 +1377,11 @@ const g6_host_api g_api = {
     api_anchor_address, api_vfs_add_overlay,
     api_game_time_ms,
     api_ui,
+    api_input,
+    api_vehicle_state,
+    api_drivetrain,
+    api_draw,
+    api_settings,
 };
 const g6_host_api* host_api() noexcept { return &g_api; }
 
@@ -1035,12 +1431,16 @@ void stop_and_unload_plugins(std::size_t first) noexcept {
         if (g_plugins[i].loaded && g_plugins[i].unload) g_plugins[i].unload();
         g_plugins[i].loaded = false;
         ui_unregister_owner(&g_plugins[i]);   // frames the plugin did not unregister itself
+        input::unregister_owner(&g_plugins[i]);
+        draw::unregister_owner(&g_plugins[i]);
+        g6settings::unregister_owner(&g_plugins[i]);
     }
 }
 
 // ------------------------------------------------------------------ init / teardown
 void teardown(const char* why) noexcept {
     G6LOG_W("teardown: %s", why);
+    input::stop();   // every action released from here on; page claims and injection cleared
     if (stop_pending(0)) {
         // Ticks still run: let the script thread raise the stop event, so plugin cleanup can call natives.
         const bool ticking = g_cfg.mode == Mode::full && g_ticks_enabled.load() &&
@@ -1054,16 +1454,26 @@ void teardown(const char* why) noexcept {
     g_ticks_enabled.store(false);
     g_hook_active.store(false, std::memory_order_release);
     for (int k = 0; k < 2000 && g_tick_tid.load() != 0; ++k) Sleep(1);
+    // Drivetrain: every target dropped, the physics side restores clutch mode and gear limits (up to 500 ms), the
+    // patches are removed, the rest is restored from here (owner-checked). After the plugins' stop event, so their own
+    // clears ran; before they unload. Trampolines stay allocated (the DLL is pinned).
+    if (drivetrain::running()) {
+        drivetrain::stop("teardown");
+        dt_unavailable("stopped (teardown)");
+    }
     char err[256] = {};
     if (g_run_hook.enabled()) {
         if (g_run_hook.disable(err, sizeof err)) G6LOG_I("Run hook removed (original bytes restored; trampoline kept allocated)");
         else G6LOG_E("Run hook removal failed: %s (left installed, inert)", err);
     }
+    ui_content::stop("teardown");   // shared with a failed start; restores the Load bytes, keeps the buffers
     if (g_ui_running.exchange(false)) {   // no frame callback runs after g6ui_stop returns: plugins can unload
         g_ui_stop();
         G6LOG_I("ui: overlay stopped (hooks removed, window procedure restored; g6ui.dll stays loaded)");
     }
     stop_and_unload_plugins(0);
+    draw::stop();   // after the plugins: their images are released here, except ones drawn in the last frames
+    vehicle_unwire("teardown");   // the readers last: a plugin's stop or unload may still read the vehicle state
     if (g_tick_tid.load() == 0) sched::delete_all();
 }
 
@@ -1198,6 +1608,25 @@ g6_status run_init() {
         vfs::dump_mounts(eng, va, "init");
     }
 
+    // 4d. UI content overrides (G-119): engine checks only (read-only); the hook is installed in step 7
+    if (ui_content::derive(ui_content_anchors(g_anchors), gm.base, gm.size, g_text_lo, g_text_hi, true, g_uc_eng))
+        G6LOG_I("ui_content: engine checks passed (%s); [ui] content_overrides=%d", g_uc_eng.why, g_cfg.ui_content ? 1 : 0);
+    else
+        G6LOG_W("ui_content: engine not established: %s; [ui] content_overrides will refuse", g_uc_eng.why);
+
+    // 4e. vehicle-state readers (bound now: identity accepted the build) and the drivetrain sites (read-only checks;
+    //     the module starts in step 7 only with [drivetrain] enable=1)
+    vehicle_wire(gm.base, gm.size, g_text_lo, g_text_hi);
+
+    // 4f. draw layer: anchors and prologue bytes (read-only); started in step 7 when mode=full
+    {
+        char why[240] = {};
+        if (draw::derive(draw_anchors(g_anchors), g_text_lo, g_text_hi, why, sizeof why))
+            G6LOG_I("draw: engine checks passed (%s)", why);
+        else
+            G6LOG_W("draw: engine not established: %s; the draw layer will refuse every call", why);
+    }
+
     // 5. TLS publish site (read-only inspection)
     classify_tls_site(g_run);
     // 5b. single-player guard (design §7): attestation + read-only TCP check of this process
@@ -1232,6 +1661,11 @@ g6_status run_init() {
 
     if (g_cfg.ui_overlay && g_cfg.mode != Mode::full)
         G6LOG_W("ui: [ui] overlay=1 is ignored in mode=%s: the overlay is loaded only with [runtime] mode=full", mode_str(g_cfg.mode));
+    if (g_cfg.ui_content && g_cfg.mode != Mode::full)
+        G6LOG_W("ui_content: [ui] content_overrides=1 refused in mode=%s: game data is replaced only with [runtime] mode=full "
+                "(nothing hooked)", mode_str(g_cfg.mode));
+    if (g_cfg.mode != Mode::full && g_dt_sites.ok)
+        dt_unavailable("[runtime] mode=%s: the drivetrain needs mode=full", mode_str(g_cfg.mode));
     if (g_cfg.mode == Mode::readonly) {
         G6LOG_I("mode=readonly: Run hook NOT installed, plugins NOT loaded. Set [runtime] mode=observe for the next step.");
         return G6_OK;
@@ -1274,11 +1708,55 @@ g6_status run_init() {
     else G6LOG_W("plugin ticks stay disabled: TLS publish site not understood");
     if (g_cfg.bind == Bind::observe) G6LOG_W("[script] bind=observe: plugins load but their scripts never tick");
     if (g_cfg.vfs.enabled && g_cfg.vfs_root[0]) vfs::request(g_cfg.vfs_root, 0);
+    if (g_cfg.ui_content) {
+        wchar_t root[1100];
+        ui_content_root(root, sizeof root / sizeof root[0]);
+        char rep[600];
+        const ui_content::Start r = ui_content::start(g_uc_eng, root, []() noexcept { return guard_open(); }, rep, sizeof rep);
+        if (r == ui_content::Start::active)
+            G6LOG_I("ui_content: %s; mods folder '%ls'; replacements apply to loads after this point, only while the "
+                    "single-player guard is open", rep, root);
+        else
+            G6LOG_W("ui_content: %s (mods folder '%ls'); game data unchanged", rep, root);
+    } else {
+        G6LOG_I("ui_content: [ui] content_overrides=0 (the default): ui_content rows load unchanged");
+    }
     if (g_cfg.ui_overlay) load_ui();   // before the plugins, so they can register frames in g6_plugin_load
     else G6LOG_I("ui: [ui] overlay=0 (the default): no overlay; frame_register returns G6_E_NOT_IMPLEMENTED");
     // Retained UI for hosts that must not run on the render thread (g6_python: exports g6_ui_retained_*,
     // runtime/src/ui_retained.h). Its frames are registered through this table, so they carry the calling plugin.
     g6uiret::bind(&g_api);
+    {
+        wchar_t ini[1100];
+        std::swprintf(ini, 1100, L"%ls\\gta6mod_input.ini", g_dir);
+        input::Config ic;
+        ic.xinput = g_cfg.input_xinput;
+        ic.page = g_cfg.input_page;
+        ic.ini_path = ini;
+        ic.on_script_thread = input_on_script_thread;
+        ic.owner = input_owner;
+        ic.menu_open = input_menu_open;
+        ic.disable_action = input_disable_action;
+        input::start(ic);   // copies the path
+    }
+    drivetrain_start(g_cfg.dt_enable, g_cfg.dt);   // before the plugins, so g6_plugin_load can use it
+    {
+        draw::Config dc;
+        dc.enabled = g_cfg.draw_enabled;
+        dc.max_items = g_cfg.draw_max_items;
+        dc.on_script_thread = input_on_script_thread;
+        dc.guard_open = []() { return guard_open(); };
+        dc.owner = draw_owner;
+        dc.set_draw_order = draw_set_order;
+        draw::start(dc);
+    }
+    G6LOG_I("settings: %zu package(s) opened from %ls\\packages", g6settings::scan_packages(g_dir), g_dir);
+    {
+        g6_script_desc d{ sizeof(g6_script_desc), "runtime.settings", settings_events_tick, nullptr };
+        g6_script_id sid = 0;
+        if (sched::register_script(&d, nullptr, &sid) != G6_OK)
+            G6LOG_W("settings: change-event script not registered; subscribe() callbacks will not run");
+    }
     load_plugins();
     G6LOG_I("init complete: %zu plugin module(s), %zu active script(s)", g_nplugins, sched::active_count());
     return G6_OK;
@@ -1614,6 +2092,127 @@ void t_binder_counts(void* b, std::uint32_t* binds, std::uint32_t* unbinds, std:
 }
 void t_binder_destroy(void* b) { delete static_cast<bind::Binder*>(b); }
 
+int t_rbf0_check(const std::uint8_t* p, std::size_t n, char* root, std::size_t rootcap, char* why, std::size_t whycap) {
+    ui_content::RbfInfo info;
+    char w[200] = {};
+    const bool ok = ui_content::rbf0_validate(p, n, info, w, sizeof w);
+    if (root && rootcap) std::snprintf(root, rootcap, "%s", info.root);
+    if (why && whycap) std::snprintf(why, whycap, "%s", w);
+    return ok ? 1 : 0;
+}
+int t_ui_name32(const char* rel, std::uint32_t* name32, char* why, std::size_t cap) {
+    std::uint32_t h = 0;
+    const bool ok = ui_content::name32_of_path(rel, h, why, cap);
+    if (name32) *name32 = h;
+    return ok ? 1 : 0;
+}
+int t_ui_content_resolve(const std::uint8_t* base, std::size_t size, std::uint32_t* load_rva, std::uint32_t* store_rva,
+                         std::uint32_t* bits_rva, char* report, std::size_t cap) {
+    try {
+        if (load_rva) *load_rva = 0;
+        if (store_rva) *store_rva = 0;
+        if (bits_rva) *bits_rva = 0;
+        identity::Report ir;
+        identity::check_headers(base, size, ir);
+        if (!ir.headers_ok) { std::snprintf(report, cap, "headers mismatch: %s", ir.detail); return 0; }
+        std::vector<AnchorResult> res;
+        AnchorSummary s;
+        resolve_all(base, size, res, s, false, 0);
+        ui_content::Engine e;
+        const bool ok = ui_content::derive(ui_content_anchors(res), base, size, s.text_lo, s.text_hi, false, e);
+        std::snprintf(report, cap, "%s", e.why);
+        if (ok) {
+            if (load_rva) *load_rva = static_cast<std::uint32_t>(static_cast<const std::uint8_t*>(e.load) - base);
+            if (store_rva) *store_rva = static_cast<std::uint32_t>(e.store - base);
+            if (bits_rva) *bits_rva = static_cast<std::uint32_t>(reinterpret_cast<const std::uint8_t*>(e.resource_bits) - base);
+        }
+        return ok ? 1 : 0;
+    } catch (...) { return -2; }
+}
+const volatile int* g_fake_gate_flag = nullptr;
+bool fake_gate() noexcept { return g_fake_gate_flag && *g_fake_gate_flag != 0; }
+int t_ui_content_start_fake(void* load, const std::uint8_t* store, const std::uint32_t* const* bits, const wchar_t* mods_root,
+                            const volatile int* gate_flag, char* report, std::size_t cap) {
+    ui_content::Engine e;
+    e.load = load;
+    e.store = store;
+    e.resource_bits = bits;
+    e.ok = load && store && bits;
+    std::snprintf(e.why, sizeof e.why, "%s", e.ok ? "test engine" : "test engine incomplete");
+    g_fake_gate_flag = gate_flag;
+    return static_cast<int>(ui_content::start(e, mods_root, &fake_gate, report, cap));
+}
+void t_ui_content_stop(void) { ui_content::stop("test"); }
+void t_ui_content_stats(std::uint32_t* files, std::uint32_t* subs, std::uint32_t* falls, std::uint32_t* calls, std::uint32_t* faults) {
+    const ui_content::Stats st = ui_content::stats();
+    if (files) *files = st.files;
+    if (subs) *subs = st.substitutions;
+    if (falls) *falls = st.fallbacks;
+    if (calls) *calls = st.calls;
+    if (faults) *faults = st.faults;
+}
+
+std::uint32_t t_input_setup(int force_focus, std::uintptr_t page_address) {
+    static bool started = false;
+    if (!started) {
+        started = true;
+        input::Config ic;
+        ic.on_script_thread = input_on_script_thread;
+        ic.owner = input_owner;
+        ic.xinput = false;   // the self-test must not depend on the machine's pads
+        input::start(ic);
+    }
+    return input::test_setup(force_focus, page_address);
+}
+void t_input_tick(std::uint64_t now_ms, int (*scripts)(void*), void* user) {
+    g_tick_tid.store(GetCurrentThreadId());
+    input::tick_begin(now_ms);
+    if (scripts) scripts(user);
+    input::tick_end();
+    g_tick_tid.store(0);
+}
+void t_input_set_key(std::uint32_t vk, int down) { input::test_set_key(vk, down); }
+void t_input_stop(void) { input::stop(); }
+int t_vehicle_wire(const std::uint8_t* base, std::size_t size, int enable, char* report, std::size_t cap) {
+    try {
+        identity::Report ir;
+        identity::check_headers(base, size, ir);
+        if (!ir.headers_ok) { std::snprintf(report, cap, "headers mismatch: %s", ir.detail); return -1; }
+        std::vector<AnchorResult> res;
+        AnchorSummary s;
+        resolve_all(base, size, res, s, false, 0);
+        vehicle_wire(base, size, s.text_lo, s.text_hi);
+        drivetrain::Config cfg = g_cfg.dt;
+        const bool started = drivetrain_start(enable != 0, cfg);
+        std::snprintf(report, cap, "sites: %s; vehicle readers %s; drivetrain %s (%s)", g_dt_sites.why,
+                      vehicle::bound() ? "bound" : "NOT bound", started ? "started" : "not started", started ? "-" : g_dt_reason);
+        return started ? 1 : 0;
+    } catch (...) { return -2; }
+}
+void t_vehicle_unwire(void) { vehicle_unwire("self-test"); }
+
+int t_draw_resolve(const std::uint8_t* base, std::size_t size, std::uint32_t rvas[4], char* report, std::size_t cap) {
+    try {
+        for (int i = 0; i < 4; ++i) rvas[i] = 0;
+        identity::Report ir;
+        identity::check_headers(base, size, ir);
+        if (!ir.headers_ok) { std::snprintf(report, cap, "headers mismatch: %s", ir.detail); return 0; }
+        std::vector<AnchorResult> res;
+        AnchorSummary s;
+        resolve_all(base, size, res, s, false, 0);
+        const draw::Anchors a = draw_anchors(res);
+        const bool ok = draw::derive(a, s.text_lo, s.text_hi, report, cap);
+        if (ok) {
+            rvas[0] = static_cast<std::uint32_t>(a.texture_create - base);
+            rvas[1] = static_cast<std::uint32_t>(a.texture_release - base);
+            rvas[2] = static_cast<std::uint32_t>(a.queue_sprite - base);
+            rvas[3] = static_cast<std::uint32_t>(a.unlock_fn - base);
+        }
+        return ok ? 1 : 0;
+    } catch (...) { return -2; }
+}
+int t_draw_engine_test(char* report, std::size_t cap) { return draw::self_test(report, cap); }
+
 const g6rt_test_api g_test_api = {
     sizeof(g6rt_test_api), t_decode, t_scan, t_build, t_hook_create, t_hook_enable, t_hook_disable, t_hook_destroy,
     t_hook_info, t_verify_selfid, t_check_image, t_resolve_anchors, t_verify_handlers, t_sched_tick,
@@ -1622,6 +2221,10 @@ const g6rt_test_api g_test_api = {
     t_rip_in_range, t_guarded_len, t_hook_freeze_info, t_plugin_stop_run,
     t_thread_fields, t_binder_create, t_binder_run, t_binder_counts, t_binder_destroy,
     t_objects_resolve, t_objects_call, t_objects_stats,
+    t_rbf0_check, t_ui_name32, t_ui_content_resolve, t_ui_content_start_fake, t_ui_content_stop, t_ui_content_stats,
+    t_input_setup, t_input_tick, t_input_set_key, t_input_stop,
+    t_vehicle_wire, t_vehicle_unwire,
+    t_draw_resolve, t_draw_engine_test,
 };
 
 } // namespace
@@ -1644,6 +2247,9 @@ G6_EXPORT const char* G6_CALL g6_status_str(g6_status s) {
     case G6_E_ONLINE_SESSION: return "online session (refused)";
     case G6_E_NOT_IMPLEMENTED: return "not implemented";
     case G6_E_NO_SUCH_ANCHOR: return "no such anchor";
+    case G6_E_NOT_FOUND: return "not found";
+    case G6_E_BAD_DATA: return "bad data";
+    case G6_E_IO: return "file read or write failed";
     default: return "internal error";
     }
 }
@@ -1659,6 +2265,14 @@ G6_EXPORT void G6_CALL g6_mock_ui_set_menu_open(int32_t) {}
 G6_EXPORT int32_t G6_CALL g6_mock_ui_pending(void) { return 0; }
 G6_EXPORT int32_t G6_CALL g6_mock_ui_errors(void) { return 0; }
 G6_EXPORT int32_t G6_CALL g6_mock_ui_registered(void) { return 0; }
+G6_EXPORT g6_status G6_CALL g6_mock_input_set_pad(uint32_t, const g6_pad_state*) { return G6_E_NOT_IMPLEMENTED; }
+G6_EXPORT g6_status G6_CALL g6_mock_input_set_key(uint32_t, int32_t) { return G6_E_NOT_IMPLEMENTED; }
+G6_EXPORT void G6_CALL g6_mock_input_set_gate(uint32_t) {}
+G6_EXPORT g6_status G6_CALL g6_mock_input_config(const char*) { return G6_E_NOT_IMPLEMENTED; }
+G6_EXPORT void G6_CALL g6_mock_input_page(int32_t) {}
+G6_EXPORT void* G6_CALL g6_mock_input_page_ptr(void) { return nullptr; }
+G6_EXPORT uint32_t G6_CALL g6_mock_input_disables(void) { return 0; }
+G6_EXPORT void G6_CALL g6_mock_input_reset(void) {}
 
 // Result of the background init (G6_OK, G6_E_UNSUPPORTED_BUILD, ...).
 __declspec(dllexport) g6_status G6_CALL g6rt_init_status(void) { return static_cast<g6_status>(g6rt::g_init_status.load()); }

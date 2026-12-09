@@ -192,6 +192,12 @@ needs packfile entry-lookup (vt `+0x2a8`) redirection and stays
 (by private research tooling), but the runtime does not use it: it only ever sees the engine's
 already-mounted view.
 
+**Store-level replacement (G-119, 2026-11-26).** For MetaDataStore rows (the `data/ui/ui_content` RBF0 files) the
+runtime does not redirect archive entries at all: it detours MetaDataStore::Load (vtable slot 3) and hands it a
+one-chunk map over a validated replacement for the slot whose name32 matches, after the streaming loader has read
+the original entry. Entry sizes, compression and the payload transform stay the engine's business.
+`findings/phase5/39_ui_content_override.md`, `sdk/runtime/loader/README.md` "UI content overrides".
+
 ---
 
 ## 6. Versioning and build refusal

@@ -2,6 +2,7 @@
 // "Python UI"). No language runtime is linked here: the render thread only ever runs this file and the g6_ui_api.
 #define G6_UI_RETAINED_IMPL 1
 #include "ui_retained.h"
+#include "ui_draw_check.h"
 
 #include <atomic>
 #include <cmath>
@@ -23,6 +24,9 @@ enum Op : std::uint8_t {
     kBegin = 1, kEnd, kNextPos, kNextSize, kText, kTextColored, kButton, kCheckbox, kSliderInt, kSliderFloat,
     kInputText, kCombo, kSeparator, kSameLine, kTreeNode, kTreePop, kTabBar, kEndTabBar, kTabItem, kEndTabItem,
     kColorEdit, kPlotLines,
+    // wire version 2: HUD drawing (g6_ui_draw_api); no key, no state, no result
+    kDrawLayer, kDrawClip, kDrawUnclip, kDrawLine, kDrawPolyline, kDrawConvex, kDrawCircle, kDrawCircleFilled, kDrawArc,
+    kDrawRing, kDrawRect, kDrawRectFilled, kDrawText,
 };
 
 constexpr std::uint32_t kProgramMagic = 0x50553647u;  // "G6UP"
@@ -41,12 +45,14 @@ struct Cmd {
     std::uint32_t u = 0;         // window flags, cond, color flags, input buffer size
     std::uint32_t occ = 0;       // n-th command with this (op, label) in the program: with them, the widget's key
     std::uint32_t end = 0;       // openers with a closer: index of the matching closer
-    std::int32_t i[3] = {};      // int value, min, max
-    float f[8] = {};             // slider value/min/max, rgba, pos/size, plot scale + size
+    std::int32_t i[3] = {};      // int value, min, max; draw: segments, flags / align / layer
+    float f[8] = {};             // slider value/min/max, rgba, pos/size, plot scale + size; draw: the floats in order
+    std::uint32_t color = 0;     // draw: packed RGBA
     std::string s;               // label, title or text
     std::string opt;             // format, overlay or input text
     std::vector<std::string> items;
     std::vector<float> values;
+    std::vector<g6_ui_vec2> points;   // draw polyline / convex polygon
 };
 
 struct Program {
@@ -145,11 +151,103 @@ struct Reader {
     }
 };
 
+// A drawing command (wire version 2): read and checked with the rules of every g6_ui_draw_api implementation
+// (ui_draw_check.h), so a program the overlay would refuse a call of is refused here, whole. Clip pushes and pops
+// must balance in the program.
+bool parse_draw(Reader& r, Cmd& c, std::uint32_t& clips) {
+    auto floats = [&](int n) { for (int k = 0; k < n; ++k) c.f[k] = r.flt(); };
+    auto points = [&]() {
+        const std::uint32_t n = r.get<std::uint32_t>();
+        if (!r.ok || n > G6_UI_DRAW_MAX_POINTS) { r.ok = false; return; }
+        c.points.resize(n);
+        for (std::uint32_t k = 0; k < n && r.ok; ++k) { c.points[k].x = r.flt(); c.points[k].y = r.flt(); }
+    };
+    const char* bad = nullptr;
+    switch (c.op) {
+    case kDrawLayer:
+        c.i[1] = static_cast<std::int32_t>(r.get<std::uint32_t>());
+        bad = g6dc_check_layer(static_cast<std::uint32_t>(c.i[1]));
+        break;
+    case kDrawClip:
+        floats(4);
+        bad = g6dc_check_rect4(c.f[0], c.f[1], c.f[2], c.f[3]);
+        if (++clips > G6_UI_DRAW_MAX_CLIP_DEPTH) bad = "clip rects nested too deep";
+        break;
+    case kDrawUnclip:
+        if (clips == 0) bad = "unclip without clip";
+        else --clips;
+        break;
+    case kDrawLine:
+        floats(4);
+        c.color = r.get<std::uint32_t>();
+        c.f[4] = r.flt();
+        bad = g6dc_check_line(c.f[0], c.f[1], c.f[2], c.f[3], c.f[4]);
+        break;
+    case kDrawPolyline:
+        points();
+        c.color = r.get<std::uint32_t>();
+        c.f[0] = r.flt();
+        c.i[1] = static_cast<std::int32_t>(r.get<std::uint32_t>());
+        if (r.ok) bad = g6dc_check_polyline(c.points.data(), static_cast<std::int32_t>(c.points.size()), c.f[0], static_cast<std::uint32_t>(c.i[1]));
+        break;
+    case kDrawConvex:
+        points();
+        c.color = r.get<std::uint32_t>();
+        if (r.ok) bad = g6dc_check_points(c.points.data(), static_cast<std::int32_t>(c.points.size()), 3);
+        break;
+    case kDrawCircle:
+    case kDrawCircleFilled:
+        floats(3);
+        c.color = r.get<std::uint32_t>();
+        c.i[0] = r.get<std::int32_t>();
+        if (c.op == kDrawCircle) c.f[3] = r.flt();
+        bad = g6dc_check_circle(c.f[0], c.f[1], c.f[2], c.i[0]);
+        if (!bad && c.op == kDrawCircle && !g6dc_thickness(c.f[3])) bad = "thickness";
+        break;
+    case kDrawArc:
+        floats(5);
+        c.color = r.get<std::uint32_t>();
+        c.i[0] = r.get<std::int32_t>();
+        c.f[5] = r.flt();
+        bad = g6dc_check_arc(c.f[0], c.f[1], c.f[2], c.f[3], c.f[4], c.i[0]);
+        if (!bad && !g6dc_thickness(c.f[5])) bad = "thickness";
+        break;
+    case kDrawRing:
+        floats(6);
+        c.color = r.get<std::uint32_t>();
+        c.i[0] = r.get<std::int32_t>();
+        bad = g6dc_check_ring(c.f[0], c.f[1], c.f[2], c.f[3], c.f[4], c.f[5], c.i[0]);
+        break;
+    case kDrawRect:
+    case kDrawRectFilled:
+        floats(4);
+        c.color = r.get<std::uint32_t>();
+        c.f[4] = r.flt();
+        if (c.op == kDrawRect) c.f[5] = r.flt();
+        bad = g6dc_check_rect(c.f[0], c.f[1], c.f[2], c.f[3], c.f[4]);
+        if (!bad && c.op == kDrawRect && !g6dc_thickness(c.f[5])) bad = "thickness";
+        break;
+    case kDrawText:
+        floats(3);
+        c.color = r.get<std::uint32_t>();
+        c.i[1] = static_cast<std::int32_t>(r.get<std::uint32_t>());
+        c.s = r.str();
+        if (r.ok) bad = g6dc_check_text(c.f[0], c.f[1], c.f[2], static_cast<std::uint32_t>(c.i[1]), c.s.c_str());
+        break;
+    default:
+        return false;
+    }
+    return r.ok && !bad;
+}
+
 bool parse(const void* data, std::size_t size, Program& out) {
     if (!data || size < 12 || size > G6_UI_RETAINED_MAX_PROGRAM) return false;
     Reader r{ static_cast<const std::uint8_t*>(data), size };
-    if (r.get<std::uint32_t>() != kProgramMagic || r.get<std::uint16_t>() != G6_UI_RETAINED_VERSION) return false;
+    if (r.get<std::uint32_t>() != kProgramMagic) return false;
+    const std::uint16_t version = r.get<std::uint16_t>();   // 1 (widgets) or 2 (widgets and drawing)
+    if (version < 1 || version > G6_UI_RETAINED_VERSION) return false;
     r.get<std::uint16_t>();
+    std::uint32_t clips = 0;
     const std::uint32_t count = r.get<std::uint32_t>();
     if (!r.ok || count > kMaxCommands) return false;
     out.cmds.resize(count);
@@ -245,17 +343,20 @@ bool parse(const void* data, std::size_t size, Program& out) {
             for (int k = 0; k < 4; ++k) c.f[k] = r.flt();
             break;
         }
-        default: r.ok = false; break;
+        default:
+            if (version < 2 || !parse_draw(r, c, clips)) r.ok = false;
+            break;
         }
         if (stack.size() > kMaxDepth) r.ok = false;
         if (r.ok) c.occ = seen[{ c.op, c.s }]++;
     }
-    return r.ok && r.at == size && stack.empty();
+    return r.ok && r.at == size && stack.empty() && clips == 0;
 }
 
 // ------------------------------------------------------------------ replay (render thread)
 struct Replay {
     const g6_ui_api* ui;
+    const g6_ui_draw_api* dr;   // NULL: the host has no drawing table (UI ABI 1.0); drawing commands are skipped
     const Program& p;
     const std::map<Key, Value>& overrides;
     std::vector<std::pair<Key, std::uint8_t>> states;
@@ -363,6 +464,25 @@ struct Replay {
                 ui->plot_lines(c.s.c_str(), c.values.empty() ? nullptr : c.values.data(), static_cast<std::int32_t>(c.values.size()),
                                c.has_opt ? c.opt.c_str() : nullptr, c.f[0], c.f[1], c.f[2], c.f[3]);
                 break;
+            case kDrawLayer: if (dr) dr->set_layer(static_cast<std::uint32_t>(c.i[1])); break;
+            case kDrawClip: if (dr) dr->push_clip_rect(c.f[0], c.f[1], c.f[2], c.f[3]); break;
+            case kDrawUnclip: if (dr) dr->pop_clip_rect(); break;
+            case kDrawLine: if (dr) dr->line(c.f[0], c.f[1], c.f[2], c.f[3], c.color, c.f[4]); break;
+            case kDrawPolyline:
+                if (dr) dr->polyline(c.points.data(), static_cast<std::int32_t>(c.points.size()), c.color, c.f[0], static_cast<std::uint32_t>(c.i[1]));
+                break;
+            case kDrawConvex:
+                if (dr) dr->convex_poly_filled(c.points.data(), static_cast<std::int32_t>(c.points.size()), c.color);
+                break;
+            case kDrawCircle: if (dr) dr->circle(c.f[0], c.f[1], c.f[2], c.color, c.i[0], c.f[3]); break;
+            case kDrawCircleFilled: if (dr) dr->circle_filled(c.f[0], c.f[1], c.f[2], c.color, c.i[0]); break;
+            case kDrawArc: if (dr) dr->arc(c.f[0], c.f[1], c.f[2], c.f[3], c.f[4], c.color, c.i[0], c.f[5]); break;
+            case kDrawRing: if (dr) dr->ring_filled(c.f[0], c.f[1], c.f[2], c.f[3], c.f[4], c.f[5], c.color, c.i[0]); break;
+            case kDrawRect: if (dr) dr->rect(c.f[0], c.f[1], c.f[2], c.f[3], c.color, c.f[4], c.f[5]); break;
+            case kDrawRectFilled: if (dr) dr->rect_filled(c.f[0], c.f[1], c.f[2], c.f[3], c.color, c.f[4]); break;
+            case kDrawText:
+                if (dr) dr->text(c.f[0], c.f[1], c.f[2], c.color, static_cast<std::uint32_t>(c.i[1]), c.s.c_str());
+                break;
             default: break;  // closers are reached only through their opener
             }
             ++i;
@@ -383,7 +503,7 @@ void G6_CALL draw(const g6_ui_frame* frame, void* user) {
         ui = s->ui;
     }
     static const Program kEmpty;
-    Replay r{ ui, program ? *program : kEmpty, overrides, {}, {}, {}, {} };
+    Replay r{ ui, g6_ui_draw_get(ui), program ? *program : kEmpty, overrides, {}, {}, {}, {} };
     if (program && ui) r.run(0, program->cmds.size());
     std::lock_guard<std::mutex> lk(s->mu);
     if (!s->used || s->closing) return;
@@ -550,6 +670,23 @@ G6_UI_RETAINED_EXPORT g6_status G6_CALL g6_ui_retained_submit(uint32_t handle, c
         else ++it;
     }
     return G6_OK;
+}
+
+G6_UI_RETAINED_EXPORT g6_status G6_CALL g6_ui_retained_text_size(float size_px, const char* text, float* out_w, float* out_h) {
+    if (out_w) *out_w = 0.f;
+    if (out_h) *out_h = 0.f;
+    const g6_host_api* host = g_host.load();
+    const g6_ui_draw_api* d = g6_ui_draw_get(host ? g6_ui_get(host) : nullptr);
+    if (!d) return G6_E_NOT_IMPLEMENTED;
+    return d->text_size(size_px, text, out_w, out_h);
+}
+
+G6_UI_RETAINED_EXPORT g6_status G6_CALL g6_ui_retained_viewport(g6_ui_viewport* out) {
+    const g6_host_api* host = g_host.load();
+    const g6_ui_draw_api* d = g6_ui_draw_get(host ? g6_ui_get(host) : nullptr);
+    if (!out || out->size < sizeof(g6_ui_viewport)) return G6_E_INVALID_ARG;
+    if (!d) return G6_E_NOT_IMPLEMENTED;
+    return d->viewport(out);
 }
 
 G6_UI_RETAINED_EXPORT g6_status G6_CALL g6_ui_retained_poll(uint32_t handle, void* out, size_t cap, size_t* out_size) {

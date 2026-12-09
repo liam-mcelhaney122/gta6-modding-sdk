@@ -25,8 +25,14 @@ Consequences for mods (the same frame function works with ``MockUi`` and ``CAbiU
 * While no frame is drawn (menu hidden, overlay off, guard closed) the frame function does not run; the first
   frame after the menu opens shows the last program.
 
+Drawing (``gta6mod.ui.draw``, wire version 2) is recorded the same way: the runtime replays the calls of the last
+program every frame, so a HUD shows the values of the last script tick. ``text_size`` and ``viewport`` ask the
+runtime directly (``g6_ui_retained_text_size/viewport``, any thread). A version-1 runtime gets version-1 programs
+and no drawing (``draw_available`` is False).
+
 Exports used (``backend.ui_proc``; only ``g6_ui_*`` names resolve): ``g6_ui_retained_version/create/destroy/
-submit/poll``. Wire format: ``sdk/docs/python_host.md``, "Python UI".
+submit/poll`` and, from version 2, ``g6_ui_retained_text_size/viewport``. Wire format: ``sdk/docs/python_host.md``,
+"Python UI".
 """
 from __future__ import annotations
 
@@ -39,9 +45,11 @@ from typing import Callable, Sequence
 from .backend import NativeError
 from .ui_backend import FRAME_ALWAYS, Color, Frame, FrameFn, UiBackend
 
-VERSION = 1   # G6_UI_RETAINED_VERSION (sdk/runtime/src/ui_retained.h)
+VERSION = 2   # G6_UI_RETAINED_VERSION (sdk/runtime/src/ui_retained.h); a runtime of version 1 is still used, without drawing
+VERSIONS = (1, 2)
 EXPORTS = ("g6_ui_retained_version", "g6_ui_retained_create", "g6_ui_retained_destroy", "g6_ui_retained_submit",
            "g6_ui_retained_poll")
+EXPORTS_V2 = ("g6_ui_retained_text_size", "g6_ui_retained_viewport")
 PROGRAM_MAGIC = 0x50553647  # "G6UP"
 RESULT_MAGIC = 0x52553647   # "G6UR"
 NO_STRING = 0xFFFFFFFF
@@ -50,6 +58,14 @@ MAX_STRING = 65536
 (BEGIN, END, NEXT_POS, NEXT_SIZE, TEXT, TEXT_COLORED, BUTTON, CHECKBOX, SLIDER_INT, SLIDER_FLOAT, INPUT_TEXT, COMBO,
  SEPARATOR, SAME_LINE, TREE_NODE, TREE_POP, TAB_BAR, END_TAB_BAR, TAB_ITEM, END_TAB_ITEM, COLOR_EDIT,
  PLOT_LINES) = range(1, 23)
+# wire version 2: drawing (ui_retained.cpp parse_draw)
+(DRAW_LAYER, DRAW_CLIP, DRAW_UNCLIP, DRAW_LINE, DRAW_POLYLINE, DRAW_CONVEX, DRAW_CIRCLE, DRAW_CIRCLE_FILLED, DRAW_ARC,
+ DRAW_RING, DRAW_RECT, DRAW_RECT_FILLED, DRAW_TEXT) = range(23, 36)
+DRAW_OPS = {"set_layer": DRAW_LAYER, "push_clip_rect": DRAW_CLIP, "pop_clip_rect": DRAW_UNCLIP, "line": DRAW_LINE,
+            "polyline": DRAW_POLYLINE, "convex_poly_filled": DRAW_CONVEX, "circle": DRAW_CIRCLE,
+            "circle_filled": DRAW_CIRCLE_FILLED, "arc": DRAW_ARC, "ring_filled": DRAW_RING, "rect": DRAW_RECT,
+            "rect_filled": DRAW_RECT_FILLED, "text": DRAW_TEXT}
+MAX_CLIP_DEPTH = 32
 CLOSERS = {"W": END, "T": TREE_POP, "B": END_TAB_BAR, "I": END_TAB_ITEM}
 
 G6_OK, G6_E_INVALID_ARG, G6_E_NOT_IMPLEMENTED = 0, 1, 8
@@ -120,7 +136,7 @@ class _Cursor:
 def parse_results(data: bytes) -> Results:
     c = _Cursor(data)
     magic, version, _ = c.take("IHH")
-    if magic != RESULT_MAGIC or version != VERSION:
+    if magic != RESULT_MAGIC or version not in VERSIONS:
         raise ValueError(f"ui_retained results: magic 0x{magic:08x} version {version}")
     r = Results()
     r.frames, have, menu_open = c.take("III")
@@ -157,10 +173,12 @@ def parse_results(data: bytes) -> Results:
 class Recorder:
     """One frame function run: the program being built and the results its widgets answer from."""
 
-    def __init__(self, results: Results):
+    def __init__(self, results: Results, version: int = VERSION):
         self.res = results
+        self.version = version
         self.buf = bytearray()
         self.count = 0
+        self.clips = 0
         self.stack: list[list] = []          # [kind, tab items seen] per open scope
         self.seen: dict[tuple, int] = {}
         self.errors: list[str] = []
@@ -213,13 +231,76 @@ class Recorder:
 
     def finish(self) -> bytes:
         """Close what the frame function left open (as ImGui's error recovery does) and return the program."""
+        if self.clips:
+            self.errors.append(f"left {self.clips} clip rect(s) pushed; popped them")
+            while self.clips:
+                self._op(DRAW_UNCLIP)
+                self.clips -= 1
         if self.stack:
             n = {k: sum(1 for s in self.stack if s[0] == k) for k in "WTBI"}
             self.errors.append(f"left {n['W']} window(s), {n['T']} tree node(s), {n['B']} tab bar(s), "
                                f"{n['I']} tab item(s) open; closed them")
             while self.stack:
                 self._op(CLOSERS[self.stack.pop()[0]])
-        return struct.pack("<IHHI", PROGRAM_MAGIC, VERSION, 0, self.count) + bytes(self.buf)
+        return struct.pack("<IHHI", PROGRAM_MAGIC, self.version, 0, self.count) + bytes(self.buf)
+
+    def draw(self, op: str, a: tuple) -> bool:
+        """One drawing command (already checked by gta6mod/ui_draw.py), in parse_draw's wire order."""
+        if op == "push_clip_rect":
+            if self.clips >= MAX_CLIP_DEPTH:
+                self.errors.append("push_clip_rect nested deeper than 32 (ignored)")
+                return False
+            self.clips += 1
+        elif op == "pop_clip_rect":
+            if self.clips <= 0:
+                self.errors.append("pop_clip_rect without push_clip_rect (ignored)")
+                return False
+            self.clips -= 1
+        self._op(DRAW_OPS[op])
+        if op == "set_layer":
+            self._u32(a[0])
+        elif op == "push_clip_rect":
+            self._f(*a)
+        elif op == "line":
+            self._f(*a[:4])
+            self._u32(a[4])
+            self._f(a[5])
+        elif op in ("polyline", "convex_poly_filled"):
+            pts = a[0]
+            self._u32(len(pts))
+            for x, y in pts:
+                self._f(x, y)
+            self._u32(a[1])
+            if op == "polyline":
+                self._f(a[2])
+                self._u32(a[3])
+        elif op in ("circle", "circle_filled"):
+            self._f(*a[:3])
+            self._u32(a[3])
+            self._i32(a[4])
+            if op == "circle":
+                self._f(a[5])
+        elif op == "arc":
+            self._f(*a[:5])
+            self._u32(a[5])
+            self._i32(a[6])
+            self._f(a[7])
+        elif op == "ring_filled":
+            self._f(*a[:6])
+            self._u32(a[6])
+            self._i32(a[7])
+        elif op in ("rect", "rect_filled"):
+            self._f(*a[:4])
+            self._u32(a[4])
+            self._f(a[5])
+            if op == "rect":
+                self._f(a[6])
+        elif op == "text":
+            self._f(*a[:3])
+            self._u32(a[3])
+            self._u32(a[4])
+            self._s(a[5])
+        return True
 
 
 # ------------------------------------------------------------------ transport (ctypes over the runtime's exports)
@@ -238,9 +319,36 @@ class CTransport:
         self._submit = ctypes.CFUNCTYPE(i32, u32, ctypes.c_char_p, sz)(addr["g6_ui_retained_submit"])
         self._poll = ctypes.CFUNCTYPE(i32, u32, ctypes.c_void_p, sz, ctypes.POINTER(sz))(addr["g6_ui_retained_poll"])
         self._buf = ctypes.create_string_buffer(1 << 16)
+        self._text_size = self._viewport = None
+        v2 = {n: int(proc(n) or 0) for n in EXPORTS_V2}
+        if all(v2.values()):
+            pf = ctypes.POINTER(ctypes.c_float)
+            self._text_size = ctypes.CFUNCTYPE(i32, ctypes.c_float, ctypes.c_char_p, pf, pf)(v2["g6_ui_retained_text_size"])
+            self._viewport = ctypes.CFUNCTYPE(i32, ctypes.c_void_p)(v2["g6_ui_retained_viewport"])
 
     def version(self) -> int:
         return int(self._version())
+
+    @property
+    def can_draw(self) -> bool:
+        return self._text_size is not None
+
+    def text_size(self, size: float, text: str) -> tuple[int, float, float]:
+        if self._text_size is None:
+            return G6_E_NOT_IMPLEMENTED, 0.0, 0.0
+        w, h = ctypes.c_float(0), ctypes.c_float(0)
+        st = self._text_size(size, _utf8(text), ctypes.byref(w), ctypes.byref(h))
+        return int(st), float(w.value), float(h.value)
+
+    def viewport(self):
+        """(status, width, height, dpi_scale, font_size, frame)."""
+        if self._viewport is None:
+            return G6_E_NOT_IMPLEMENTED, 0.0, 0.0, 1.0, 0.0, 0
+        from .cabi import G6UiViewport
+        v = G6UiViewport()
+        v.size = ctypes.sizeof(v)
+        st = self._viewport(ctypes.byref(v))
+        return int(st), float(v.display_w), float(v.display_h), float(v.dpi_scale), float(v.font_size), int(v.frame)
 
     def create(self, name: str, flags: int) -> tuple[int, int]:
         h = ctypes.c_uint32(0)
@@ -281,6 +389,8 @@ class EmbeddedUi(UiBackend):
     def __init__(self, transport, log: Callable[[str, str, str], None] | None = None):
         self.t = transport
         self._log = log or (lambda level, source, message: print(f"[{level}] {source}: {message}"))
+        self.version = min(VERSION, int(transport.version()))   # wire version of the programs written
+        self.draw_available = self.version >= 2 and bool(getattr(transport, "can_draw", False))
         self._frames: dict[int, _Frame] = {}
         self._rec: Recorder | None = None
 
@@ -292,9 +402,9 @@ class EmbeddedUi(UiBackend):
             t = CTransport(proc)
         except LookupError:
             return None
-        if t.version() != VERSION:
+        if t.version() not in VERSIONS:
             if log:
-                log("WARN", "ui", f"runtime UI format {t.version()}, gta6mod speaks {VERSION}: no in-game UI")
+                log("WARN", "ui", f"runtime UI format {t.version()}, gta6mod speaks {VERSIONS}: no in-game UI")
             return None
         return cls(t, log)
 
@@ -337,8 +447,15 @@ class EmbeddedUi(UiBackend):
         if fr.submitted and res.frames == 0:
             return False
         menu_open = res.menu_open if res.have_frame else not (fr.flags & FRAME_ALWAYS)
-        frame = Frame(menu_open, res.width, res.height, res.dt, res.frame_no)
-        rec = self._rec = Recorder(res)
+        width, height = res.width, res.height
+        if not res.have_frame and self.draw_available:
+            # The first program is recorded before this frame was drawn: take the size from the overlay's last
+            # frame (any frame function's), so a HUD's first program is placed right. 0 x 0 when none was drawn yet.
+            v = self.viewport()
+            if v is not None:
+                width, height = v.width, v.height
+        frame = Frame(menu_open, width, height, res.dt, res.frame_no)
+        rec = self._rec = Recorder(res, self.version)
         try:
             fr.fn(frame)
         finally:
@@ -532,3 +649,18 @@ class EmbeddedUi(UiBackend):
             r._f(*vals)
         r._opt(overlay)
         r._f(_f32(scale_min), _f32(scale_max), _f32(width), _f32(height))
+
+    # -- HUD drawing: recorded like the widgets; text_size / viewport ask the runtime -----------------------------------
+    def draw(self, op: str, args: tuple) -> bool:
+        if not self.draw_available:
+            return False
+        return self._r().draw(op, args)
+
+    def text_size(self, size: float, text: str) -> tuple[float, float]:
+        st, w, h = self.t.text_size(size, text)
+        return (w, h) if st == G6_OK else (0.0, 0.0)
+
+    def viewport(self):
+        from ..ui_draw import Viewport
+        st, w, h, dpi, font, frame = self.t.viewport()
+        return Viewport(w, h, dpi, font, frame) if st == G6_OK else None

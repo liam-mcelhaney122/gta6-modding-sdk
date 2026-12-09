@@ -86,6 +86,41 @@ typedef struct g6rt_test_api {
     int (*objects_call)(const void* type, const void* elem, int text_ok, g6_native_call* call,
                         void (*fn)(g6_native_call*, void*), void* user);
     void (*objects_stats)(uint32_t* strings, uint32_t* texts, uint32_t* temporaries, size_t* bytes);
+    /* G-119 UI content overrides (ui_content.hpp). rbf0_check: 1 if `p` passes the RBF0 rules (root name / reason
+       out). ui_name32: path below data/ui/ui_content -> name32. ui_content_resolve: anchors + engine checks over an
+       image laid out at its RVAs (no live checks) -> RVAs of Load, the store and the resource-bit global.
+       ui_content_start_fake: ui_content::start with a caller-built engine (Load function, store object, address of the
+       bit-array pointer) and a gate that reads *gate_flag; returns the Start value (0 active, 1 no files, 2 refused,
+       3 failed). ui_content_stop: the shared stop path. ui_content_stats: published files and call counters. */
+    int (*rbf0_check)(const uint8_t* p, size_t n, char* root, size_t rootcap, char* why, size_t whycap);
+    int (*ui_name32)(const char* rel, uint32_t* name32, char* why, size_t cap);
+    int (*ui_content_resolve)(const uint8_t* base, size_t size, uint32_t* load_rva, uint32_t* store_rva, uint32_t* bits_rva,
+                              char* report, size_t cap);
+    int (*ui_content_start_fake)(void* load, const uint8_t* store, const uint32_t* const* bits, const wchar_t* mods_root,
+                                 const volatile int* gate_flag, char* report, size_t cap);
+    void (*ui_content_stop)(void);
+    void (*ui_content_stats)(uint32_t* files, uint32_t* substitutions, uint32_t* fallbacks, uint32_t* calls, uint32_t* faults);
+    /* Input layer (input.hpp; sdk/docs/input.md). input_setup: starts it once without XInput and without an ini,
+       forces the focus check (-1 real, 0 lost, 1 ours), probes for the LarpCity page at page_address (0 = the fixed
+       address); returns g6_input_api.caps(). input_tick: one tick window on this thread (= the script thread):
+       snapshot, then scripts(user) if given (input queries work there), then claims/injection/disables.
+       input_set_key: the key state read in place of GetAsyncKeyState. input_stop: the teardown path. */
+    uint32_t (*input_setup)(int force_focus, uintptr_t page_address);
+    void (*input_tick)(uint64_t now_ms, int (*scripts)(void* user), void* user);
+    void (*input_set_key)(uint32_t vk, int down);
+    void (*input_stop)(void);
+    /* Vehicle state and drivetrain (API 0.6). vehicle_wire: over an image laid out at its RVAs, the runtime's own
+       wiring after identity (bind the readers, verify the drivetrain sites) and its step-7 start with
+       [drivetrain] enable = `enable` (any mode); returns 1 if the drivetrain started, 0 if not (the report and the
+       host table's status() say why), -1 headers mismatch, -2 exception. vehicle_unwire: the teardown path (stop the
+       drivetrain, unbind the readers). The host table answers follow both. */
+    int (*vehicle_wire)(const uint8_t* base, size_t size, int enable, char* report, size_t cap);
+    void (*vehicle_unwire)(void);
+    /* Draw layer (draw.hpp; sdk/docs/draw.md). draw_resolve: anchors + prologue checks over an image laid out at its
+       RVAs -> rvas[0..3] = texture create, texture release, sprite worker, native unlock. draw_engine_test: the shared
+       engine over a recording backend (no game calls), text through GDI; 1 = passed. */
+    int (*draw_resolve)(const uint8_t* base, size_t size, uint32_t rvas[4], char* report, size_t cap);
+    int (*draw_engine_test)(char* report, size_t cap);
 } g6rt_test_api;
 
 typedef const g6rt_test_api* (G6_CALL *g6rt_get_test_api_fn)(void);

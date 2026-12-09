@@ -29,6 +29,18 @@ Every handler may be a plain function or a generator function (to ``yield wait(m
 delays other key bindings. Toggle and ``on_stop`` callbacks must be plain functions, because
 ``stop()`` runs them outside any script.
 
+Mod input (sdk/docs/input.md): actions of the host's pads and keys, defined by the mod, rebindable in
+gta6mod_input.ini:
+
+    up = m.action("shift_up", default=Pad.RB, key=Key["2"])     # registered as "<mod>.shift_up"
+    @m.on_action(up)                                              # also on="release", on="hold", ms=...
+    def _(): ...
+    m.claim(up, when=lambda: player.ped().in_vehicle())          # held back from the game while true
+    m.inject(buttons=PadBit.A, rt=0.5)                            # pad input the game sees (this tick and the next)
+
+A game-style menu (``gta6mod.menu``, drawn by the game through ``gta6mod.draw``): ``menu = m.menu("Trainer")``, then
+``menu.begin()`` ... ``menu.end()`` in a ``loop``; its keys are released when the mod stops.
+
 ``stop()`` also runs when the host raises its stop event (``Scheduler.stop()`` / ``script.shutdown()``,
 called when the scripts are unloaded), so toggles are switched off without the mod calling it.
 """
@@ -37,11 +49,88 @@ from __future__ import annotations
 import inspect
 from typing import Callable
 
+from .. import runtime as _rt
 from .. import script as _script
+from ..input import InputError, PadState
+from .actions import Triggers
 from .core import log as _log
 from .core import now, wait
 from .hotkeys import HOLD, PRESS, RELEASE, Block, Hotkey, Hotkeys
 from .world import controls
+
+
+def _input():
+    inp = getattr(_rt.current().backend, "input", None)
+    if inp is None:
+        raise InputError("this runtime has no input layer (older than API 0.5)")
+    return inp
+
+
+def _tokens(v) -> list[str]:
+    if v is None:
+        return []
+    if isinstance(v, str):
+        return [str(v)]
+    return [str(x) for x in v]
+
+
+class Action:
+    """A named mod input action (``Mod.action``). Reads are this tick's frame."""
+
+    def __init__(self, aid: int, name: str, analog: bool):
+        self.id, self.name, self.analog = aid, name, analog
+
+    def _s(self):
+        return _input().state(self.id)
+
+    @property
+    def pressed(self) -> bool:
+        return self._s().pressed
+
+    @property
+    def just_pressed(self) -> bool:
+        return self._s().just_pressed
+
+    @property
+    def just_released(self) -> bool:
+        return self._s().just_released
+
+    @property
+    def value(self) -> float:
+        """Digital: 0.0 or 1.0; analog: 0..1 (a bound button or key gives 1.0)."""
+        return self._s().value
+
+    @property
+    def held_ms(self) -> int:
+        """Pressed: ms since the press began; on the release tick: the length of that press."""
+        return self._s().held_ms
+
+    @property
+    def claimed(self) -> bool:
+        return self._s().claimed
+
+    @property
+    def bindings(self) -> str | None:
+        return _input().bindings(self.id)
+
+    def rebind(self, text: str | None) -> bool:
+        """Bindings text in force from the next tick (None: the defaults); saved with ``gta6mod.input`` save."""
+        return _input().rebind(self.id, text)
+
+    def __repr__(self) -> str:
+        return f"<Action {self.name}>"
+
+
+class Claim:
+    __slots__ = ("actions", "when", "on")
+
+    def __init__(self, actions, when):
+        self.actions, self.when, self.on = actions, when, False
+
+    def active(self) -> bool:
+        if self.when is None:
+            return True
+        return bool(self.when()) if callable(self.when) else bool(self.when)
 
 
 class Toggle:
@@ -98,6 +187,12 @@ class Mod:
         self._toggles: list[Toggle] = []
         self._stop: list[Callable[[], None]] = []
         self._input_registered = False
+        self._triggers = Triggers()
+        self._actions: list[Action] = []
+        self._claims: list[Claim] = []
+        self._injecting = False
+        self._modal = False
+        self._holds: list = []
         self.stopped = False
         self._sched.on_stop(self.stop)  # the host's stop event (unload) stops the mod
 
@@ -184,6 +279,84 @@ class Mod:
         self._stop.append(fn)
         return fn
 
+    # -- mod input (sdk/docs/input.md) ------------------------------------------------------------------------
+    def action(self, name: str, default=None, key=None, bindings: str | None = None, analog: bool = False,
+               label: str | None = None) -> Action:
+        """A named input action "<mod>.<name>". ``default``: pad token(s) (``Pad.RB``); ``key``: key token(s)
+        (``Key["2"]``); ``bindings``: the whole text instead (``"PAD_RB, KEY_2"``). ``analog``: value 0..1 from a
+        trigger or stick. gta6mod_input.ini overrides the defaults, which are this mod's choice, not game facts."""
+        text = bindings if bindings is not None else ", ".join(_tokens(default) + _tokens(key))
+        full = f"{self.name}.{name}"
+        aid = _input().register(full, 1 if analog else 0, text, label)
+        a = Action(aid, full, analog)
+        self._actions.append(a)
+        return a
+
+    def on_action(self, action: Action, on: str = "press", ms: int | None = None, repeat_ms: int | None = None,
+                  max_ms: int | None = None):
+        """Decorator: call ``fn`` when ``action`` fires: ``on="press"`` (default), ``"release"`` (``max_ms``: only
+        after a press that short) or ``"hold"`` (held ``ms``; ``repeat_ms`` repeats). A plain function runs in the
+        mod's input script on that tick (``action.value`` / ``held_ms`` read that frame); a generator runs as its
+        own script, like a key handler."""
+        def deco(fn: Callable) -> Callable:
+            self._triggers.add(on, action.id, fn, max_ms if on == "release" else ms, repeat_ms)
+            self._ensure_input()
+            return fn
+        return deco
+
+    def claim(self, *actions, when=None) -> Claim:
+        """While ``when`` holds (a ``Toggle``, a callable, a bool, or None = always), the actions' bound inputs are
+        held back from the game (sdk/docs/input.md, "Claiming": needs LarpCity's input page; ``input.caps()``
+        tells). Checked once per tick in the mod's input script; released when the mod stops."""
+        flat: list[Action] = []
+        for a in actions:
+            flat += list(a) if isinstance(a, (list, tuple)) else [a]
+        c = Claim(flat, when)
+        self._claims.append(c)
+        self._ensure_input()
+        return c
+
+    def menu(self, title: str, style=None):
+        """A game-style menu drawn by the game (``gta6mod.menu.Menu``, keys F4 / RB + D-pad left by default). Its
+        keys are given back and its actions unregistered when the mod stops. Call ``menu.begin()`` ... ``end()``
+        from a ``loop`` (sdk/docs/draw_python_luau.md)."""
+        from ..menu import Menu
+        mu = Menu(title, style)
+        self._stop.append(mu.release)
+        return mu
+
+    def inject(self, state: PadState | None = None, **values) -> bool:
+        """Pad input the game sees this tick and the next (renew it every tick): ``inject(buttons=PadBit.A,
+        rt=0.5)`` or a ``PadState``; ``inject(None)`` with no values ends it. False when the host cannot inject."""
+        if state is None and values:
+            state = PadState(**values)
+        self._injecting = state is not None
+        return _input().inject(self.name, state)
+
+    def modal(self, active: bool = True) -> bool:
+        """Take (True) or give back (False) the input modal for this mod (sdk/docs/input.md, "Modal"): while it is
+        held, every other mod's actions read released and their claims and injections are suspended; this mod's own
+        actions ("<name>.*") keep working. For menus. Given back when the mod stops. False when the runtime has no
+        modal (input ABI 1.0) or refuses the call."""
+        inp = _input()
+        if not getattr(inp, "has_modal", False):
+            return False
+        ok = inp.modal(self.name, bool(active))
+        if ok:
+            self._modal = bool(active)
+        return ok
+
+    # -- drivetrain (sdk/docs/vehicle.md) ------------------------------------------------------------------------
+    def drivetrain(self, lapse_ms: int = 0):
+        """A hold on the drivetrain of the vehicle the player drives (``gta6mod.vehicle.Hold``): targets set through
+        it stay until ``release()`` (refreshed every tick by the script layer) and are released by ``stop()``.
+        ``lapse_ms``: how long the runtime keeps a target after a missed refresh (0 = its default, 250 ms)."""
+        from .. import vehicle as _v
+        reg = _v.holds(self._sched)
+        h = _v.Hold(reg, lapse_ms=lapse_ms, owner=self)
+        self._holds.append(h)
+        return h
+
     def _bind(self, kind: str, key, pad: int, mods, fn: Callable, ms: int | None = None,
               repeat_ms: int | None = None) -> Hotkey:
         b = self._hotkeys.add(kind, key, fn, pad, mods, ms, repeat_ms)
@@ -199,6 +372,11 @@ class Mod:
     def _read(query: str, action: int, pad: int) -> bool:
         return getattr(controls, query)(action, pad)
 
+    @staticmethod
+    def _read_action(aid: int):
+        s = _input().state(aid)
+        return s.pressed, s.just_pressed, s.just_released, s.held_ms
+
     def _input_loop(self):
         """Poll every binding each frame, then apply the blocks. A handler that waits runs as its own script
         (``<mod>.keyN``), so it never delays other bindings; a binding whose handler still runs does not fire."""
@@ -207,6 +385,16 @@ class Mod:
                 g = _run(b.fn)
                 if g is not None:
                     self._spawn_handler(b, g)
+            for c in self._claims:
+                on = c.active()
+                if on != c.on:
+                    c.on = on
+                    for a in c.actions:
+                        _input().claim(a.id, on)
+            for t in self._triggers.poll(self._read_action, now()) if self._triggers.triggers else ():
+                g = _run(t.fn)
+                if g is not None:
+                    self._spawn_handler(t, g)
             for blk in self._blocks:
                 if blk.active():
                     for a in blk.actions:
@@ -263,6 +451,22 @@ class Mod:
                 errors.append(e)
                 self.error(f"stop: cleanup failed: {e!r}")
 
+        for c in self._claims:
+            if c.on:
+                c.on = False
+                for a in c.actions:
+                    guarded(lambda a=a: _input().claim(a.id, False))
+        if self._injecting:
+            self._injecting = False
+            guarded(lambda: _input().inject(self.name, None))
+        if self._modal:
+            self._modal = False
+            guarded(lambda: _input().modal(self.name, False))
+        for h in self._holds:
+            if h.active:
+                guarded(h.release)
+        for a in self._actions:
+            guarded(lambda a=a: _input().unregister(a.id))
         for t in self._toggles:
             if t.on:
                 t.on = False

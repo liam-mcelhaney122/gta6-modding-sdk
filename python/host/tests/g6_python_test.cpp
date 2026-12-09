@@ -236,6 +236,7 @@ struct Run {
     bool python_loaded() const { return GetModuleHandleW(L"python312.dll") != nullptr; }
 
     g6mock::UiLog ui;   // every mock UI frame drawn after a tick
+    g6mock::UiLog draw; // every tick's draw transcript (gta6mod.draw through _g6.draw_api), the sdk/tests/draw format
 
     // The UI checks shared by the UI scenarios: nothing unbalanced or unconsumed, every frame unregistered by the
     // unload, and no draw callback that could run Python on the render thread.
@@ -348,6 +349,75 @@ std::vector<Scenario> scenarios() {
                                                        "[INFO] time_control: time scale reset to 1.00" });
                       CHECK(g6mock::time_scale() == 1.f, "time scale %.2f", g6mock::time_scale());
                       CHECK(g6mock::clock_seconds() == 13 * 3600, "clock %lld s", static_cast<long long>(g6mock::clock_seconds()));
+                      r.expect_clean();
+                  } });
+    // ---- manual_shift_input: the input layer (API 0.5) from Python in game, through _g6.input_api and gta6mod.input.CInput
+    // (sdk/docs/input.md); the same lines as the Python mock and the Luau runner
+    v.push_back({ "manual_shift_input", { "examples/manual_shift_input.py" },
+                  { { "press", "PAD_RB@496" }, { "press", "KEY_2@1008" }, { "press", "PAD_LB@1504" }, { "press", "KEY_1@2000" },
+                    { "press", "PAD_A@2496+300" }, { "focus", "0@3008" }, { "press", "PAD_RB@3104" }, { "focus", "1@3200" } },
+                  3500, -1, "", nullptr, [](Run& r) {
+                      r.expect_lines("mt", { "[INFO] mt: input: claiming unavailable (no LarpCity input page)",
+                                             "[INFO] mt: gear up: N -> 1", "[INFO] mt: gear up: 1 -> 2",
+                                             "[INFO] mt: gear down: 2 -> 1", "[INFO] mt: gear down: 1 -> N",
+                                             "[INFO] mt: clutch in (1.00)", "[INFO] mt: clutch out after 304 ms" });
+                      r.expect_clean();
+                  } });
+    // ---- drivetrain_probe: the vehicle state and the drivetrain (API 0.6) from Python in game, through
+    // _g6.vehicle_state_api / _g6.drivetrain_api and gta6mod.vehicle.CVehicle on the C mock car (sdk/docs/vehicle.md); the
+    // same lines as the Python mock and the Luau runner (the mock's "control shake" line goes to the mock DLL's log)
+    v.push_back({ "drivetrain_probe", { "examples/drivetrain_probe.py" },
+                  { { "vehicle", "passenger@496" }, { "vehicle", "driver@1008" }, { "pedal", "0.5@1008" }, { "vehicle", "exit@6496" } },
+                  7000, -1, "", nullptr, [](Run& r) {
+                      for (const char* want : { "waiting: passenger",
+                                                "driving: gear 1, 802 rpm (idle 802, limit 6494), 6 forward gears",
+                                                "holding gear 2 for 3000 ms", "clutch open",
+                                                "probe done" })
+                          CHECK(r.count(want) == 1, "missing or repeated: %s", want);
+                      CHECK(r.count("waiting: on foot") == 2, "on foot before and after");
+                      CHECK(r.count("gear 2 released: in gear 2,") == 1, "gear 2 released line");
+                      const g6_drivetrain_api* dt = g6_drivetrain_get(g6_get_host_api());
+                      g6_dt_status st{};
+                      st.size = sizeof st;
+                      CHECK(dt && dt->status(&st) == G6_OK && st.applied_gear > 0 && st.applied_clutch > 0 && st.applied_throttle > 0,
+                            "targets reached the C mock car (gear %llu clutch %llu throttle %llu)",
+                            static_cast<unsigned long long>(st.applied_gear), static_cast<unsigned long long>(st.applied_clutch),
+                            static_cast<unsigned long long>(st.applied_throttle));
+                      CHECK(st.live_vehicles == 0, "every target released (%u live)", st.live_vehicles);
+                      r.expect_clean();
+                  } });
+    // ---- native_menu: the draw layer (API 0.7) from Python in game, through _g6.draw_api and gta6mod.draw.CDraw, and
+    // gta6mod.menu over it; the draw log equals the C++ menu's, the Luau run's and the Python mock's
+    // (sdk/tests/draw/native_menu.draw.txt)
+    v.push_back({ "native_menu", { "examples/trainer_native_menu.py" },
+                  { { "press", "KEY_F4@96" }, { "press", "KEY_ENTER@160" }, { "press", "KEY_DOWN@224" },
+                    { "press", "KEY_ENTER@256" }, { "press", "KEY_DOWN@320" }, { "press", "KEY_LEFT@352" },
+                    { "press", "KEY_LEFT@384" }, { "press", "KEY_DOWN@448" }, { "press", "KEY_RIGHT@480" },
+                    { "press", "KEY_DOWN@544" }, { "press", "KEY_ENTER@576" }, { "press", "KEY_DOWN@640" },
+                    { "press", "KEY_LEFT@672" }, { "press", "KEY_UP@736" }, { "press", "KEY_ENTER@768" },
+                    { "press", "KEY_BACKSPACE@832" }, { "press", "KEY_DOWN@896+600" }, { "press", "KEY_BACKSPACE@1600" } },
+                  1700, -1, "", nullptr, [](Run& r) {
+                      r.expect_lines("native_trainer", { "[INFO] native_trainer: god mode ON", "[INFO] native_trainer: healed",
+                                                         "[INFO] native_trainer: time scale 0.75",
+                                                         "[INFO] native_trainer: time scale 0.50",
+                                                         "[INFO] native_trainer: clock 22:00 (Night)",
+                                                         "[INFO] native_trainer: max wanted level 4",
+                                                         "[INFO] native_trainer: wanted level cleared" });
+                      const std::string diff = g6mock::compare_ui_log(r.draw.text(), r.a.sdk + "\\tests\\draw\\native_menu.draw.txt");
+                      CHECK(diff.empty(), "draw log: %s", diff.c_str());
+                      const auto p = g6mock::player();
+                      CHECK(p.invincible && g6mock::max_wanted_level() == 4 && g6mock::time_scale() == 0.5f,
+                            "world after the menu: invincible %d, max wanted %d, time scale %.2f", p.invincible ? 1 : 0,
+                            g6mock::max_wanted_level(), static_cast<double>(g6mock::time_scale()));
+                      r.expect_clean();
+                  } });
+    // ---- objective_overlay: ui.objective / ui.objective_displayed and draw.rect on the C mock world (the mock's own
+    // "objective shown" / "draw rect" lines go to the mock DLL's log, not to this host's; the Luau runner checks them)
+    v.push_back({ "objective_overlay", { "examples/objective_overlay.py" }, { { "press", "INPUT_CONTEXT@496" } },
+                  2000, -1, "", nullptr, [](Run& r) {
+                      r.expect_lines("objective_overlay", { "[INFO] objective_overlay: objective set",
+                                                            "[INFO] objective_overlay: objective displayed",
+                                                            "[INFO] objective_overlay: objective gone" });
                       r.expect_clean();
                   } });
     // ---- the stop event (g6_plugin_stop) switches god mode off; ticks after it run no mod code
@@ -476,6 +546,16 @@ std::vector<Scenario> scenarios() {
                     { "ui-set", "Name=Jason@96" }, { "ui-set", "Weather=Fog@96" }, { "ui-click", "Advanced@96" },
                     { "ui-click", "Second@96" }, { "ui-set", "Tint=0.1,0.2,0.3,0.4@96" }, { "ui-menu", "0@496" },
                     { "ui-menu", "1@800" } } });
+    // HUD drawing (gta6mod.ui.draw, retained wire version 2): the tachometer example with the menu hidden, every frame
+    // equal to its Luau twin's transcript (the drawing calls replayed through the mock's g6_ui_draw_api).
+    v.push_back({ "ui_hud_gauge", { "examples/hud_gauge.py" }, {}, 1000, -1, "", nullptr,
+                  [](Run& r) {
+                      r.expect_ui_log("hud_gauge.ui.txt");
+                      CHECK(g_ui_draws.size() == 1, "%zu frame registration(s)", g_ui_draws.size());
+                      r.expect_ui_clean();
+                      r.expect_clean();
+                  },
+                  G6_OK, { { "ui-menu", "0@0" } } });
     // The overlay off ([ui] overlay=0: frame_register -> G6_E_NOT_IMPLEMENTED): the menu is skipped, the mod runs.
     v.push_back({ "ui_off", { "examples/trainer_menu.py" }, { { "wanted", "3@96" } }, 500, -1, "", nullptr,
                   [](Run& r) {
@@ -578,6 +658,9 @@ int run_scenario(const Scenario& s, const Args& a) {
             if (s.on_frame) s.on_frame(r);
             if (s.stop_at >= 0 && t == static_cast<std::uint64_t>(s.stop_at)) r.stop();
             g6_mock_step(16);
+            const std::string drawn = g6_mock_draw_transcript();   // the plugin's tick ran inside the step
+            if (drawn.empty()) r.draw.gap();
+            else r.draw.add(t, drawn);
             // One overlay frame after the tick, on another thread (as the render thread): it replays what the
             // Python frame functions recorded during the tick and never enters Python.
             std::thread render([&r, t] { g6mock::draw_ui_frame(t, r.ui); });

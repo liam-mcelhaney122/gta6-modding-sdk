@@ -98,7 +98,7 @@ static const g6_native_info g6_natives[] = {
     { 0xD47D47EFBF103FB8ull, "AUDIO", "_0xD47D47EFBF103FB8", "iiq>n", 0, 79663120u, "observed" },
     { 0xDC93F0948F2C28F4ull, "AUDIO", "_0xDC93F0948F2C28F4", "i>n", 0, 79666080u, "observed" },
     { 0xE600F61F54A444A6ull, "AUDIO", "_0xE600F61F54A444A6", ">i", 0, 79648976u, "observed" },
-    { 0xF232C2C546AC16D0ull, "AUDIO", "_0xF232C2C546AC16D0", "s>n", 0, 79661024u, "observed" },
+    { 0xF232C2C546AC16D0ull, "AUDIO", "_0xF232C2C546AC16D0", "u>n", 0, 79661024u, "observed" },
     { 0xFE5C6177064BD390ull, "AUDIO", "_0xFE5C6177064BD390", "b>b", 0, 79647648u, "observed" },
     { 0xEF51242E35242B47ull, "AUDIO", "_CLEAR_CONVERSATION_HISTORY_FOR_SCRIPTED_CONVERSATION", "u>n", 0, 79636800u, "observed" },
     { 0x72E4D1C4639BC465ull, "AUDIO", "_CREATE_NEW_SCRIPTED_PED_AMBIENT_SPEECH", "eI>i", 0, 79639488u, "observed" },
@@ -240,7 +240,7 @@ static const g6_native_info g6_natives[] = {
     { 0x2BA7F5877A088A1Dull, "DECORATOR", "DECOR_REMOVE", "eu>b", 0, 63809312u, "observed" },
     { 0xFE26E4609B1C3772ull, "DECORATOR", "DECOR_SET_BOOL", "eub>b", 0, 63807920u, "observed" },
     { 0xE88F4D7F52A6090Full, "DECORATOR", "DECOR_SET_INT", "eui>b", 0, 63808032u, "observed" },
-    { 0x0671C1A3FF7AFDFCull, "DECORATOR", "DECOR_SET_STRING", "eus>b", 0, 63808256u, "observed" },
+    { 0x0671C1A3FF7AFDFCull, "DECORATOR", "DECOR_SET_STRING", "euu>b", 0, 63808256u, "observed" },
     { 0x4587374F88B7F6C2ull, "DECORATOR", "_DECOR_REGISTER_NETWORKED", "uib>n", 0, 63809072u, "observed" },
     { 0x71D4BF5890659B0Cull, "DLC", "GET_IS_LOADING_SCREEN_ACTIVE", ">b", 0, 63758400u, "observed" },
     { 0xF15E8F5D333F09C4ull, "ENTITY", "APPLY_FORCE_TO_ENTITY", "eiwwibbbbb>n", 0, 62937168u, "observed" },
@@ -415,7 +415,7 @@ static const g6_native_info g6_natives[] = {
     { 0xAF7F3099B9FEB535ull, "ENTITY", "_SET_ENTITY_LOCKON_POINT_OFFSET", "ew>n", 0, 63002432u, "observed" },
     { 0xD45BB89B53FC0CFDull, "ENTITY", "_SET_ENTITY_ROTATION_PARALLEL_TO_LINE", "ewwi>n", 0, 62999680u, "observed" },
     { 0x4B436BAC8CBE9B07ull, "ENTITY", "_SET_ENTITY_THREAT_TIER", "eib>n", 0, 63000112u, "observed" },
-    { 0x669655FFB29EF1A9ull, "ENTITY", "_SET_MATERIAL_FILL_LEVEL_FOR_ENTITY", "eisf>n", 0, 63002848u, "observed" },
+    { 0x669655FFB29EF1A9ull, "ENTITY", "_SET_MATERIAL_FILL_LEVEL_FOR_ENTITY", "eiuf>n", 0, 63002848u, "observed" },
     { 0xD2B9C78537ED5759ull, "ENTITY", "_UNPIN_MAP_ENTITY", "i>n", 0, 63011584u, "observed" },
     { 0xD9F8455409B525E9ull, "EVENT", "ADD_SHOCKING_EVENT_AT_POSITION", "uwfffffiiqqfqq>i", 0, 62934480u, "observed" },
     { 0x7FD8F3BE76F89422ull, "EVENT", "ADD_SHOCKING_EVENT_FOR_ENTITY", "ueffffffbbiifqqq>i", 0, 62934768u, "observed" },
@@ -518,7 +518,7 @@ static const g6_native_info g6_natives[] = {
     { 0xFF927A09F481D80Cull, "GRAPHICS", "SET_TRANSITION_TIMECYCLE_MODIFIER", "uf>n", 0, 63006752u, "observed" },
     { 0x46F246D6504F0031ull, "GRAPHICS", "START_PETROL_TRAIL_DECALS", "ii>n", 0, 63008256u, "observed" },
     { 0x22970F3A088B133Bull, "GRAPHICS", "STOP_PARTICLE_FX_LOOPED", "ib>n", 0, 63010112u, "observed" },
-    { 0xA10DB07FC234DD12ull, "GRAPHICS", "USE_PARTICLE_FX_ASSET", "s>n", 0, 63014032u, "observed" },
+    { 0xA10DB07FC234DD12ull, "GRAPHICS", "USE_PARTICLE_FX_ASSET", "u>n", 0, 63014032u, "observed" },
     { 0x38D9D50F2085E9B3ull, "GRAPHICS", "_0x38D9D50F2085E9B3", "u>n", 0, 62982112u, "observed" },
     { 0x41F88A85A579A61Dull, "GRAPHICS", "_0x41F88A85A579A61D", "f>n", 0, 63008032u, "observed" },
     { 0x812C1563185C6FB2ull, "GRAPHICS", "_0x812C1563185C6FB2", ">n", 0, 62947136u, "observed" },
@@ -539,7 +539,7 @@ static const g6_native_info g6_natives[] = {
     { 0xF972F0AB16DC5260ull, "GRAPHICS", "_ANIMPOSTFX_SET_POTENCY", "uif>n", 0, 62989920u, "observed" },
     { 0xCAB4DD2D5B2B7246ull, "GRAPHICS", "_ANIMPOSTFX_SET_STRENGTH", "uf>n", 0, 62989712u, "observed" },
     { 0xEDA5CBECF56E1386ull, "GRAPHICS", "_ANIMPOSTFX_STOP_STACKHASH_POSTFX", "u>n", 0, 63009648u, "observed" },
-    { 0xAD74C22A541AB987ull, "GRAPHICS", "_ANIMPOSTFX_STOP_TAG", "s>n", 0, 63009504u, "observed" },
+    { 0xAD74C22A541AB987ull, "GRAPHICS", "_ANIMPOSTFX_STOP_TAG", "u>n", 0, 63009504u, "observed" },
     { 0x50C14328119E1DD1ull, "GRAPHICS", "_BLOCK_PICKUP_OBJECT_LIGHT", "eb>n", 0, 62938656u, "observed" },
     { 0xCD284E2F6AC27EE9ull, "GRAPHICS", "_DISABLE_FAR_ARTIFICIAL_LIGHTS", "b>n", 0, 62944128u, "observed" },
     { 0x5D318F9A72B2464Full, "GRAPHICS", "_DRAW_SPRITE_WITH_UV", "qqfffffiiiiffff>n", 0, 62946624u, "observed" },
@@ -814,7 +814,7 @@ static const g6_native_info g6_natives[] = {
     { 0x8BB99B85444544D9ull, "MISC", "_0x8BB99B85444544D9", "iiq>i", 0, 65604288u, "observed" },
     { 0xA3A8926951471C82ull, "MISC", "_0xA3A8926951471C82", ">n", 0, 65551328u, "observed" },
     { 0xDC057B86FC157031ull, "MISC", "_0xDC057B86FC157031", ">i", 0, 65558400u, "observed" },
-    { 0xF63FA29D4A9ACA86ull, "MISC", "_0xF63FA29D4A9ACA86", "es>n", 0, 65606464u, "observed" },
+    { 0xF63FA29D4A9ACA86ull, "MISC", "_0xF63FA29D4A9ACA86", "eu>n", 0, 65606464u, "observed" },
     { 0xA2D5A26208421426ull, "MISC", "_ADD_DISPATCH_SPAWN_BLOCKING_AREA", "i>i", 0, 65546064u, "observed" },
     { 0x2FCD528A397E5C88ull, "MISC", "_CLEAR_VOLUME_AREA", "ii>n", 0, 65549232u, "observed" },
     { 0xBDC6E364C9C78178ull, "MISC", "_DOES_ITEM_HAVE_VALID_BASE", "i>b", 0, 65551504u, "observed" },
@@ -1368,7 +1368,7 @@ static const g6_native_info g6_natives[] = {
     { 0xB285AD0EC870B2DFull, "PED", "_SET_PED_ACTIVE_PLAYER_TYPE", "eu>n", 0, 79525984u, "observed" },
     { 0xCB9401F918CB0F75ull, "PED", "_SET_PED_BLACKBOARD_BOOL", "eubi>n", 0, 79526896u, "observed" },
     { 0x437C08DB4FEBE2BDull, "PED", "_SET_PED_BLACKBOARD_FLOAT", "eufi>n", 0, 79527008u, "observed" },
-    { 0xA762C9D6CF165E0Dull, "PED", "_SET_PED_BLACKBOARD_HASH", "eusi>n", 0, 79527104u, "observed" },
+    { 0xA762C9D6CF165E0Dull, "PED", "_SET_PED_BLACKBOARD_HASH", "euui>n", 0, 79527104u, "observed" },
     { 0x5F53010C4C3F6BAFull, "PED", "_SET_PED_BLACKBOARD_INT", "euii>n", 0, 79527200u, "observed" },
     { 0x8BA83CC4288CD56Dull, "PED", "_SET_PED_BRAWLING_STYLE", "eu>n", 0, 79527536u, "observed" },
     { 0xFD6943B6DF77E449ull, "PED", "_SET_PED_CAN_BE_LASSOED", "eb>n", 0, 79527920u, "observed" },
@@ -4847,7 +4847,6 @@ static const g6_native_info g6_natives[] = {
     { 0xB67EDB56477A58DBull, "RAW", "N_B67EDB56477A58DB", "iiiiiififi>n", 0, 72130448u, "observed" },
     { 0xB68338AFB4BEA8D2ull, "RAW", "N_B68338AFB4BEA8D2", "i>i", 0, 79632912u, "observed" },
     { 0xB692D7810FFC2C46ull, "RAW", "N_B692D7810FFC2C46", ">n", 0, 63806592u, "observed" },
-    { 0xB6969AE552C6E537ull, "RAW", "N_B6969AE552C6E537", ">i", 0, 72140144u, "observed" },
     { 0xB697DC995E15E684ull, "RAW", "N_B697DC995E15E684", "i>n", 0, 72105200u, "observed" },
     { 0xB6A0E4A04BB726E5ull, "RAW", "N_B6A0E4A04BB726E5", ">n", 0, 72370432u, "observed" },
     { 0xB6C3A29C5D6A5C18ull, "RAW", "N_B6C3A29C5D6A5C18", "iiiifiif>n", 0, 72126016u, "observed" },
@@ -6424,7 +6423,7 @@ static const g6_native_info g6_natives[] = {
     { 0xA05F3F20889D7A5Bull, "TASK", "TASK_PUT_PED_DIRECTLY_INTO_GRAPPLE", "eeuffbi>n", 0, 72121728u, "observed" },
     { 0x1C6CD14A876FFE39ull, "TASK", "TASK_PUT_PED_DIRECTLY_INTO_MELEE", "eeuffbi>n", 0, 72121808u, "observed" },
     { 0x09693B0312F91649ull, "TASK", "TASK_RAPPEL_FROM_HELI", "ef>n", 0, 72122000u, "observed" },
-    { 0xC4C32C31920E1B70ull, "TASK", "TASK_REACT", "eewsffi>n", 0, 72122096u, "observed" },
+    { 0xC4C32C31920E1B70ull, "TASK", "TASK_REACT", "eewuffi>n", 0, 72122096u, "observed" },
     { 0x62D2916F56B9CD2Dull, "TASK", "TASK_RELOAD_WEAPON", "eb>n", 0, 72122256u, "observed" },
     { 0x8D7F2A63688C20A4ull, "TASK", "TASK_SEEK_CLEAR_LOS_TO_ENTITY", "eefff>n", 0, 72122352u, "observed" },
     { 0x90D2156198831D69ull, "TASK", "TASK_SET_BLOCKING_OF_NON_TEMPORARY_EVENTS", "eb>n", 0, 72122560u, "observed" },
@@ -6565,6 +6564,7 @@ static const g6_native_info g6_natives[] = {
     { 0x90237103F27F7937ull, "UIEVENTS", "EVENTS_UI_PEEK_MESSAGE", "uI>b", 0, 72141728u, "observed" },
     { 0x8E8A2369F48EC839ull, "UIEVENTS", "EVENTS_UI_POP_MESSAGE", "u>n", 0, 72141824u, "observed" },
     { 0xDFF0D417277B41F8ull, "UILOG", "_UILOG_CLEAR_CACHED_OBJECTIVE", ">n", 0, 72075168u, "observed" },
+    { 0xB6969AE552C6E537ull, "UILOG", "_UILOG_IS_CACHED_OBJECTIVE_DISPLAYED", ">b", 0, 72140144u, "observed" },
     { 0xE9990552DEC71600ull, "UILOG", "_UILOG_PRINT_CACHED_OBJECTIVE", "q>n", 0, 72141984u, "observed" },
     { 0x0CB5D1E14473D8A5ull, "UILOG", "_UILOG_SET_CACHED_OBJECTIVE", "T>n", 0, 72144112u, "observed" },
     { 0x1AF02E3CB79849DCull, "UNKNOWN", "ADD_PETROL_TRAIL_DECAL_INFO", "wf>n", 0, 62935104u, "observed" },
@@ -7685,10 +7685,10 @@ static inline int32_t G6_AUDIO__0xE600F61F54A444A6(const g6_host_api* api) {
 }
 
 /* void AUDIO::_0xF232C2C546AC16D0 [observed] handler 0x4bf87e0 */
-static inline void G6_AUDIO__0xF232C2C546AC16D0(const g6_host_api* api, const char* p0) {
+static inline void G6_AUDIO__0xF232C2C546AC16D0(const g6_host_api* api, uint32_t p0) {
     g6_native_call c = {0, 0, {0}, {0}, 0, 0};
     c.size = sizeof c;
-    c.args[c.argc++] = g6_arg_ptr(p0);
+    c.args[c.argc++] = g6_arg_u32(p0);
     api->native_invoke_hash(0xF232C2C546AC16D0ull, &c);
 }
 
@@ -9023,13 +9023,13 @@ static inline int G6_DECORATOR_DECOR_SET_INT(const g6_host_api* api, g6_entity e
 }
 
 /* BOOL DECORATOR::DECOR_SET_STRING [observed] handler 0x3cda300 */
-static inline int G6_DECORATOR_DECOR_SET_STRING(const g6_host_api* api, g6_entity entity, uint32_t propertyName, const char* value) {
+static inline int G6_DECORATOR_DECOR_SET_STRING(const g6_host_api* api, g6_entity entity, uint32_t propertyName, uint32_t value) {
     g6_native_call c = {0, 0, {0}, {0}, 0, 0};
     c.size = sizeof c;
     c.args[c.argc++] = entity.lo;
     c.args[c.argc++] = entity.hi;
     c.args[c.argc++] = g6_arg_u32(propertyName);
-    c.args[c.argc++] = g6_arg_ptr(value);
+    c.args[c.argc++] = g6_arg_u32(value);
     api->native_invoke_hash(0x0671C1A3FF7AFDFCull, &c);
     return (int)(c.ret[0] & 0xFF);
 }
@@ -10972,13 +10972,13 @@ static inline void G6_ENTITY__SET_ENTITY_THREAT_TIER(const g6_host_api* api, g6_
 }
 
 /* void ENTITY::_SET_MATERIAL_FILL_LEVEL_FOR_ENTITY [observed] handler 0x3c158e0 */
-static inline void G6_ENTITY__SET_MATERIAL_FILL_LEVEL_FOR_ENTITY(const g6_host_api* api, g6_entity entity, int32_t expressionType, const char* dofName, float fillState) {
+static inline void G6_ENTITY__SET_MATERIAL_FILL_LEVEL_FOR_ENTITY(const g6_host_api* api, g6_entity entity, int32_t expressionType, uint32_t dofName, float fillState) {
     g6_native_call c = {0, 0, {0}, {0}, 0, 0};
     c.size = sizeof c;
     c.args[c.argc++] = entity.lo;
     c.args[c.argc++] = entity.hi;
     c.args[c.argc++] = g6_arg_int(expressionType);
-    c.args[c.argc++] = g6_arg_ptr(dofName);
+    c.args[c.argc++] = g6_arg_u32(dofName);
     c.args[c.argc++] = g6_arg_float(fillState);
     api->native_invoke_hash(0x669655FFB29EF1A9ull, &c);
 }
@@ -12040,10 +12040,10 @@ static inline void G6_GRAPHICS_STOP_PARTICLE_FX_LOOPED(const g6_host_api* api, i
 }
 
 /* void GRAPHICS::USE_PARTICLE_FX_ASSET [observed] handler 0x3c18490 */
-static inline void G6_GRAPHICS_USE_PARTICLE_FX_ASSET(const g6_host_api* api, const char* fxName) {
+static inline void G6_GRAPHICS_USE_PARTICLE_FX_ASSET(const g6_host_api* api, uint32_t fxName) {
     g6_native_call c = {0, 0, {0}, {0}, 0, 0};
     c.size = sizeof c;
-    c.args[c.argc++] = g6_arg_ptr(fxName);
+    c.args[c.argc++] = g6_arg_u32(fxName);
     api->native_invoke_hash(0xA10DB07FC234DD12ull, &c);
 }
 
@@ -12239,10 +12239,10 @@ static inline void G6_GRAPHICS__ANIMPOSTFX_STOP_STACKHASH_POSTFX(const g6_host_a
 }
 
 /* void GRAPHICS::_ANIMPOSTFX_STOP_TAG [observed] handler 0x3c172e0 */
-static inline void G6_GRAPHICS__ANIMPOSTFX_STOP_TAG(const g6_host_api* api, const char* effectName) {
+static inline void G6_GRAPHICS__ANIMPOSTFX_STOP_TAG(const g6_host_api* api, uint32_t effectName) {
     g6_native_call c = {0, 0, {0}, {0}, 0, 0};
     c.size = sizeof c;
-    c.args[c.argc++] = g6_arg_ptr(effectName);
+    c.args[c.argc++] = g6_arg_u32(effectName);
     api->native_invoke_hash(0xAD74C22A541AB987ull, &c);
 }
 
@@ -15071,12 +15071,12 @@ static inline int32_t G6_MISC__0xDC057B86FC157031(const g6_host_api* api) {
 }
 
 /* void MISC::_0xF63FA29D4A9ACA86 [observed] handler 0x3e91340 */
-static inline void G6_MISC__0xF63FA29D4A9ACA86(const g6_host_api* api, g6_entity entity, const char* string) {
+static inline void G6_MISC__0xF63FA29D4A9ACA86(const g6_host_api* api, g6_entity entity, uint32_t string) {
     g6_native_call c = {0, 0, {0}, {0}, 0, 0};
     c.size = sizeof c;
     c.args[c.argc++] = entity.lo;
     c.args[c.argc++] = entity.hi;
-    c.args[c.argc++] = g6_arg_ptr(string);
+    c.args[c.argc++] = g6_arg_u32(string);
     api->native_invoke_hash(0xF63FA29D4A9ACA86ull, &c);
 }
 
@@ -20807,13 +20807,13 @@ static inline void G6_PED__SET_PED_BLACKBOARD_FLOAT(const g6_host_api* api, g6_e
 }
 
 /* void PED::_SET_PED_BLACKBOARD_HASH [observed] handler 0x4bd7cc0 */
-static inline void G6_PED__SET_PED_BLACKBOARD_HASH(const g6_host_api* api, g6_entity ped, uint32_t variableName, const char* value, int32_t removeTimer) {
+static inline void G6_PED__SET_PED_BLACKBOARD_HASH(const g6_host_api* api, g6_entity ped, uint32_t variableName, uint32_t value, int32_t removeTimer) {
     g6_native_call c = {0, 0, {0}, {0}, 0, 0};
     c.size = sizeof c;
     c.args[c.argc++] = ped.lo;
     c.args[c.argc++] = ped.hi;
     c.args[c.argc++] = g6_arg_u32(variableName);
-    c.args[c.argc++] = g6_arg_ptr(value);
+    c.args[c.argc++] = g6_arg_u32(value);
     c.args[c.argc++] = g6_arg_int(removeTimer);
     api->native_invoke_hash(0xA762C9D6CF165E0Dull, &c);
 }
@@ -55583,14 +55583,6 @@ static inline void G6_N_B692D7810FFC2C46(const g6_host_api* api) {
     api->native_invoke_hash(0xB692D7810FFC2C46ull, &c);
 }
 
-/* int RAW::N_B6969AE552C6E537 [observed] handler 0x44cc570 */
-static inline int32_t G6_N_B6969AE552C6E537(const g6_host_api* api) {
-    g6_native_call c = {0, 0, {0}, {0}, 0, 0};
-    c.size = sizeof c;
-    api->native_invoke_hash(0xB6969AE552C6E537ull, &c);
-    return (int32_t)c.ret[0];
-}
-
 /* void RAW::N_B697DC995E15E684 [observed] handler 0x44c3cf0 */
 static inline void G6_N_B697DC995E15E684(const g6_host_api* api, int32_t p0) {
     g6_native_call c = {0, 0, {0}, {0}, 0, 0};
@@ -71757,7 +71749,7 @@ static inline void G6_TASK_TASK_RAPPEL_FROM_HELI(const g6_host_api* api, g6_enti
 }
 
 /* void TASK::TASK_REACT [observed] handler 0x44c7ef0 */
-static inline void G6_TASK_TASK_REACT(const g6_host_api* api, g6_entity ped, g6_entity reactingTo, g6_vec3 coords, const char* reactionName, float p6, float p7, int32_t p8) {
+static inline void G6_TASK_TASK_REACT(const g6_host_api* api, g6_entity ped, g6_entity reactingTo, g6_vec3 coords, uint32_t reactionName, float p6, float p7, int32_t p8) {
     g6_native_call c = {0, 0, {0}, {0}, 0, 0};
     c.size = sizeof c;
     c.args[c.argc++] = ped.lo;
@@ -71766,7 +71758,7 @@ static inline void G6_TASK_TASK_REACT(const g6_host_api* api, g6_entity ped, g6_
     c.args[c.argc++] = reactingTo.hi;
     c.args[c.argc++] = g6_arg_vec3_lo(coords);
     c.args[c.argc++] = g6_arg_vec3_hi(coords);
-    c.args[c.argc++] = g6_arg_ptr(reactionName);
+    c.args[c.argc++] = g6_arg_u32(reactionName);
     c.args[c.argc++] = g6_arg_float(p6);
     c.args[c.argc++] = g6_arg_float(p7);
     c.args[c.argc++] = g6_arg_int(p8);
@@ -73497,6 +73489,14 @@ static inline void G6_UILOG__UILOG_CLEAR_CACHED_OBJECTIVE(const g6_host_api* api
     g6_native_call c = {0, 0, {0}, {0}, 0, 0};
     c.size = sizeof c;
     api->native_invoke_hash(0xDFF0D417277B41F8ull, &c);
+}
+
+/* BOOL UILOG::_UILOG_IS_CACHED_OBJECTIVE_DISPLAYED [observed] handler 0x44cc570 */
+static inline int G6_UILOG__UILOG_IS_CACHED_OBJECTIVE_DISPLAYED(const g6_host_api* api) {
+    g6_native_call c = {0, 0, {0}, {0}, 0, 0};
+    c.size = sizeof c;
+    api->native_invoke_hash(0xB6969AE552C6E537ull, &c);
+    return (int)(c.ret[0] & 0xFF);
 }
 
 /* void UILOG::_UILOG_PRINT_CACHED_OBJECTIVE [observed] handler 0x44ccca0 */

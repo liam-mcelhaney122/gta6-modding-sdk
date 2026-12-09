@@ -2739,14 +2739,15 @@ Python: `from gta6mod import natives as N`. Luau: `local N = require("@gta6/nati
 
 ### TASK_REACT
 
-`0xC4C32C31920E1B70` · sig `eewsffi>n` · params 7, argc_inferred 10, arg slots 10 · returns `void` · name: nativedb hash match (rdr3) · confidence **high** · status observed · handler RVA `0x44C7EF0`
+`0xC4C32C31920E1B70` · sig `eewuffi>n` · params 7, argc_inferred 10, arg slots 10 · returns `void` · name: nativedb hash match (rdr3) · confidence **high** · status observed · handler RVA `0x44C7EF0`
 
 - vector params: packed 16-byte Vector3 (`w`, 2 slots), measured in the handler: `coords` = nativedb x, y, z
 
-- nativedb form: `void TASK_REACT(Ped ped, Entity reactingTo, float x, float y, float z, const char* reactionName, float p6, float p7, int p8)`
-- C: `void G6_TASK_TASK_REACT(const g6_host_api* api, g6_entity ped, g6_entity reactingTo, g6_vec3 coords, const char* reactionName, float p6, float p7, int32_t p8)`
-- Python: `N.TASK.TASK_REACT(ped: int, reactingTo: int, coords: Vector3, reactionName: str | None, p6: float, p7: float, p8: int) -> None`
-- Luau: `N.TASK.TASK_REACT(ped: buffer | number, reactingTo: buffer | number, coords: vector, reactionName: string?, p6: number, p7: number, p8: number): ()`
+- nativedb form: `void TASK_REACT(Ped ped, Entity reactingTo, float x, float y, float z, Hash reactionName, float p6, float p7, int p8)`
+- C: `void G6_TASK_TASK_REACT(const g6_host_api* api, g6_entity ped, g6_entity reactingTo, g6_vec3 coords, uint32_t reactionName, float p6, float p7, int32_t p8)`
+- Python: `N.TASK.TASK_REACT(ped: int, reactingTo: int, coords: Vector3, reactionName: int | str, p6: float, p7: float, p8: int) -> None`
+- Luau: `N.TASK.TASK_REACT(ped: buffer | number, reactingTo: buffer | number, coords: vector, reactionName: number | string, p6: number, p7: number, p8: number): ()`
+- provenance: nativedb hash match (rdr3); param 5 typed Hash (nativedb const char*) from script evidence: slot 6 read as 32 bits (0x1444c7f25); 31 distinct constants passed here are also passed to Hash parameters of other natives; script-vm.param_types.observed.json (G-117)
 
 ### TASK_RELOAD_WEAPON
 

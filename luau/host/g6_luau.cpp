@@ -8,13 +8,17 @@
 #include "lualib.h"
 #include "luacode.h"
 
+#include "../../runtime/src/ui_draw_check.h"
+
 #include <chrono>
+#include <cmath>
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <filesystem>
 #include <fstream>
+#include <limits>
 #include <memory>
 #include <mutex>
 #include <new>
@@ -76,6 +80,13 @@ struct g6_luau_host {
     // UI (@gta6/ui): frame callbacks run on the host's render thread, so every VM entry takes `vm`.
     std::recursive_timed_mutex vm;
     const g6_ui_api*    ui = nullptr;    // g6_ui_get(api); NULL on a host older than API 0.3
+    const g6_ui_draw_api* draw = nullptr; // g6_ui_draw_get(ui); NULL on a host older than UI ABI 1.1
+    bool                draw_outside_logged = false;
+    const g6_input_api* input = nullptr; // g6_input_get(api); NULL on a host older than API 0.5
+    const g6_vehicle_state_api* vehicle = nullptr;  // g6_vehicle_state_get(api); NULL before API 0.6
+    const g6_drivetrain_api*    drivetrain = nullptr;  // g6_drivetrain_get(api); NULL before API 0.6
+    const g6_draw_api*  gdraw = nullptr;  // g6_draw_get(api); NULL on a host older than API 0.7
+    g6_status           draw_last = G6_OK;  // status of the last @gta6/draw call (draw.status())
     std::vector<std::unique_ptr<UiFrame>> ui_frames;
     bool                ui_in_frame = false;
     bool                ui_unavailable_logged = false;
@@ -553,6 +564,14 @@ static int l_ui_clear_objective(lua_State* L) {
     return 0;
 }
 
+// ui.objectiveDisplayed(): _UILOG_IS_CACHED_OBJECTIVE_DISPLAYED (medium, findings/phase5/38 §3.1): the manager's display
+// flag is set and its cached text is not empty; false once PRINT's display time has run out, or after CLEAR.
+static int l_ui_objective_displayed(lua_State* L) {
+    push_uilog(L, "_UILOG_IS_CACHED_OBJECTIVE_DISPLAYED");
+    lua_call(L, 0, 1);
+    return 1;
+}
+
 static int l_ui_defer(lua_State* L) {
     g6_luau_host* h = host_of(L);
     luaL_checktype(L, 1, LUA_TFUNCTION);
@@ -878,8 +897,299 @@ static int l_ui_plot_lines(lua_State* L) {
     return 0;
 }
 
+// ------------------------------------------------------------------ ui.draw (@gta6/ui): HUD drawing
+// The g6_ui_draw_api (gta6mod.h "HUD drawing", sdk/docs/ui_draw.md). Arguments are checked with the rules every
+// implementation uses (runtime/src/ui_draw_check.h); a bad one raises. Outside a frame callback the calls do nothing
+// and return false (logged once), as the C ABI's. textSize / viewport work anywhere.
+static float lua_f32(double v) {
+    if (v != v) return std::numeric_limits<float>::quiet_NaN();
+    if (v > 3.4028234663852886e38) return std::numeric_limits<float>::infinity();
+    if (v < -3.4028234663852886e38) return -std::numeric_limits<float>::infinity();
+    return static_cast<float>(v);
+}
+static float d_num(lua_State* L, int idx) { return lua_f32(luaL_checknumber(L, idx)); }
+static float d_opt(lua_State* L, int idx, const char* key, double def) {
+    double v = def;
+    opt_number(L, idx, key, v);
+    return lua_f32(v);
+}
+static std::int32_t d_segments(lua_State* L, int idx, const char* fn) {
+    double v = 0;
+    opt_number(L, idx, "segments", v);
+    if (v != static_cast<double>(static_cast<std::int32_t>(v)) || !g6dc_segments(static_cast<std::int32_t>(v)))
+        luaL_error(L, "ui.draw.%s: segments %g is not 0 (automatic) or 3..512", fn, v);
+    return static_cast<std::int32_t>(v);
+}
+static void d_check(lua_State* L, const char* fn, const char* why) {
+    if (why) luaL_error(L, "ui.draw.%s: %s", fn, why);
+}
+
+// A color: a packed RGBA number (draw.rgba) or a table {r, g, b [, a]} of 0..1 floats.
+static std::uint32_t d_color(lua_State* L, int idx, const char* fn) {
+    if (lua_isnumber(L, idx)) {
+        const double v = lua_tonumber(L, idx);
+        if (!(v >= 0 && v <= 4294967295.0) || v != static_cast<double>(static_cast<std::uint32_t>(v)))
+            luaL_error(L, "ui.draw.%s: a packed color is an integer 0..0xFFFFFFFF", fn);
+        return static_cast<std::uint32_t>(v);
+    }
+    if (!lua_istable(L, idx)) luaL_error(L, "ui.draw.%s: color must be draw.rgba(...) or a table {r, g, b [, a]}", fn);
+    std::uint32_t out = 0;
+    for (int i = 0; i < 4; ++i) {
+        lua_rawgeti(L, idx, i + 1);
+        double v = 1.0;
+        if (lua_isnumber(L, -1)) v = lua_tonumber(L, -1);
+        else if (i < 3) luaL_error(L, "ui.draw.%s: color component %d is not a number", fn, i + 1);
+        lua_pop(L, 1);
+        if (!(v == v) || v - v != 0) luaL_error(L, "ui.draw.%s: color component %d is not finite", fn, i + 1);
+        const double c = v < 0 ? 0 : v > 1 ? 1 : v;
+        out |= static_cast<std::uint32_t>(c * 255.0 + 0.5) << (8 * i);
+    }
+    return out;
+}
+
+static std::vector<g6_ui_vec2> d_points(lua_State* L, int idx, const char* fn) {
+    luaL_checktype(L, idx, LUA_TTABLE);
+    const int n = lua_objlen(L, idx);
+    if (n > G6_UI_DRAW_MAX_POINTS) luaL_error(L, "ui.draw.%s: more than %d points", fn, G6_UI_DRAW_MAX_POINTS);
+    std::vector<g6_ui_vec2> p(static_cast<std::size_t>(n));
+    for (int i = 0; i < n; ++i) {
+        lua_rawgeti(L, idx, i + 1);
+        if (!lua_istable(L, -1)) luaL_error(L, "ui.draw.%s: point %d is not a table {x, y}", fn, i + 1);
+        lua_rawgeti(L, -1, 1);
+        lua_rawgeti(L, -2, 2);
+        if (!lua_isnumber(L, -2) || !lua_isnumber(L, -1)) luaL_error(L, "ui.draw.%s: point %d is not {x, y}", fn, i + 1);
+        p[static_cast<std::size_t>(i)].x = lua_f32(lua_tonumber(L, -2));
+        p[static_cast<std::size_t>(i)].y = lua_f32(lua_tonumber(L, -1));
+        lua_pop(L, 3);
+    }
+    return p;
+}
+
+// The drawing table for a call inside a frame callback, or nullptr (outside one: logged once; no table: none).
+static const g6_ui_draw_api* d_live(lua_State* L, const char* fn) {
+    g6_luau_host* h = host_of(L);
+    if (!h->draw) return nullptr;
+    if (!h->ui_in_frame) {
+        if (!h->draw_outside_logged) {
+            h->draw_outside_logged = true;
+            host_log(h, G6_LOG_WARN, h->current_script.empty() ? "ui" : h->current_script,
+                     std::string("ui.draw.") + fn + " called outside a ui.onFrame / ui.hud function: ignored (logged once)");
+        }
+        return nullptr;
+    }
+    return h->draw;
+}
+static int d_ret(lua_State* L, std::int32_t drawn) {
+    lua_pushboolean(L, drawn != 0);
+    return 1;
+}
+
+static int l_draw_available(lua_State* L) {
+    lua_pushboolean(L, host_of(L)->draw != nullptr);
+    return 1;
+}
+static int l_draw_rgba(lua_State* L) {
+    std::uint32_t c = 0;
+    for (int i = 0; i < 4; ++i) {
+        const double v = i == 3 ? luaL_optnumber(L, 4, 255) : luaL_checknumber(L, i + 1);
+        if (!(v >= 0 && v <= 255) || v != static_cast<double>(static_cast<int>(v))) luaL_error(L, "ui.draw.rgba: byte %g is not 0..255", v);
+        c |= static_cast<std::uint32_t>(v) << (8 * i);
+    }
+    lua_pushnumber(L, static_cast<double>(c));
+    return 1;
+}
+static int l_draw_viewport(lua_State* L) {
+    const g6_ui_draw_api* d = host_of(L)->draw;
+    g6_ui_viewport v{};
+    v.size = sizeof v;
+    if (!d || d->viewport(&v) != G6_OK) { lua_pushnil(L); return 1; }
+    lua_createtable(L, 0, 5);
+    lua_pushnumber(L, v.display_w); lua_setfield(L, -2, "width");
+    lua_pushnumber(L, v.display_h); lua_setfield(L, -2, "height");
+    lua_pushnumber(L, v.dpi_scale); lua_setfield(L, -2, "dpiScale");
+    lua_pushnumber(L, v.font_size); lua_setfield(L, -2, "fontSize");
+    lua_pushnumber(L, static_cast<double>(v.frame)); lua_setfield(L, -2, "frame");
+    return 1;
+}
+// draw.textSize(text [, size]) -> (width, height); (0, 0) before the overlay drew a frame.
+static int l_draw_text_size(lua_State* L) {
+    const char* text = luaL_checkstring(L, 1);
+    const float size = lua_f32(luaL_optnumber(L, 2, 0));
+    if (!g6dc_text_size(size)) luaL_error(L, "ui.draw.textSize: size is 0 (font size) or 1..512");
+    if (g6dc_text_len(text) < 0) luaL_error(L, "ui.draw.textSize: text longer than 4096 bytes");
+    const g6_ui_draw_api* d = host_of(L)->draw;
+    float w = 0, h = 0;
+    if (!d || d->text_size(size, text, &w, &h) != G6_OK) w = h = 0;
+    lua_pushnumber(L, w);
+    lua_pushnumber(L, h);
+    return 2;
+}
+static int l_draw_set_layer(lua_State* L) {
+    const char* name = luaL_checkstring(L, 1);
+    std::uint32_t layer;
+    if (std::strcmp(name, "background") == 0) layer = G6_UI_LAYER_BACKGROUND;
+    else if (std::strcmp(name, "foreground") == 0) layer = G6_UI_LAYER_FOREGROUND;
+    else { luaL_error(L, "ui.draw.setLayer: layer is 'background' or 'foreground', not '%s'", name); return 0; }
+    const g6_ui_draw_api* d = d_live(L, "setLayer");
+    return d_ret(L, d ? d->set_layer(layer) : 0);
+}
+static int l_draw_push_clip(lua_State* L) {
+    const float x0 = d_num(L, 1), y0 = d_num(L, 2), x1 = d_num(L, 3), y1 = d_num(L, 4);
+    d_check(L, "pushClipRect", g6dc_check_rect4(x0, y0, x1, y1));
+    const g6_ui_draw_api* d = d_live(L, "pushClipRect");
+    return d_ret(L, d ? d->push_clip_rect(x0, y0, x1, y1) : 0);
+}
+static int l_draw_pop_clip(lua_State* L) {
+    const g6_ui_draw_api* d = d_live(L, "popClipRect");
+    return d_ret(L, d ? d->pop_clip_rect() : 0);
+}
+// draw.line(x0, y0, x1, y1, color [, thickness])
+static int l_draw_line(lua_State* L) {
+    const float x0 = d_num(L, 1), y0 = d_num(L, 2), x1 = d_num(L, 3), y1 = d_num(L, 4);
+    const std::uint32_t c = d_color(L, 5, "line");
+    const float t = lua_f32(luaL_optnumber(L, 6, 1));
+    d_check(L, "line", g6dc_check_line(x0, y0, x1, y1, t));
+    const g6_ui_draw_api* d = d_live(L, "line");
+    return d_ret(L, d ? d->line(x0, y0, x1, y1, c, t) : 0);
+}
+// draw.polyline(points, color [, {thickness, closed}])
+static int l_draw_polyline(lua_State* L) {
+    const std::vector<g6_ui_vec2> p = d_points(L, 1, "polyline");
+    const std::uint32_t c = d_color(L, 2, "polyline");
+    const float t = d_opt(L, 3, "thickness", 1);
+    const std::uint32_t flags = opt_flag(L, 3, "closed") ? G6_UI_POLYLINE_CLOSED : 0u;
+    d_check(L, "polyline", g6dc_check_polyline(p.data(), static_cast<std::int32_t>(p.size()), t, flags));
+    const g6_ui_draw_api* d = d_live(L, "polyline");
+    return d_ret(L, d ? d->polyline(p.data(), static_cast<std::int32_t>(p.size()), c, t, flags) : 0);
+}
+// draw.convexPolyFilled(points, color)
+static int l_draw_convex(lua_State* L) {
+    const std::vector<g6_ui_vec2> p = d_points(L, 1, "convexPolyFilled");
+    const std::uint32_t c = d_color(L, 2, "convexPolyFilled");
+    d_check(L, "convexPolyFilled", g6dc_check_points(p.data(), static_cast<std::int32_t>(p.size()), 3));
+    const g6_ui_draw_api* d = d_live(L, "convexPolyFilled");
+    return d_ret(L, d ? d->convex_poly_filled(p.data(), static_cast<std::int32_t>(p.size()), c) : 0);
+}
+// draw.circle(cx, cy, r, color [, {thickness, segments}])
+static int l_draw_circle(lua_State* L) {
+    const float cx = d_num(L, 1), cy = d_num(L, 2), r = d_num(L, 3);
+    const std::uint32_t c = d_color(L, 4, "circle");
+    const float t = d_opt(L, 5, "thickness", 1);
+    const std::int32_t seg = d_segments(L, 5, "circle");
+    d_check(L, "circle", g6dc_check_circle(cx, cy, r, seg));
+    d_check(L, "circle", g6dc_thickness(t) ? nullptr : "thickness not in (0, 256]");
+    const g6_ui_draw_api* d = d_live(L, "circle");
+    return d_ret(L, d ? d->circle(cx, cy, r, c, seg, t) : 0);
+}
+// draw.circleFilled(cx, cy, r, color [, {segments}])
+static int l_draw_circle_filled(lua_State* L) {
+    const float cx = d_num(L, 1), cy = d_num(L, 2), r = d_num(L, 3);
+    const std::uint32_t c = d_color(L, 4, "circleFilled");
+    const std::int32_t seg = d_segments(L, 5, "circleFilled");
+    d_check(L, "circleFilled", g6dc_check_circle(cx, cy, r, seg));
+    const g6_ui_draw_api* d = d_live(L, "circleFilled");
+    return d_ret(L, d ? d->circle_filled(cx, cy, r, c, seg) : 0);
+}
+// draw.arc(cx, cy, r, a0, a1, color [, {thickness, segments}])
+static int l_draw_arc(lua_State* L) {
+    const float cx = d_num(L, 1), cy = d_num(L, 2), r = d_num(L, 3), a0 = d_num(L, 4), a1 = d_num(L, 5);
+    const std::uint32_t c = d_color(L, 6, "arc");
+    const float t = d_opt(L, 7, "thickness", 1);
+    const std::int32_t seg = d_segments(L, 7, "arc");
+    d_check(L, "arc", g6dc_check_arc(cx, cy, r, a0, a1, seg));
+    d_check(L, "arc", g6dc_thickness(t) ? nullptr : "thickness not in (0, 256]");
+    const g6_ui_draw_api* d = d_live(L, "arc");
+    return d_ret(L, d ? d->arc(cx, cy, r, a0, a1, c, seg, t) : 0);
+}
+// draw.ringFilled(cx, cy, rInner, rOuter, a0, a1, color [, {segments}])
+static int l_draw_ring(lua_State* L) {
+    const float cx = d_num(L, 1), cy = d_num(L, 2), ri = d_num(L, 3), ro = d_num(L, 4), a0 = d_num(L, 5), a1 = d_num(L, 6);
+    const std::uint32_t c = d_color(L, 7, "ringFilled");
+    const std::int32_t seg = d_segments(L, 8, "ringFilled");
+    d_check(L, "ringFilled", g6dc_check_ring(cx, cy, ri, ro, a0, a1, seg));
+    const g6_ui_draw_api* d = d_live(L, "ringFilled");
+    return d_ret(L, d ? d->ring_filled(cx, cy, ri, ro, a0, a1, c, seg) : 0);
+}
+// draw.rect(x0, y0, x1, y1, color [, {rounding, thickness}])
+static int l_draw_rect(lua_State* L) {
+    const float x0 = d_num(L, 1), y0 = d_num(L, 2), x1 = d_num(L, 3), y1 = d_num(L, 4);
+    const std::uint32_t c = d_color(L, 5, "rect");
+    const float rounding = d_opt(L, 6, "rounding", 0), t = d_opt(L, 6, "thickness", 1);
+    d_check(L, "rect", g6dc_check_rect(x0, y0, x1, y1, rounding));
+    d_check(L, "rect", g6dc_thickness(t) ? nullptr : "thickness not in (0, 256]");
+    const g6_ui_draw_api* d = d_live(L, "rect");
+    return d_ret(L, d ? d->rect(x0, y0, x1, y1, c, rounding, t) : 0);
+}
+// draw.rectFilled(x0, y0, x1, y1, color [, {rounding}])
+static int l_draw_rect_filled(lua_State* L) {
+    const float x0 = d_num(L, 1), y0 = d_num(L, 2), x1 = d_num(L, 3), y1 = d_num(L, 4);
+    const std::uint32_t c = d_color(L, 5, "rectFilled");
+    const float rounding = d_opt(L, 6, "rounding", 0);
+    d_check(L, "rectFilled", g6dc_check_rect(x0, y0, x1, y1, rounding));
+    const g6_ui_draw_api* d = d_live(L, "rectFilled");
+    return d_ret(L, d ? d->rect_filled(x0, y0, x1, y1, c, rounding) : 0);
+}
+// draw.text(x, y, text [, {color, size, align = "left"|"center"|"right", valign = "top"|"middle"|"bottom"}])
+static int l_draw_text(lua_State* L) {
+    const float x = d_num(L, 1), y = d_num(L, 2);
+    const char* text = luaL_checkstring(L, 3);
+    std::uint32_t c = G6_UI_RGBA(255, 255, 255, 255);
+    if (lua_istable(L, 4)) {
+        lua_getfield(L, 4, "color");
+        if (!lua_isnil(L, -1)) c = d_color(L, lua_gettop(L), "text");
+        lua_pop(L, 1);
+    }
+    const float size = d_opt(L, 4, "size", 0);
+    std::uint32_t align = 0;
+    if (lua_istable(L, 4)) {
+        static const char* const h[] = { "left", "center", "right" };
+        static const char* const v[] = { "top", "middle", "bottom" };
+        lua_getfield(L, 4, "align");
+        if (!lua_isnil(L, -1)) {
+            const char* a = luaL_checkstring(L, -1);
+            int k = 0;
+            while (k < 3 && std::strcmp(a, h[k]) != 0) ++k;
+            if (k == 3) luaL_error(L, "ui.draw.text: align is left/center/right, not \"%s\"", a);
+            align |= static_cast<std::uint32_t>(k);
+        }
+        lua_pop(L, 1);
+        lua_getfield(L, 4, "valign");
+        if (!lua_isnil(L, -1)) {
+            const char* a = luaL_checkstring(L, -1);
+            int k = 0;
+            while (k < 3 && std::strcmp(a, v[k]) != 0) ++k;
+            if (k == 3) luaL_error(L, "ui.draw.text: valign is top/middle/bottom, not \"%s\"", a);
+            align |= static_cast<std::uint32_t>(k) << 2;
+        }
+        lua_pop(L, 1);
+    }
+    d_check(L, "text", g6dc_check_text(x, y, size, align, text));
+    const g6_ui_draw_api* d = d_live(L, "text");
+    return d_ret(L, d ? d->text(x, y, size, c, align, text) : 0);
+}
+
+static const luaL_Reg kUiDrawLib[] = {
+    { "available", l_draw_available }, { "rgba", l_draw_rgba }, { "viewport", l_draw_viewport }, { "textSize", l_draw_text_size },
+    { "setLayer", l_draw_set_layer }, { "pushClipRect", l_draw_push_clip }, { "popClipRect", l_draw_pop_clip },
+    { "line", l_draw_line }, { "polyline", l_draw_polyline }, { "convexPolyFilled", l_draw_convex }, { "circle", l_draw_circle },
+    { "circleFilled", l_draw_circle_filled }, { "arc", l_draw_arc }, { "ringFilled", l_draw_ring }, { "rect", l_draw_rect },
+    { "rectFilled", l_draw_rect_filled }, { "text", l_draw_text },
+    { nullptr, nullptr },
+};
+
+// ui.hud(name, fn) = ui.onFrame(name, fn, { always = true })
+static int l_ui_hud(lua_State* L) {
+    luaL_checkstring(L, 1);
+    luaL_checktype(L, 2, LUA_TFUNCTION);
+    lua_settop(L, 2);
+    lua_createtable(L, 0, 1);
+    lua_pushboolean(L, 1);
+    lua_setfield(L, -2, "always");
+    return l_ui_on_frame(L);
+}
+
 static const luaL_Reg kUiLib[] = {
-    { "onFrame", l_ui_on_frame }, { "remove", l_ui_remove }, { "available", l_ui_available }, { "defer", l_ui_defer },
+    { "onFrame", l_ui_on_frame }, { "hud", l_ui_hud }, { "remove", l_ui_remove }, { "available", l_ui_available }, { "defer", l_ui_defer },
     { "window", l_ui_window }, { "beginWindow", l_ui_begin_window }, { "endWindow", l_ui_end_window },
     { "setNextWindowPos", l_ui_set_next_window_pos }, { "setNextWindowSize", l_ui_set_next_window_size },
     { "text", l_ui_text }, { "textColored", l_ui_text_colored }, { "button", l_ui_button }, { "checkbox", l_ui_checkbox },
@@ -890,7 +1200,847 @@ static const luaL_Reg kUiLib[] = {
     { "beginTabItem", l_ui_begin_tab_item }, { "endTabItem", l_ui_end_tab_item },
     { "colorEdit", l_ui_color_edit }, { "plotLines", l_ui_plot_lines },
     { "objective", l_ui_objective }, { "clearObjective", l_ui_clear_objective },
+    { "objectiveDisplayed", l_ui_objective_displayed },
     { nullptr, nullptr },
+};
+
+// ------------------------------------------------------------------ input lib (@gta6/input)
+// The g6_input_api C ABI (sdk/docs/input.md; types: sdk/luau/types/input.luau). Action ids are numbers; bindings are
+// the text form ("PAD_RB, KEY_2"). The script layer (@gta6/game: m.action, m.onAction, m.claim, m.inject) sits on it.
+static const char* g6_status_name(g6_status st) {
+    switch (st) {
+    case G6_OK: return "ok";
+    case G6_E_INVALID_ARG: return "invalid argument";
+    case G6_E_NOT_ON_SCRIPT_THREAD: return "not on the script thread";
+    case G6_E_NOT_IMPLEMENTED: return "not available on this host";
+    default: return "error";
+    }
+}
+static const g6_input_api* input_of(lua_State* L, const char* fn) {
+    g6_luau_host* h = host_of(L);
+    if (!h->input) luaL_error(L, "input.%s: the host has no input layer (runtime older than API 0.5)", fn);
+    if (h->ui_in_frame) luaL_error(L, "input.%s: not inside a ui frame callback (use it from a script)", fn);
+    return h->input;
+}
+static g6_input_action check_action(lua_State* L, int idx) {
+    const double v = luaL_checknumber(L, idx);
+    if (!(v >= 1 && v <= 4294967295.0)) luaL_argerror(L, idx, "not an input action id");
+    return static_cast<g6_input_action>(v);
+}
+
+static int l_input_available(lua_State* L) {
+    lua_pushboolean(L, host_of(L)->input != nullptr);
+    return 1;
+}
+static int l_input_caps(lua_State* L) {
+    lua_pushnumber(L, input_of(L, "caps")->caps());
+    return 1;
+}
+// register(name, kind "digital"|"analog", bindings, label?) -> id
+static int l_input_register(lua_State* L) {
+    const g6_input_api* in = input_of(L, "register");
+    const char* name = luaL_checkstring(L, 1);
+    const char* kind = luaL_checkstring(L, 2);
+    const char* bindings = luaL_checkstring(L, 3);
+    const char* label = luaL_optstring(L, 4, nullptr);
+    g6_input_action_desc d{ sizeof(g6_input_action_desc), 0, name, bindings, label };
+    if (!std::strcmp(kind, "analog")) d.kind = G6_INPUT_ANALOG;
+    else if (std::strcmp(kind, "digital") != 0) luaL_argerror(L, 2, "\"digital\" or \"analog\"");
+    g6_input_action id = 0;
+    const g6_status st = in->action_register(&d, &id);
+    if (st != G6_OK) luaL_error(L, "input.register('%s', '%s'): %s (see the log)", name, bindings, g6_status_name(st));
+    lua_pushnumber(L, id);
+    return 1;
+}
+static int l_input_find(lua_State* L) {
+    g6_input_action id = 0;
+    if (input_of(L, "find")->action_find(luaL_checkstring(L, 1), &id) == G6_OK) lua_pushnumber(L, id);
+    else lua_pushnil(L);
+    return 1;
+}
+static int l_input_unregister(lua_State* L) {
+    lua_pushboolean(L, input_of(L, "unregister")->action_unregister(check_action(L, 1)) == G6_OK);
+    return 1;
+}
+// state(id) -> pressed, justPressed, justReleased, value, heldMs, claimed
+static int l_input_state(lua_State* L) {
+    g6_input_action_state s{};
+    s.size = sizeof s;
+    const g6_status st = input_of(L, "state")->action_state(check_action(L, 1), &s);
+    if (st != G6_OK) luaL_error(L, "input.state: %s", g6_status_name(st));
+    lua_pushboolean(L, s.pressed != 0);
+    lua_pushboolean(L, s.just_pressed != 0);
+    lua_pushboolean(L, s.just_released != 0);
+    lua_pushnumber(L, s.value);
+    lua_pushnumber(L, static_cast<double>(s.held_ms));
+    lua_pushboolean(L, s.claimed != 0);
+    return 6;
+}
+static int l_input_bindings(lua_State* L) {
+    char buf[512];
+    if (input_of(L, "bindings")->action_bindings(check_action(L, 1), buf, sizeof buf) != G6_OK) lua_pushnil(L);
+    else lua_pushstring(L, buf);
+    return 1;
+}
+// rebind(id, text | nil) -> ok
+static int l_input_rebind(lua_State* L) {
+    const g6_input_action a = check_action(L, 1);
+    const char* text = lua_isnoneornil(L, 2) ? nullptr : luaL_checkstring(L, 2);
+    lua_pushboolean(L, input_of(L, "rebind")->action_rebind(a, text) == G6_OK);
+    return 1;
+}
+static int l_input_save(lua_State* L) { lua_pushboolean(L, input_of(L, "save")->config_save() == G6_OK); return 1; }
+static int l_input_load(lua_State* L) { lua_pushboolean(L, input_of(L, "load")->config_load() == G6_OK); return 1; }
+static int l_input_claim(lua_State* L) {
+    const g6_input_action a = check_action(L, 1);
+    luaL_checktype(L, 2, LUA_TBOOLEAN);
+    lua_pushboolean(L, input_of(L, "claim")->claim_set(a, lua_toboolean(L, 2)) == G6_OK);
+    return 1;
+}
+static void push_pad(lua_State* L, const g6_pad_state& p) {
+    lua_createtable(L, 0, 9);
+    lua_pushboolean(L, p.connected != 0); lua_setfield(L, -2, "connected");
+    lua_pushnumber(L, p.buttons); lua_setfield(L, -2, "buttons");
+    lua_pushnumber(L, p.sequence); lua_setfield(L, -2, "sequence");
+    lua_pushnumber(L, p.lt); lua_setfield(L, -2, "lt");
+    lua_pushnumber(L, p.rt); lua_setfield(L, -2, "rt");
+    lua_pushnumber(L, p.lx); lua_setfield(L, -2, "lx");
+    lua_pushnumber(L, p.ly); lua_setfield(L, -2, "ly");
+    lua_pushnumber(L, p.rx); lua_setfield(L, -2, "rx");
+    lua_pushnumber(L, p.ry); lua_setfield(L, -2, "ry");
+}
+// pad(slot? 0..3, nil = every pad merged) -> table
+static int l_input_pad(lua_State* L) {
+    const uint32_t slot = lua_isnoneornil(L, 1) ? G6_PAD_ANY : static_cast<uint32_t>(luaL_checkinteger(L, 1));
+    g6_pad_state p{};
+    p.size = sizeof p;
+    const g6_status st = input_of(L, "pad")->pad_state(slot, &p);
+    if (st != G6_OK) luaL_error(L, "input.pad(%u): %s", slot, g6_status_name(st));
+    push_pad(L, p);
+    return 1;
+}
+static int l_input_key(lua_State* L) {
+    const int vk = luaL_checkinteger(L, 1);
+    if (vk < 0 || vk > 255) luaL_argerror(L, 1, "a virtual key 0..255");
+    lua_pushboolean(L, input_of(L, "key")->key_down(static_cast<uint32_t>(vk)) != 0);
+    return 1;
+}
+static int l_input_frame(lua_State* L) {
+    g6_input_frame f{};
+    f.size = sizeof f;
+    const g6_status st = input_of(L, "frame")->frame_info(&f);
+    if (st != G6_OK) luaL_error(L, "input.frame: %s", g6_status_name(st));
+    lua_createtable(L, 0, 5);
+    lua_pushnumber(L, f.gate); lua_setfield(L, -2, "gate");
+    lua_pushnumber(L, f.pads); lua_setfield(L, -2, "pads");
+    lua_pushnumber(L, f.sources); lua_setfield(L, -2, "sources");
+    lua_pushnumber(L, static_cast<double>(f.frame)); lua_setfield(L, -2, "frame");
+    lua_pushnumber(L, static_cast<double>(f.time_ms)); lua_setfield(L, -2, "timeMs");
+    return 1;
+}
+static float opt_field(lua_State* L, int idx, const char* key) {
+    lua_getfield(L, idx, key);
+    const float v = lua_isnil(L, -1) ? 0.f : static_cast<float>(luaL_checknumber(L, -1));
+    lua_pop(L, 1);
+    return v;
+}
+// inject(source, { buttons = n, lt, rt, lx, ly, rx, ry } | nil) -> ok
+static int l_input_inject(lua_State* L) {
+    const g6_input_api* in = input_of(L, "inject");
+    const char* source = luaL_checkstring(L, 1);
+    if (lua_isnoneornil(L, 2)) { lua_pushboolean(L, in->inject_set(source, nullptr) == G6_OK); return 1; }
+    luaL_checktype(L, 2, LUA_TTABLE);
+    g6_pad_state p{};
+    p.size = sizeof p;
+    p.buttons = static_cast<uint32_t>(opt_field(L, 2, "buttons"));
+    p.lt = opt_field(L, 2, "lt"); p.rt = opt_field(L, 2, "rt");
+    p.lx = opt_field(L, 2, "lx"); p.ly = opt_field(L, 2, "ly");
+    p.rx = opt_field(L, 2, "rx"); p.ry = opt_field(L, 2, "ry");
+    lua_pushboolean(L, in->inject_set(source, &p) == G6_OK);
+    return 1;
+}
+
+// input ABI 1.1: the input modal (sdk/docs/input.md, "Modal")
+static int l_input_has_modal(lua_State* L) {
+    const g6_input_api* in = input_of(L, "hasModal");
+    lua_pushboolean(L, g6_input_has_modal(in));
+    return 1;
+}
+// setModal(owner, active) -> ok
+static int l_input_set_modal(lua_State* L) {
+    const g6_input_api* in = input_of(L, "setModal");
+    const char* owner = luaL_checkstring(L, 1);
+    luaL_checktype(L, 2, LUA_TBOOLEAN);
+    if (!g6_input_has_modal(in)) luaL_error(L, "input.setModal: the runtime predates input ABI 1.1");
+    lua_pushboolean(L, in->modal_set(owner, lua_toboolean(L, 2)) == G6_OK);
+    return 1;
+}
+// modalHeld(owner?) -> number of holders (nil owner) or 1/0
+static int l_input_modal_held(lua_State* L) {
+    const g6_input_api* in = input_of(L, "modalHeld");
+    const char* owner = lua_isnoneornil(L, 1) ? nullptr : luaL_checkstring(L, 1);
+    lua_pushnumber(L, g6_input_has_modal(in) ? in->modal_held(owner) : 0);
+    return 1;
+}
+
+static const luaL_Reg kInputLib[] = {
+    {"available", l_input_available}, {"caps", l_input_caps}, {"register", l_input_register}, {"find", l_input_find},
+    {"unregister", l_input_unregister}, {"state", l_input_state}, {"bindings", l_input_bindings},
+    {"rebind", l_input_rebind}, {"save", l_input_save}, {"load", l_input_load}, {"claim", l_input_claim},
+    {"pad", l_input_pad}, {"key", l_input_key}, {"frame", l_input_frame}, {"inject", l_input_inject},
+    {"hasModal", l_input_has_modal}, {"setModal", l_input_set_modal}, {"modalHeld", l_input_modal_held},
+    {nullptr, nullptr},
+};
+
+// ------------------------------------------------------------------ vehicle lib (@gta6/vehicle), API 0.6
+// The g6_vehicle_state_api C ABI (sdk/docs/vehicle.md; types: sdk/luau/types/vehicle.luau). Memory reads in the
+// runtime: allowed from scripts and from UI frame callbacks. Vehicle ids are numbers (opaque, compare only).
+static const char* const kSeatNames[] = { "none", "driver", "aircraft_pilot", "passenger" };
+static const char* const kWhyNames[] = { "ok", "unbound", "frontend", "game_paused", "second_pause", "pause_tokens", "map_open",
+                                         "no_player", "bad_player", "on_foot", "bad_ecs", "bad_vehicle", "driver_unknown" };
+static const char* seat_name(int32_t s) { return s >= 0 && s <= 3 ? kSeatNames[s] : "none"; }
+static const char* why_name(int32_t w) { return w >= 0 && w <= 12 ? kWhyNames[w] : "unknown"; }
+
+static const g6_vehicle_state_api* vehicle_of(lua_State* L, const char* fn) {
+    g6_luau_host* h = host_of(L);
+    if (!h->vehicle) luaL_error(L, "vehicle.%s: the host has no vehicle layer (runtime older than API 0.6)", fn);
+    return h->vehicle;
+}
+static int l_vehicle_available(lua_State* L) {
+    lua_pushboolean(L, host_of(L)->vehicle != nullptr);
+    return 1;
+}
+static int l_vehicle_in_play(lua_State* L) {
+    lua_pushboolean(L, vehicle_of(L, "inPlay")->in_play() != 0);
+    return 1;
+}
+static int l_vehicle_seat(lua_State* L) {
+    lua_pushstring(L, seat_name(vehicle_of(L, "seat")->seat()));
+    return 1;
+}
+static int l_vehicle_player_vehicle(lua_State* L) {
+    lua_pushnumber(L, static_cast<double>(vehicle_of(L, "playerVehicleId")->player_vehicle()));
+    return 1;
+}
+static int l_vehicle_is_aircraft(lua_State* L) {
+    const double id = luaL_checknumber(L, 1);
+    const g6_vehicle_state_api* v = vehicle_of(L, "isAircraft");
+    lua_pushboolean(L, id >= 0 && id < 18446744073709551616.0 && v->vehicle_is_aircraft(static_cast<uint64_t>(id)) != 0);
+    return 1;
+}
+static int l_vehicle_cinematic(lua_State* L) {
+    lua_pushboolean(L, vehicle_of(L, "cinematicCameraActive")->cinematic_camera_active() != 0);
+    return 1;
+}
+// read() -> { bound, inPlay, seat, aircraft, cinematic, vehicleType, vehicleId, why }
+static int l_vehicle_read(lua_State* L) {
+    g6_vehicle_state s{};
+    s.size = sizeof s;
+    if (vehicle_of(L, "read")->read(&s) != G6_OK) luaL_error(L, "vehicle.read failed");
+    lua_createtable(L, 0, 8);
+    lua_pushboolean(L, s.bound != 0); lua_setfield(L, -2, "bound");
+    lua_pushboolean(L, s.in_play != 0); lua_setfield(L, -2, "inPlay");
+    lua_pushstring(L, seat_name(s.seat)); lua_setfield(L, -2, "seat");
+    lua_pushboolean(L, s.aircraft != 0); lua_setfield(L, -2, "aircraft");
+    lua_pushboolean(L, s.cinematic != 0); lua_setfield(L, -2, "cinematic");
+    lua_pushnumber(L, s.vehicle_type); lua_setfield(L, -2, "vehicleType");
+    lua_pushnumber(L, static_cast<double>(s.vehicle)); lua_setfield(L, -2, "vehicleId");
+    lua_pushstring(L, why_name(s.why)); lua_setfield(L, -2, "why");
+    return 1;
+}
+static const luaL_Reg kVehicleLib[] = {
+    {"available", l_vehicle_available}, {"inPlay", l_vehicle_in_play}, {"seat", l_vehicle_seat},
+    {"playerVehicleId", l_vehicle_player_vehicle}, {"isAircraft", l_vehicle_is_aircraft},
+    {"cinematicCameraActive", l_vehicle_cinematic}, {"read", l_vehicle_read},
+    {nullptr, nullptr},
+};
+
+// ------------------------------------------------------------------ drivetrain lib (@gta6/drivetrain), API 0.6
+// The g6_drivetrain_api C ABI (sdk/docs/vehicle.md, sdk/docs/drivetrain_abi.md; types: sdk/luau/types/drivetrain.luau).
+// One-shot: every setter refreshes its target once (lapse 250 ms by default), so a mod repeats it every tick or uses
+// the holds of @gta6/game (m.drivetrain(), game.player.drivetrain(), Vehicle:drivetrain()). Setters and send/clear return
+// ok, status ("ok", "invalid argument", "not available on this host", ...). vehicle: 0 / nil = the player's vehicle.
+static const g6_drivetrain_api* drivetrain_of(lua_State* L, const char* fn) {
+    g6_luau_host* h = host_of(L);
+    if (!h->drivetrain) luaL_error(L, "drivetrain.%s: the host has no drivetrain (runtime older than API 0.6)", fn);
+    return h->drivetrain;
+}
+static int32_t opt_vehicle(lua_State* L, int idx) {
+    if (lua_isnoneornil(L, idx)) return G6_DT_PLAYER_VEHICLE;
+    const double v = luaL_checknumber(L, idx);
+    if (!(v >= -2147483648.0 && v <= 2147483647.0)) luaL_argerror(L, idx, "a vehicle handle (0 = the player's vehicle)");
+    return static_cast<int32_t>(v);
+}
+static uint32_t opt_lapse(lua_State* L, int idx) {
+    if (lua_isnoneornil(L, idx)) return 0;
+    const double v = luaL_checknumber(L, idx);
+    if (!(v >= 0 && v <= 4294967295.0)) luaL_argerror(L, idx, "lapse in ms (0 = the default)");
+    return static_cast<uint32_t>(v);
+}
+static g6_dt_targets dt_defaults() {
+    g6_dt_targets t{};
+    t.size = sizeof t;
+    t.clutch = 1.f;
+    t.throttle_min = -1.f;
+    t.throttle_max = 1.f;
+    return t;
+}
+static int dt_push_result(lua_State* L, g6_status st) {
+    lua_pushboolean(L, st == G6_OK);
+    lua_pushstring(L, g6_status_name(st));
+    return 2;
+}
+static int dt_send(lua_State* L, const g6_dt_targets& t, int32_t vehicle, const char* fn) {
+    return dt_push_result(L, drivetrain_of(L, fn)->set_targets(vehicle, &t));
+}
+static const char* hook_name(uint32_t h) {
+    static const char* const names[] = { "off", "pending", "installing", "live", "failed", "removed" };
+    return h <= 5 ? names[h] : "unknown";
+}
+static void set_num(lua_State* L, const char* k, double v) { lua_pushnumber(L, v); lua_setfield(L, -2, k); }
+
+static int l_dt_available(lua_State* L) {
+    g6_luau_host* h = host_of(L);
+    bool ok = false;
+    if (h->drivetrain) {
+        g6_dt_status s{};
+        s.size = sizeof s;
+        ok = h->drivetrain->status(&s) == G6_OK && s.available != 0;
+    }
+    lua_pushboolean(L, ok);
+    return 1;
+}
+// read(vehicle?) -> reading table or nil, status
+static int l_dt_read(lua_State* L) {
+    const int32_t vehicle = opt_vehicle(L, 1);
+    g6_dt_reading r{};
+    r.size = sizeof r;
+    const g6_status st = drivetrain_of(L, "read")->read(vehicle, &r);
+    if (st != G6_OK) {
+        lua_pushnil(L);
+        lua_pushstring(L, g6_status_name(st));
+        return 2;
+    }
+    lua_createtable(L, 0, 32);
+    lua_pushboolean(L, r.valid != 0); lua_setfield(L, -2, "valid");
+    set_num(L, "uncertain", r.uncertain);
+    set_num(L, "gear", r.gear);
+    set_num(L, "targetGear", r.target_gear);
+    set_num(L, "gearIndex", r.gear_index);
+    set_num(L, "targetGearIndex", r.target_gear_index);
+    set_num(L, "gearCount", r.gear_count);
+    set_num(L, "reverseIndex", r.reverse_index);
+    set_num(L, "firstForwardIndex", r.first_forward_index);
+    set_num(L, "minGearIndex", r.min_gear_index);
+    set_num(L, "maxGearIndex", r.max_gear_index);
+    set_num(L, "forwardGears", r.forward_gears);
+    const uint32_t n = r.ratio_count < G6_DT_MAX_RATIOS ? r.ratio_count : G6_DT_MAX_RATIOS;
+    lua_createtable(L, static_cast<int>(n), 0);
+    for (uint32_t i = 0; i < n; ++i) {
+        lua_pushnumber(L, r.ratios[i]);
+        lua_rawseti(L, -2, static_cast<int>(i + 1));
+    }
+    lua_setfield(L, -2, "ratios");
+    set_num(L, "finalDrive", r.final_drive);
+    set_num(L, "overallRatio", r.overall_ratio);
+    set_num(L, "engineRadS", r.engine_rad_s);
+    set_num(L, "engineRpm", r.engine_rpm);
+    set_num(L, "redlineRadS", r.redline_rad_s);
+    set_num(L, "idleRadS", r.idle_rad_s);
+    set_num(L, "revLimitRadS", r.rev_limit_rad_s);
+    set_num(L, "clutchMode", r.clutch_mode);
+    set_num(L, "clutchEngagement", r.clutch_engagement);
+    set_num(L, "clutchPosition", r.clutch_position);
+    set_num(L, "clutchTarget", r.clutch_target);
+    set_num(L, "throttle", r.throttle);
+    set_num(L, "shiftTimerS", r.shift_timer_s);
+    lua_pushboolean(L, r.continuous_ratio != 0); lua_setfield(L, -2, "continuousRatio");
+    lua_pushboolean(L, r.shifting != 0); lua_setfield(L, -2, "shifting");
+    set_num(L, "engineCount", r.engine_count);
+    set_num(L, "liveTargets", r.live_targets);
+    lua_pushstring(L, "ok");
+    return 2;
+}
+static int l_dt_status(lua_State* L) {
+    g6_dt_status s{};
+    s.size = sizeof s;
+    if (drivetrain_of(L, "status")->status(&s) != G6_OK) luaL_error(L, "drivetrain.status failed");
+    lua_createtable(L, 0, 18);
+    lua_pushboolean(L, s.available != 0); lua_setfield(L, -2, "available");
+    lua_pushstring(L, hook_name(s.hooks)); lua_setfield(L, -2, "hooks");
+    set_num(L, "liveVehicles", s.live_vehicles);
+    set_num(L, "lostRestores", s.lost_restores);
+    set_num(L, "faults", s.faults);
+    set_num(L, "appliedGear", static_cast<double>(s.applied_gear));
+    set_num(L, "appliedClutch", static_cast<double>(s.applied_clutch));
+    set_num(L, "appliedThrottle", static_cast<double>(s.applied_throttle));
+    set_num(L, "appliedEngine", static_cast<double>(s.applied_engine));
+    set_num(L, "appliedShift", static_cast<double>(s.applied_shift));
+    set_num(L, "upshiftBlocked", static_cast<double>(s.upshift_blocked));
+    set_num(L, "unmatched", static_cast<double>(s.unmatched));
+    set_num(L, "ownerMismatch", static_cast<double>(s.owner_mismatch));
+    set_num(L, "prestepCalls", static_cast<double>(s.prestep_calls));
+    set_num(L, "throttleCalls", static_cast<double>(s.throttle_calls));
+    set_num(L, "clutchCalls", static_cast<double>(s.clutch_calls));
+    set_num(L, "upshiftCalls", static_cast<double>(s.upshift_calls));
+    s.reason[sizeof s.reason - 1] = 0;
+    lua_pushstring(L, s.reason); lua_setfield(L, -2, "reason");
+    return 1;
+}
+static float field_f(lua_State* L, int idx, const char* key, float dflt) {
+    lua_getfield(L, idx, key);
+    const float v = lua_isnil(L, -1) ? dflt : static_cast<float>(luaL_checknumber(L, -1));
+    lua_pop(L, 1);
+    return v;
+}
+static double field_d(lua_State* L, int idx, const char* key, double dflt) {
+    lua_getfield(L, idx, key);
+    const double v = lua_isnil(L, -1) ? dflt : luaL_checknumber(L, -1);
+    lua_pop(L, 1);
+    return v;
+}
+static uint32_t field_u(lua_State* L, int idx, const char* key) {
+    const double v = field_d(L, idx, key, 0);
+    if (!(v >= 0 && v <= 4294967295.0)) luaL_error(L, "drivetrain: '%s' must be 0..4294967295", key);
+    return static_cast<uint32_t>(v);
+}
+static int32_t field_i(lua_State* L, int idx, const char* key) {
+    const double v = field_d(L, idx, key, 0);
+    if (!(v >= -2147483648.0 && v <= 2147483647.0)) luaL_error(L, "drivetrain: '%s' is out of range", key);
+    return static_cast<int32_t>(v);
+}
+// send({ set, clear, lapseMs, gear, clutch, throttleMode, throttleValue, throttleMin, throttleMax, reverseClamp,
+//        limiterRadS, limiterBandRadS, engineMode, engineRadS, engineMatchGear, engineOffsetRadS, shiftTimeS }, vehicle?)
+static int l_dt_send(lua_State* L) {
+    luaL_checktype(L, 1, LUA_TTABLE);
+    g6_dt_targets t = dt_defaults();
+    t.set = field_u(L, 1, "set");
+    t.clear = field_u(L, 1, "clear");
+    t.lapse_ms = field_u(L, 1, "lapseMs");
+    t.gear = field_i(L, 1, "gear");
+    t.clutch = field_f(L, 1, "clutch", 1.f);
+    t.throttle_mode = field_u(L, 1, "throttleMode");
+    t.throttle_value = field_f(L, 1, "throttleValue", 0.f);
+    t.throttle_min = field_f(L, 1, "throttleMin", -1.f);
+    t.throttle_max = field_f(L, 1, "throttleMax", 1.f);
+    t.reverse_clamp = field_u(L, 1, "reverseClamp");
+    t.limiter_rad_s = field_f(L, 1, "limiterRadS", 0.f);
+    t.limiter_band_rad_s = field_f(L, 1, "limiterBandRadS", 0.f);
+    t.engine_mode = field_u(L, 1, "engineMode");
+    t.engine_rad_s = field_f(L, 1, "engineRadS", 0.f);
+    t.engine_match_gear = field_i(L, 1, "engineMatchGear");
+    t.engine_offset_rad_s = field_f(L, 1, "engineOffsetRadS", 0.f);
+    t.shift_time_s = field_f(L, 1, "shiftTimeS", 0.f);
+    return dt_send(L, t, opt_vehicle(L, 2), "send");
+}
+static int l_dt_clear(lua_State* L) {
+    return dt_push_result(L, drivetrain_of(L, "clear")->clear(opt_vehicle(L, 1)));
+}
+// setGear(gear, lapseMs?, vehicle?)
+static int l_dt_set_gear(lua_State* L) {
+    g6_dt_targets t = dt_defaults();
+    t.set = G6_DT_GEAR;
+    const double g = luaL_checknumber(L, 1);
+    t.gear = g >= -16 && g <= 16 ? static_cast<int32_t>(g) : 0;
+    t.lapse_ms = opt_lapse(L, 2);
+    return dt_send(L, t, opt_vehicle(L, 3), "setGear");
+}
+static int l_dt_set_clutch(lua_State* L) {
+    g6_dt_targets t = dt_defaults();
+    t.set = G6_DT_CLUTCH;
+    t.clutch = static_cast<float>(luaL_checknumber(L, 1));
+    t.lapse_ms = opt_lapse(L, 2);
+    return dt_send(L, t, opt_vehicle(L, 3), "setClutch");
+}
+static int l_dt_set_throttle(lua_State* L) {
+    g6_dt_targets t = dt_defaults();
+    t.set = G6_DT_THROTTLE;
+    t.throttle_mode = G6_DT_THROTTLE_ABSOLUTE;
+    t.throttle_value = static_cast<float>(luaL_checknumber(L, 1));
+    t.lapse_ms = opt_lapse(L, 2);
+    return dt_send(L, t, opt_vehicle(L, 3), "setThrottle");
+}
+// scaleThrottle(scale, lo?, hi?, lapseMs?, vehicle?)
+static int l_dt_scale_throttle(lua_State* L) {
+    g6_dt_targets t = dt_defaults();
+    t.set = G6_DT_THROTTLE;
+    t.throttle_mode = G6_DT_THROTTLE_SCALE;
+    t.throttle_value = static_cast<float>(luaL_checknumber(L, 1));
+    t.throttle_min = static_cast<float>(luaL_optnumber(L, 2, -1.0));
+    t.throttle_max = static_cast<float>(luaL_optnumber(L, 3, 1.0));
+    t.lapse_ms = opt_lapse(L, 4);
+    return dt_send(L, t, opt_vehicle(L, 5), "scaleThrottle");
+}
+static int limiter(lua_State* L, double div, const char* fn) {
+    g6_dt_targets t = dt_defaults();
+    t.set = G6_DT_LIMITER;
+    t.limiter_rad_s = static_cast<float>(luaL_checknumber(L, 1) / div);
+    t.limiter_band_rad_s = static_cast<float>(luaL_optnumber(L, 2, 0.0) / div);
+    t.lapse_ms = opt_lapse(L, 3);
+    return dt_send(L, t, opt_vehicle(L, 4), fn);
+}
+static int l_dt_set_limiter(lua_State* L) { return limiter(L, 1.0, "setLimiter"); }
+static int l_dt_set_limiter_rpm(lua_State* L) { return limiter(L, 9.549296, "setLimiterRpm"); }
+// clampReverse(mode "forward" | "all" | "off", lapseMs?, vehicle?)
+static int l_dt_clamp_reverse(lua_State* L) {
+    g6_dt_targets t = dt_defaults();
+    t.set = G6_DT_REVERSE_CLAMP;
+    const char* m = luaL_optstring(L, 1, "forward");
+    if (!std::strcmp(m, "forward")) t.reverse_clamp = G6_DT_REVCLAMP_FORWARD_GEARS;
+    else if (!std::strcmp(m, "all")) t.reverse_clamp = G6_DT_REVCLAMP_ALL_GEARS;
+    else if (!std::strcmp(m, "off")) t.reverse_clamp = G6_DT_REVCLAMP_OFF;
+    else luaL_argerror(L, 1, "\"forward\", \"all\" or \"off\"");
+    t.lapse_ms = opt_lapse(L, 2);
+    return dt_send(L, t, opt_vehicle(L, 3), "clampReverse");
+}
+static int engine(lua_State* L, double div, const char* fn) {
+    g6_dt_targets t = dt_defaults();
+    t.set = G6_DT_ENGINE;
+    t.engine_mode = G6_DT_ENGINE_ABSOLUTE;
+    t.engine_rad_s = static_cast<float>(luaL_checknumber(L, 1) / div);
+    t.lapse_ms = opt_lapse(L, 2);
+    return dt_send(L, t, opt_vehicle(L, 3), fn);
+}
+static int l_dt_set_engine(lua_State* L) { return engine(L, 1.0, "setEngine"); }
+static int l_dt_set_engine_rpm(lua_State* L) { return engine(L, 9.549296, "setEngineRpm"); }
+// matchGear(gear, offsetRadS?, lapseMs?, vehicle?)
+static int l_dt_match_gear(lua_State* L) {
+    g6_dt_targets t = dt_defaults();
+    t.set = G6_DT_ENGINE;
+    t.engine_mode = G6_DT_ENGINE_MATCH_GEAR;
+    const double g = luaL_checknumber(L, 1);
+    t.engine_match_gear = g >= -16 && g <= 16 ? static_cast<int32_t>(g) : 0;
+    t.engine_offset_rad_s = static_cast<float>(luaL_optnumber(L, 2, 0.0));
+    t.lapse_ms = opt_lapse(L, 3);
+    return dt_send(L, t, opt_vehicle(L, 4), "matchGear");
+}
+static int l_dt_set_shift_time(lua_State* L) {
+    g6_dt_targets t = dt_defaults();
+    t.set = G6_DT_SHIFT_TIME;
+    t.shift_time_s = static_cast<float>(luaL_checknumber(L, 1));
+    t.lapse_ms = opt_lapse(L, 2);
+    return dt_send(L, t, opt_vehicle(L, 3), "setShiftTime");
+}
+static uint32_t kind_bit(lua_State* L, const char* k) {
+    static const struct { const char* name; uint32_t bit; } kinds[] = {
+        { "gear", G6_DT_GEAR }, { "clutch", G6_DT_CLUTCH }, { "throttle", G6_DT_THROTTLE }, { "limiter", G6_DT_LIMITER },
+        { "reverseClamp", G6_DT_REVERSE_CLAMP }, { "engine", G6_DT_ENGINE }, { "shiftTime", G6_DT_SHIFT_TIME },
+    };
+    for (const auto& x : kinds)
+        if (!std::strcmp(x.name, k)) return x.bit;
+    luaL_error(L, "drivetrain: unknown target '%s' (gear, clutch, throttle, limiter, reverseClamp, engine, shiftTime)", k);
+    return 0;
+}
+// release({ "gear", "clutch" }?, vehicle?): drop those targets now; nil = every target
+static int l_dt_release(lua_State* L) {
+    const int32_t vehicle = opt_vehicle(L, 2);
+    if (lua_isnoneornil(L, 1)) return dt_push_result(L, drivetrain_of(L, "release")->clear(vehicle));
+    luaL_checktype(L, 1, LUA_TTABLE);
+    g6_dt_targets t = dt_defaults();
+    for (int i = 1;; ++i) {
+        lua_rawgeti(L, 1, i);
+        if (lua_isnil(L, -1)) { lua_pop(L, 1); break; }
+        t.clear |= kind_bit(L, luaL_checkstring(L, -1));
+        lua_pop(L, 1);
+    }
+    return dt_send(L, t, vehicle, "release");
+}
+static int l_dt_bit(lua_State* L) {
+    lua_pushnumber(L, kind_bit(L, luaL_checkstring(L, 1)));
+    return 1;
+}
+
+static const luaL_Reg kDrivetrainLib[] = {
+    {"available", l_dt_available}, {"read", l_dt_read}, {"status", l_dt_status}, {"send", l_dt_send},
+    {"clear", l_dt_clear}, {"release", l_dt_release}, {"bit", l_dt_bit},
+    {"setGear", l_dt_set_gear}, {"setClutch", l_dt_set_clutch}, {"setThrottle", l_dt_set_throttle},
+    {"scaleThrottle", l_dt_scale_throttle}, {"setLimiter", l_dt_set_limiter}, {"setLimiterRpm", l_dt_set_limiter_rpm},
+    {"clampReverse", l_dt_clamp_reverse}, {"setEngine", l_dt_set_engine}, {"setEngineRpm", l_dt_set_engine_rpm},
+    {"matchGear", l_dt_match_gear}, {"setShiftTime", l_dt_set_shift_time},
+    {nullptr, nullptr},
+};
+static void push_drivetrain_lib(lua_State* L) {
+    lua_newtable(L);
+    for (const luaL_Reg* f = kDrivetrainLib; f->name; ++f) {
+        lua_pushcfunction(L, f->func, f->name);
+        lua_setfield(L, -2, f->name);
+    }
+    set_num(L, "REVERSE", -1);
+    set_num(L, "RAD_TO_RPM", 9.549296);
+    lua_setreadonly(L, -1, true);
+}
+
+// ------------------------------------------------------------------ draw lib (@gta6/draw)
+// The g6_draw_api C ABI (gta6mod.h "Draw layer", API 0.7; docs: sdk/docs/draw_python_luau.md; types:
+// sdk/luau/types/draw.luau). Boxes, text and images drawn by the game on a 1920 x 1080 canvas, (0,0) top-left; what
+// a script draws lasts one frame. Colours are numbers 0xRRGGBBAA (draw.rgba / draw.hex build them). Drawing calls
+// return true when the game will draw it; draw.status() says why not. No draw layer (runtime older than API 0.7):
+// every call returns false and does nothing, as the C++ helper (gta6mod/draw.hpp). The menu (@gta6/menu) sits on it.
+static int draw_ok(lua_State* L, g6_luau_host* h, g6_status st) {
+    h->draw_last = st;
+    lua_pushboolean(L, st == G6_OK);
+    return 1;
+}
+// The table, or nullptr with the status set: no draw layer, or a ui frame callback (drawing is for scripts).
+static const g6_draw_api* draw_of(g6_luau_host* h) {
+    if (!h->gdraw) { h->draw_last = G6_E_NOT_IMPLEMENTED; return nullptr; }
+    if (h->ui_in_frame) { h->draw_last = G6_E_NOT_ON_SCRIPT_THREAD; return nullptr; }
+    return h->gdraw;
+}
+static float check_float(lua_State* L, int idx) { return static_cast<float>(luaL_checknumber(L, idx)); }
+static uint32_t check_color(lua_State* L, int idx) {
+    const double v = luaL_checknumber(L, idx);
+    if (!(v >= 0 && v <= 4294967295.0) || v != std::floor(v)) luaL_argerror(L, idx, "a colour 0xRRGGBBAA (draw.rgba builds one)");
+    return static_cast<uint32_t>(v);
+}
+static uint32_t opt_color(lua_State* L, int idx, uint32_t def) { return lua_isnoneornil(L, idx) ? def : check_color(L, idx); }
+
+// style table { size = 32, font = "Segoe UI", bold, italic, shadow, align = "left" | "center" | "right", weight } -> C
+static g6_draw_text_style check_style(lua_State* L, int idx) {
+    g6_draw_text_style s{};
+    s.size = sizeof s;
+    s.height = 32.0f;
+    if (lua_isnoneornil(L, idx)) { s.weight = 400; return s; }
+    luaL_checktype(L, idx, LUA_TTABLE);
+    bool bold = false;
+    lua_getfield(L, idx, "size");
+    if (!lua_isnil(L, -1)) s.height = static_cast<float>(luaL_checknumber(L, -1));
+    lua_pop(L, 1);
+    lua_getfield(L, idx, "font");
+    if (!lua_isnil(L, -1)) {
+        // A real string only: the table keeps it alive after the pop (a number would be converted on the stack only).
+        if (lua_type(L, -1) != LUA_TSTRING) luaL_error(L, "draw: style.font is a font family name (a string)");
+        s.font = lua_tostring(L, -1);
+    }
+    lua_pop(L, 1);
+    lua_getfield(L, idx, "bold"); bold = lua_toboolean(L, -1) != 0; lua_pop(L, 1);
+    lua_getfield(L, idx, "italic"); if (lua_toboolean(L, -1)) s.flags |= G6_DRAW_TEXT_ITALIC; lua_pop(L, 1);
+    lua_getfield(L, idx, "shadow"); if (lua_toboolean(L, -1)) s.flags |= G6_DRAW_TEXT_SHADOW; lua_pop(L, 1);
+    lua_getfield(L, idx, "align");
+    if (!lua_isnil(L, -1)) {
+        const char* a = luaL_checkstring(L, -1);
+        if (!std::strcmp(a, "center")) s.flags |= G6_DRAW_TEXT_CENTER;
+        else if (!std::strcmp(a, "right")) s.flags |= G6_DRAW_TEXT_RIGHT;
+        else if (std::strcmp(a, "left") != 0) luaL_error(L, "draw: style.align is \"left\", \"center\" or \"right\", not \"%s\"", a);
+    }
+    lua_pop(L, 1);
+    lua_getfield(L, idx, "weight");
+    const double weight = lua_isnil(L, -1) ? 0.0 : luaL_checknumber(L, -1);
+    lua_pop(L, 1);
+    s.weight = weight > 0 ? static_cast<uint32_t>(weight) : (bold ? 700u : 400u);
+    return s;
+}
+
+static int l_gdraw_available(lua_State* L) {
+    const g6_draw_api* d = host_of(L)->gdraw;
+    lua_pushboolean(L, d && d->caps() != 0);
+    return 1;
+}
+static int l_gdraw_status(lua_State* L) {
+    const g6_status st = host_of(L)->draw_last;
+    switch (st) {
+    case G6_OK: lua_pushstring(L, "ok"); break;
+    case G6_E_INVALID_ARG: lua_pushstring(L, "invalid argument"); break;
+    case G6_E_NOT_ON_SCRIPT_THREAD: lua_pushstring(L, "not on the script thread"); break;
+    case G6_E_ONLINE_SESSION: lua_pushstring(L, "online session (refused)"); break;
+    case G6_E_NOT_IMPLEMENTED: lua_pushstring(L, "not available on this host"); break;
+    default: lua_pushstring(L, "internal error (the frame's draw budget is used up, or the game refused)"); break;
+    }
+    return 1;
+}
+static int l_gdraw_rect(lua_State* L) {
+    g6_luau_host* h = host_of(L);
+    const float x = check_float(L, 1), y = check_float(L, 2), w = check_float(L, 3), hh = check_float(L, 4);
+    const uint32_t c = check_color(L, 5);
+    const g6_draw_api* d = draw_of(h);
+    if (!d) return draw_ok(L, h, h->draw_last);
+    return draw_ok(L, h, d->rect(x, y, w, hh, c));
+}
+// outline(x, y, w, h, thickness, color): four rects, as Draw::outline
+static int l_gdraw_outline(lua_State* L) {
+    g6_luau_host* h = host_of(L);
+    const float x = check_float(L, 1), y = check_float(L, 2), w = check_float(L, 3), hh = check_float(L, 4);
+    const float t = check_float(L, 5);
+    const uint32_t c = check_color(L, 6);
+    const g6_draw_api* d = draw_of(h);
+    if (!d) return draw_ok(L, h, h->draw_last);
+    if (!(w > 0.0f) || !(hh > 0.0f) || !(t > 0.0f)) return draw_ok(L, h, G6_E_INVALID_ARG);
+    if (t * 2.0f >= w || t * 2.0f >= hh) return draw_ok(L, h, d->rect(x, y, w, hh, c));   // half the box or more: filled
+    const g6_status s1 = d->rect(x, y, w, t, c), s2 = d->rect(x, y + hh - t, w, t, c);
+    const g6_status s3 = d->rect(x, y + t, t, hh - 2 * t, c), s4 = d->rect(x + w - t, y + t, t, hh - 2 * t, c);
+    return draw_ok(L, h, s1 != G6_OK ? s1 : s2 != G6_OK ? s2 : s3 != G6_OK ? s3 : s4);
+}
+// text(text, x, y, color = white, style?)
+static int l_gdraw_text(lua_State* L) {
+    g6_luau_host* h = host_of(L);
+    size_t n = 0;
+    const char* s = luaL_checklstring(L, 1, &n);
+    const float x = check_float(L, 2), y = check_float(L, 3);
+    const uint32_t c = opt_color(L, 4, 0xFFFFFFFFu);
+    const g6_draw_text_style st = check_style(L, 5);
+    const g6_draw_api* d = draw_of(h);
+    if (!d) return draw_ok(L, h, h->draw_last);
+    if (std::strlen(s) != n) return draw_ok(L, h, G6_E_INVALID_ARG);   // an embedded NUL
+    return draw_ok(L, h, d->text(s, x, y, c, &st));
+}
+// textSize(text, style?) -> (w, h); (0, 0) when it cannot be measured
+static int l_gdraw_text_size(lua_State* L) {
+    g6_luau_host* h = host_of(L);
+    size_t n = 0;
+    const char* s = luaL_checklstring(L, 1, &n);
+    const g6_draw_text_style st = check_style(L, 2);
+    float w = 0.f, hh = 0.f;
+    if (!h->gdraw) h->draw_last = G6_E_NOT_IMPLEMENTED;
+    else if (std::strlen(s) != n) h->draw_last = G6_E_INVALID_ARG;
+    else h->draw_last = h->gdraw->text_size(s, &st, &w, &hh);
+    lua_pushnumber(L, h->draw_last == G6_OK ? w : 0.0);
+    lua_pushnumber(L, h->draw_last == G6_OK ? hh : 0.0);
+    return 2;
+}
+// createImage(w, h, pixels: string | buffer, stride = w * 4) -> id | nil   (R, G, B, A bytes, rows top to bottom)
+static int l_gdraw_create_image(lua_State* L) {
+    g6_luau_host* h = host_of(L);
+    const double wd = luaL_checknumber(L, 1), hd = luaL_checknumber(L, 2);
+    const void* px = nullptr;
+    size_t len = 0;
+    if (lua_isbuffer(L, 3)) px = lua_tobuffer(L, 3, &len);
+    else px = luaL_checklstring(L, 3, &len);
+    const double sd = luaL_optnumber(L, 4, 0.0);
+    const g6_draw_api* d = draw_of(h);
+    if (!d) { lua_pushnil(L); return 1; }
+    if (!(wd >= 1 && wd <= 4096 && hd >= 1 && hd <= 4096 && sd >= 0 && sd <= 4096.0 * 4)) {
+        h->draw_last = G6_E_INVALID_ARG;
+        lua_pushnil(L);
+        return 1;
+    }
+    const uint32_t w = static_cast<uint32_t>(wd), hh = static_cast<uint32_t>(hd), stride = static_cast<uint32_t>(sd);
+    const size_t row = stride ? stride : static_cast<size_t>(w) * 4;
+    if ((stride && stride < w * 4) || len < row * (hh - 1) + static_cast<size_t>(w) * 4) {   // never read past the pixels
+        h->draw_last = G6_E_INVALID_ARG;
+        lua_pushnil(L);
+        return 1;
+    }
+    g6_draw_image id = 0;
+    h->draw_last = d->image_create(w, hh, px, stride, &id);
+    if (h->draw_last == G6_OK) lua_pushnumber(L, id);
+    else lua_pushnil(L);
+    return 1;
+}
+static g6_draw_image check_image(lua_State* L, int idx) {
+    const double v = luaL_checknumber(L, idx);
+    if (!(v >= 1 && v <= 4294967295.0)) luaL_argerror(L, idx, "not an image id (draw.createImage returns one)");
+    return static_cast<g6_draw_image>(v);
+}
+// image(id, x, y, w, h, tint = white)
+static int l_gdraw_image(lua_State* L) {
+    g6_luau_host* h = host_of(L);
+    const g6_draw_image id = check_image(L, 1);
+    const float x = check_float(L, 2), y = check_float(L, 3), w = check_float(L, 4), hh = check_float(L, 5);
+    const uint32_t tint = opt_color(L, 6, 0xFFFFFFFFu);
+    const g6_draw_api* d = draw_of(h);
+    if (!d) return draw_ok(L, h, h->draw_last);
+    return draw_ok(L, h, d->image(id, x, y, w, hh, tint));
+}
+static float opt_float_field(lua_State* L, int idx, const char* key, float def) {
+    if (lua_isnoneornil(L, idx)) return def;
+    lua_getfield(L, idx, key);
+    const float v = lua_isnil(L, -1) ? def : static_cast<float>(luaL_checknumber(L, -1));
+    lua_pop(L, 1);
+    return v;
+}
+// imageEx(id, x, y, w, h, { rotation = 0, tint = white, u0 = 0, v0 = 0, u1 = 1, v1 = 1 }?)
+static int l_gdraw_image_ex(lua_State* L) {
+    g6_luau_host* h = host_of(L);
+    g6_draw_sprite s{};
+    s.size = sizeof s;
+    const g6_draw_image id = check_image(L, 1);
+    s.x = check_float(L, 2); s.y = check_float(L, 3); s.w = check_float(L, 4); s.h = check_float(L, 5);
+    if (!lua_isnoneornil(L, 6)) luaL_checktype(L, 6, LUA_TTABLE);
+    s.rotation_deg = opt_float_field(L, 6, "rotation", 0.f);
+    s.u0 = opt_float_field(L, 6, "u0", 0.f); s.v0 = opt_float_field(L, 6, "v0", 0.f);
+    s.u1 = opt_float_field(L, 6, "u1", 1.f); s.v1 = opt_float_field(L, 6, "v1", 1.f);
+    s.tint = 0xFFFFFFFFu;
+    if (!lua_isnoneornil(L, 6)) {
+        lua_getfield(L, 6, "tint");
+        if (!lua_isnil(L, -1)) s.tint = check_color(L, -1);
+        lua_pop(L, 1);
+    }
+    const g6_draw_api* d = draw_of(h);
+    if (!d) return draw_ok(L, h, h->draw_last);
+    return draw_ok(L, h, d->image_ex(id, &s));
+}
+static int l_gdraw_destroy_image(lua_State* L) {
+    g6_luau_host* h = host_of(L);
+    const g6_draw_image id = check_image(L, 1);
+    if (!h->gdraw) return draw_ok(L, h, G6_E_NOT_IMPLEMENTED);
+    return draw_ok(L, h, h->gdraw->image_destroy(id));
+}
+// layer(n): 0..11 (SET_SCRIPT_GFX_DRAW_ORDER values), -1 = the game's order
+static int l_gdraw_layer(lua_State* L) {
+    g6_luau_host* h = host_of(L);
+    const int n = luaL_checkinteger(L, 1);
+    const g6_draw_api* d = draw_of(h);
+    if (!d) return draw_ok(L, h, h->draw_last);
+    return draw_ok(L, h, d->set_layer(n));
+}
+// screen() -> { width, height, pixelWidth, pixelHeight, itemsLeft, frame }
+static int l_gdraw_screen(lua_State* L) {
+    g6_luau_host* h = host_of(L);
+    g6_draw_screen s{};
+    s.size = sizeof s;
+    s.canvas_w = G6_DRAW_CANVAS_W;
+    s.canvas_h = G6_DRAW_CANVAS_H;
+    s.pixel_w = 1920;
+    s.pixel_h = 1080;
+    if (h->gdraw && h->gdraw->screen(&s) != G6_OK) { s.canvas_w = G6_DRAW_CANVAS_W; s.canvas_h = G6_DRAW_CANVAS_H; }
+    lua_createtable(L, 0, 6);
+    lua_pushnumber(L, s.canvas_w); lua_setfield(L, -2, "width");
+    lua_pushnumber(L, s.canvas_h); lua_setfield(L, -2, "height");
+    lua_pushnumber(L, s.pixel_w); lua_setfield(L, -2, "pixelWidth");
+    lua_pushnumber(L, s.pixel_h); lua_setfield(L, -2, "pixelHeight");
+    lua_pushnumber(L, s.items_left); lua_setfield(L, -2, "itemsLeft");
+    lua_pushnumber(L, static_cast<double>(s.frame)); lua_setfield(L, -2, "frame");
+    return 1;
+}
+static uint32_t check_channel(lua_State* L, int idx) {
+    const double v = luaL_checknumber(L, idx);
+    if (!(v >= 0 && v <= 255) || v != std::floor(v)) luaL_argerror(L, idx, "a channel 0..255");
+    return static_cast<uint32_t>(v);
+}
+// rgba(r, g, b, a = 255) -> 0xRRGGBBAA
+static int l_gdraw_rgba(lua_State* L) {
+    const uint32_t a = lua_isnoneornil(L, 4) ? 255u : check_channel(L, 4);
+    lua_pushnumber(L, G6_RGBA(check_channel(L, 1), check_channel(L, 2), check_channel(L, 3), a));
+    return 1;
+}
+// hex(0xRRGGBB, alpha = 255) -> 0xRRGGBBAA
+static int l_gdraw_hex(lua_State* L) {
+    const double v = luaL_checknumber(L, 1);
+    if (!(v >= 0 && v <= 16777215.0) || v != std::floor(v)) luaL_argerror(L, 1, "0xRRGGBB");
+    const uint32_t a = lua_isnoneornil(L, 2) ? 255u : check_channel(L, 2);
+    lua_pushnumber(L, (static_cast<uint32_t>(v) << 8) | a);
+    return 1;
+}
+// withAlpha(color, alpha) -> the colour with that opacity
+static int l_gdraw_with_alpha(lua_State* L) {
+    const uint32_t c = check_color(L, 1);
+    lua_pushnumber(L, (c & 0xFFFFFF00u) | check_channel(L, 2));
+    return 1;
+}
+
+static const luaL_Reg kDrawLib[] = {
+    {"available", l_gdraw_available}, {"status", l_gdraw_status}, {"rect", l_gdraw_rect}, {"outline", l_gdraw_outline},
+    {"text", l_gdraw_text}, {"textSize", l_gdraw_text_size}, {"createImage", l_gdraw_create_image},
+    {"image", l_gdraw_image}, {"imageEx", l_gdraw_image_ex}, {"destroyImage", l_gdraw_destroy_image},
+    {"layer", l_gdraw_layer}, {"screen", l_gdraw_screen}, {"rgba", l_gdraw_rgba}, {"hex", l_gdraw_hex},
+    {"withAlpha", l_gdraw_with_alpha},
+    {nullptr, nullptr},
+};
+// Named colours, as gta6mod/draw.hpp.
+static const struct { const char* name; uint32_t rgba; } kDrawColors[] = {
+    {"white", G6_RGBA(255, 255, 255, 255)}, {"black", G6_RGBA(0, 0, 0, 255)}, {"red", G6_RGBA(224, 50, 50, 255)},
+    {"green", G6_RGBA(80, 200, 90, 255)}, {"blue", G6_RGBA(70, 130, 230, 255)}, {"yellow", G6_RGBA(240, 200, 80, 255)},
+    {"grey", G6_RGBA(150, 150, 150, 255)}, {"transparent", G6_RGBA(0, 0, 0, 0)},
 };
 
 // ------------------------------------------------------------------ require
@@ -923,6 +2073,30 @@ static int l_require(lua_State* L) {
         push_lib(L, fns);
     } else if (name == "@gta6/ui") {
         push_lib(L, kUiLib);
+        lua_setreadonly(L, -1, false);
+        push_lib(L, kUiDrawLib);                 // ui.draw
+        lua_setreadonly(L, -1, false);
+        lua_pushnumber(L, static_cast<double>(G6_UI_RGBA(255, 255, 255, 255)));
+        lua_setfield(L, -2, "WHITE");
+        lua_pushnumber(L, static_cast<double>(G6_UI_RGBA(0, 0, 0, 255)));
+        lua_setfield(L, -2, "BLACK");
+        lua_setreadonly(L, -1, true);
+        lua_setfield(L, -2, "draw");
+        lua_setreadonly(L, -1, true);
+    } else if (name == "@gta6/input") {
+        push_lib(L, kInputLib);
+    } else if (name == "@gta6/vehicle") {
+        push_lib(L, kVehicleLib);
+    } else if (name == "@gta6/drivetrain") {
+        push_drivetrain_lib(L);
+    } else if (name == "@gta6/draw") {
+        push_lib(L, kDrawLib);
+        lua_setreadonly(L, -1, false);
+        for (const auto& c : kDrawColors) {
+            lua_pushnumber(L, c.rgba);
+            lua_setfield(L, -2, c.name);
+        }
+        lua_setreadonly(L, -1, true);
     } else if (name == "@gta6/script") {
         static const luaL_Reg fns[] = {{"register", l_script_register}, {"wait", l_script_wait}, {"now", l_script_now}, {"log", l_script_log}, {"cancel", l_script_cancel}, {"onStop", l_script_on_stop}, {nullptr, nullptr}};
         push_lib(L, fns);
@@ -953,6 +2127,11 @@ extern "C" g6_luau_host* g6_luau_create(const g6_host_api* api, const g6_luau_co
     h->mods_dir = cfg->mods_dir ? cfg->mods_dir : "mods";
     h->allow_unverified = cfg->allow_unverified != 0;
     h->ui = g6_ui_get(api);
+    h->draw = g6_ui_draw_get(h->ui);
+    h->input = g6_input_get(api);
+    h->vehicle = g6_vehicle_state_get(api);
+    h->drivetrain = g6_drivetrain_get(api);
+    h->gdraw = g6_draw_get(api);
 
     h->L = luaL_newstate();
     luaL_openlibs(h->L);

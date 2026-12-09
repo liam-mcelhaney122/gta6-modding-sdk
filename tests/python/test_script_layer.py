@@ -358,7 +358,7 @@ class TestMod(unittest.TestCase):
 
 
 class TestExampleMods(unittest.TestCase):
-    """The five examples, with the scenarios from their docstrings (same as the Luau runner checks)."""
+    """The example mods, with the scenarios from their docstrings (same as the Luau runner checks)."""
 
     def run_mod(self, name, ms, **events):
         rt, sched = fresh()
@@ -429,6 +429,20 @@ class TestExampleMods(unittest.TestCase):
         self.assertEqual(mock.world.time_scale, 1.0)
         ns["m"].stop()
         self.assertEqual(len(mock.logs), len(logs))  # already 1.0: stop logs nothing
+
+    def test_objective_overlay(self):
+        mock, logs, _ = self.run_mod("objective_overlay", 2000, press=["INPUT_CONTEXT@496"])
+        self.assertEqual([line for line in logs if " objective_overlay: " in line], [
+            "[INFO] objective_overlay: objective set",
+            "[INFO] objective_overlay: objective displayed",
+            "[INFO] objective_overlay: objective gone",
+        ])
+        self.assertEqual([line for line in logs if " mock: " in line], [  # the Luau runner checks the same lines
+            "[INFO] mock: objective shown: Reach the marker (1000 ms)",
+            "[INFO] mock: draw rect 0.500 0.080 0.320 0.050 heading 0.0 rgba 0 0 0 160 p0 -1",
+            "[INFO] mock: objective cleared",
+        ])
+        self.assertEqual(mock.world.objectives_shown, [(496, "Reach the marker", 1000)])
 
     def test_time_control_stop_resets(self):
         mock, logs, ns = self.run_mod("time_control", 600, press=["INPUT_MULTIPLAYER_INFO@96"])

@@ -54,6 +54,11 @@ function ui.onFrame(name: string, fn: (frame: Frame) -> (), opts: FrameOptions?)
 	error("type stub")
 end
 
+-- ui.onFrame(name, fn, { always = true }): a HUD, drawn while the menu is hidden too (it gets no input).
+function ui.hud(name: string, fn: (frame: Frame) -> ()): boolean
+	error("type stub")
+end
+
 -- Unregisters the frame `name`. True if it was registered.
 function ui.remove(name: string): boolean
 	error("type stub")
@@ -202,5 +207,134 @@ end
 function ui.clearObjective(): ()
 	error("type stub")
 end
+
+-- _UILOG_IS_CACHED_OBJECTIVE_DISPLAYED (medium, findings/phase5/38 §3.1): true while the objective manager's display
+-- flag is set and its cached text is not empty. PRINT sets the flag and the display time, a per-frame tick counts
+-- the time down and clears the flag at zero, CLEAR empties the text and clears the flag; so it turns false when the
+-- time given to ui.objective runs out. Whether the text is drawn while it is true is not established (G-087). A
+-- native: call from a script, not a frame. Unverified live.
+function ui.objectiveDisplayed(): boolean
+	error("type stub")
+end
+
+-- ui.draw: HUD drawing over g6_ui_draw_api (sdk/docs/ui_draw.md). Pixels of the back buffer (frame.width x
+-- frame.height), origin top-left, y down. Angles in radians: 0 points right, a growing angle turns clockwise on screen
+-- (pi/2 points down). Colors: draw.rgba(r, g, b [, a]) (bytes) or { r, g, b [, a] } floats 0..1. Each frame function
+-- starts on the "background" layer (under the menu windows). Calls work only inside ui.onFrame / ui.hud (elsewhere
+-- they return false, logged once); bad numbers (NaN, out of range) raise. Each returns true when drawn.
+export type DrawColor = number | { number }
+export type Point = { number } -- { x, y }
+export type Viewport = {
+	width: number,
+	height: number,
+	dpiScale: number, -- the game window's DPI / 96
+	fontSize: number, -- the overlay font's size in pixels (text size 0)
+	frame: number,
+}
+export type LineOptions = { thickness: number?, segments: number? }
+export type PolylineOptions = { thickness: number?, closed: boolean? }
+export type RectOptions = { rounding: number?, thickness: number? }
+export type TextOptions = {
+	color: DrawColor?, -- default white
+	size: number?, -- pixels; 0 (default) = the font size
+	align: string?, -- "left" (default) | "center" | "right"
+	valign: string?, -- "top" (default) | "middle" | "bottom"
+}
+
+local draw = {}
+draw.WHITE = 0xFFFFFFFF
+draw.BLACK = 0xFF000000
+
+-- True when the host can draw (a runtime of UI ABI 1.1 with the overlay).
+function draw.available(): boolean
+	error("type stub")
+end
+
+-- A packed color from bytes 0..255 (a defaults to 255).
+function draw.rgba(r: number, g: number, b: number, a: number?): number
+	error("type stub")
+end
+
+-- The drawing space as of the last frame, or nil before the first one. Anywhere.
+function draw.viewport(): Viewport?
+	error("type stub")
+end
+
+-- (width, height) of text at size (0 = font size); lines split at "
+". (0, 0) before the first frame. Anywhere.
+function draw.textSize(text: string, size: number?): (number, number)
+	error("type stub")
+end
+
+-- "background" or "foreground" (over the menu windows).
+function draw.setLayer(layer: string): boolean
+	error("type stub")
+end
+
+-- Clip what follows to the rectangle (intersected with the current clip); pop it in the same frame function.
+function draw.pushClipRect(x0: number, y0: number, x1: number, y1: number): boolean
+	error("type stub")
+end
+
+function draw.popClipRect(): boolean
+	error("type stub")
+end
+
+function draw.line(x0: number, y0: number, x1: number, y1: number, color: DrawColor, thickness: number?): boolean
+	error("type stub")
+end
+
+-- 2..4096 points; opts.closed joins the last point to the first.
+function draw.polyline(points: { Point }, color: DrawColor, opts: PolylineOptions?): boolean
+	error("type stub")
+end
+
+-- 3..4096 points of a CONVEX polygon (split concave shapes into convex parts).
+function draw.convexPolyFilled(points: { Point }, color: DrawColor): boolean
+	error("type stub")
+end
+
+-- segments 0 (default) = automatic, else 3..512.
+function draw.circle(cx: number, cy: number, radius: number, color: DrawColor, opts: LineOptions?): boolean
+	error("type stub")
+end
+
+function draw.circleFilled(cx: number, cy: number, radius: number, color: DrawColor, opts: { segments: number? }?): boolean
+	error("type stub")
+end
+
+-- The circle line from a0 to a1 (clockwise when a1 > a0; at most a full turn).
+function draw.arc(cx: number, cy: number, radius: number, a0: number, a1: number, color: DrawColor, opts: LineOptions?): boolean
+	error("type stub")
+end
+
+-- The filled ring sector between rInner (0 = a pie slice) and rOuter, from a0 to a1.
+function draw.ringFilled(
+	cx: number,
+	cy: number,
+	rInner: number,
+	rOuter: number,
+	a0: number,
+	a1: number,
+	color: DrawColor,
+	opts: { segments: number? }?
+): boolean
+	error("type stub")
+end
+
+function draw.rect(x0: number, y0: number, x1: number, y1: number, color: DrawColor, opts: RectOptions?): boolean
+	error("type stub")
+end
+
+function draw.rectFilled(x0: number, y0: number, x1: number, y1: number, color: DrawColor, opts: { rounding: number? }?): boolean
+	error("type stub")
+end
+
+-- text with its anchor at (x, y); align/valign say which point of the text block that is (each line aligned on its own).
+function draw.text(x: number, y: number, text: string, opts: TextOptions?): boolean
+	error("type stub")
+end
+
+ui.draw = draw
 
 return ui

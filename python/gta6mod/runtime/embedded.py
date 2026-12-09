@@ -14,6 +14,12 @@ functions call the runtime's ``g6_host_api`` table directly: no ctypes on the na
     build_info() -> (status, version, platform, sha256_hex, known, verified)
     ui_proc(name) -> int                                 address of a g6_ui_* export of the runtime module, or 0
                                                          (EmbeddedUi binds g6_ui_retained_* through it)
+    input_api() -> int                                   address of the runtime's g6_input_api table (API 0.5), or 0
+                                                         (gta6mod.input.CInput binds it)
+    vehicle_state_api() -> int, drivetrain_api() -> int  addresses of the API 0.6 tables, or 0
+                                                         (gta6mod.vehicle.CVehicle binds them)
+    draw_api() -> int                                    address of the runtime's g6_draw_api table (API 0.7), or 0
+                                                         (gta6mod.draw.CDraw binds it)
     on_script_thread() -> bool                           True inside a plugin tick / stop / unload call
     watch(on[, budget_ms])                               arm/disarm the tick-budget watchdog (host.py uses it)
     set_budget_exception(cls)                            exception type the watchdog raises
@@ -55,6 +61,19 @@ class EmbeddedBackend(Backend):
         # gta6mod.ui: the runtime's retained UI (g6_ui_retained_* exports), or None when it has none. Frame
         # functions then run on this (script) thread once per tick; the overlay replays what they recorded.
         self.ui = EmbeddedUi.bind(self.ui_proc, self.log)
+        # gta6mod.input: the runtime's g6_input_api table (API 0.5), or None on an older runtime / _g6.
+        from ..input import CInput
+        addr = g6.input_api() if hasattr(g6, "input_api") else 0
+        self.input = CInput.from_address(int(addr)) if addr else None
+        # gta6mod.vehicle: the API 0.6 vehicle-state and drivetrain tables, or None on an older runtime / _g6.
+        from ..vehicle import CVehicle
+        vs = g6.vehicle_state_api() if hasattr(g6, "vehicle_state_api") else 0
+        dt = g6.drivetrain_api() if hasattr(g6, "drivetrain_api") else 0
+        self.vehicle = CVehicle.from_addresses(int(vs), int(dt)) if vs else None
+        # gta6mod.draw: the runtime's g6_draw_api table (API 0.7), or None on an older runtime / _g6.
+        from ..draw import CDraw
+        addr = g6.draw_api() if hasattr(g6, "draw_api") else 0
+        self.draw = CDraw.from_address(int(addr)) if addr else None
 
     def invoke(self, native_hash: int, slots: list[int], string_slots: int = 0, text_slots: int = 0) -> list[int]:
         if self.ui is not None and self.ui.in_frame:  # same rule as the render-thread hosts (gta6mod.ui)

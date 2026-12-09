@@ -1033,12 +1033,13 @@ Python: `from gta6mod import natives as N`. Luau: `local N = require("@gta6/nati
 
 ### USE_PARTICLE_FX_ASSET
 
-`0xA10DB07FC234DD12` · sig `s>n` · params 1, argc_inferred 1, arg slots 1 · returns `void` · name: nativedb hash match (rdr3) · confidence **high** · status observed · handler RVA `0x3C18490`
+`0xA10DB07FC234DD12` · sig `u>n` · params 1, argc_inferred 1, arg slots 1 · returns `void` · name: nativedb hash match (rdr3) · confidence **high** · status observed · handler RVA `0x3C18490`
 
-- nativedb form: `void USE_PARTICLE_FX_ASSET(const char* fxName)`
-- C: `void G6_GRAPHICS_USE_PARTICLE_FX_ASSET(const g6_host_api* api, const char* fxName)`
-- Python: `N.GRAPHICS.USE_PARTICLE_FX_ASSET(fxName: str | None) -> None`
-- Luau: `N.GRAPHICS.USE_PARTICLE_FX_ASSET(fxName: string?): ()`
+- nativedb form: `void USE_PARTICLE_FX_ASSET(Hash fxName)`
+- C: `void G6_GRAPHICS_USE_PARTICLE_FX_ASSET(const g6_host_api* api, uint32_t fxName)`
+- Python: `N.GRAPHICS.USE_PARTICLE_FX_ASSET(fxName: int | str) -> None`
+- Luau: `N.GRAPHICS.USE_PARTICLE_FX_ASSET(fxName: number | string): ()`
+- provenance: nativedb hash match (rdr3); param 0 typed Hash (nativedb const char*) from script evidence: slot 0 read as 32 bits (0x143c184b1); 205 call sites pass the scripts' hashed-name wrapper (a one-slot value holding a 32-bit constant); script-vm.param_types.observed.json (G-117)
 
 ### _0x38D9D50F2085E9B3
 
@@ -1229,12 +1230,13 @@ Python: `from gta6mod import natives as N`. Luau: `local N = require("@gta6/nati
 
 ### _ANIMPOSTFX_STOP_TAG
 
-`0xAD74C22A541AB987` · sig `s>n` · params 1, argc_inferred 1, arg slots 1 · returns `void` · name: nativedb hash match (rdr3) · confidence **high** · status observed · handler RVA `0x3C172E0`
+`0xAD74C22A541AB987` · sig `u>n` · params 1, argc_inferred 1, arg slots 1 · returns `void` · name: nativedb hash match (rdr3) · confidence **high** · status observed · handler RVA `0x3C172E0`
 
-- nativedb form: `void _ANIMPOSTFX_STOP_TAG(const char* effectName)`
-- C: `void G6_GRAPHICS__ANIMPOSTFX_STOP_TAG(const g6_host_api* api, const char* effectName)`
-- Python: `N.GRAPHICS._ANIMPOSTFX_STOP_TAG(effectName: str | None) -> None`
-- Luau: `N.GRAPHICS._ANIMPOSTFX_STOP_TAG(effectName: string?): ()`
+- nativedb form: `void _ANIMPOSTFX_STOP_TAG(Hash effectName)`
+- C: `void G6_GRAPHICS__ANIMPOSTFX_STOP_TAG(const g6_host_api* api, uint32_t effectName)`
+- Python: `N.GRAPHICS._ANIMPOSTFX_STOP_TAG(effectName: int | str) -> None`
+- Luau: `N.GRAPHICS._ANIMPOSTFX_STOP_TAG(effectName: number | string): ()`
+- provenance: nativedb hash match (rdr3); param 0 typed Hash (nativedb const char*) from script evidence: slot 0 read as 32 bits (0x143c17301); 3 call sites pass the scripts' hashed-name wrapper (a one-slot value holding a 32-bit constant); script-vm.param_types.observed.json (G-117)
 
 ### _BLOCK_PICKUP_OBJECT_LIGHT
 

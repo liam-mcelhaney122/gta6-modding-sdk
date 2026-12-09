@@ -6,7 +6,7 @@ Generated from re-db: names, hashes, offsets, types, confidence and provenance o
 
 - [Native ABI and marshalling](abi.md)
 - [Types](types.md): 89 types, 896 fields
-- [Anchors](anchors.md): 412 anchors (394 signature, 18 chain, 0 unsigned)
+- [Anchors](anchors.md): 421 anchors (403 signature, 18 chain, 0 unsigned)
 - [PSO / parser structures](pso.md): 19662 structures, 2679 enums
 
 ## Natives (6842)
@@ -61,8 +61,8 @@ Generated from re-db: names, hashes, offsets, types, confidence and provenance o
 | [TXD](natives/TXD.md) | 4 | 4 | 0 | 0 | 4 / 0 / 0 / 0 |
 | [UIAPPS](natives/UIAPPS.md) | 1 | 1 | 0 | 0 | 1 / 0 / 0 / 0 |
 | [UIEVENTS](natives/UIEVENTS.md) | 8 | 3 | 5 | 0 | 3 / 0 / 5 / 0 |
-| [UILOG](natives/UILOG.md) | 3 | 3 | 0 | 0 | 2 / 1 / 0 / 0 |
-| [UNKNOWN](natives/UNKNOWN.md) | 2994 | 42 | 2952 | 0 | 10 / 5 / 27 / 2952 |
+| [UILOG](natives/UILOG.md) | 4 | 4 | 0 | 0 | 2 / 2 / 0 / 0 |
+| [UNKNOWN](natives/UNKNOWN.md) | 2993 | 42 | 2951 | 0 | 10 / 5 / 27 / 2951 |
 | [UNLOCK](natives/UNLOCK.md) | 5 | 4 | 1 | 0 | 4 / 0 / 1 / 0 |
 | [VEHICLE](natives/VEHICLE.md) | 389 | 149 | 240 | 1 | 148 / 0 / 240 / 1 |
 | [VOICE](natives/VOICE.md) | 1 | 1 | 0 | 0 | 1 / 0 / 0 / 0 |
@@ -76,7 +76,7 @@ Generated from re-db: names, hashes, offsets, types, confidence and provenance o
 |---|---|
 | `sdk/data/seed/natives.seed.json` | `9f688b925bd6` |
 | `re-db/builds/1.0.2.1/natives/script-vm.handlers.tsv` | `e394be2b36b1` |
-| `re-db/builds/1.0.2.1/natives.json` | `395a8b2315cc` |
+| `re-db/builds/1.0.2.1/natives.json` | `029c37e7dae6` |
 | `re-db/builds/1.0.2.1/natives/script-vm.vector_params.json` | `e140a1a7fb7a` |
 | `re-db/builds/1.0.2.1/natives/script-vm.inout_params.json` | `3a0907390bae` |
 | `re-db/builds/1.0.2.1/types/parts/entity-types.json` | `1fc0447e3860` |
@@ -86,5 +86,5 @@ Generated from re-db: names, hashes, offsets, types, confidence and provenance o
 | `re-db/builds/1.0.2.1/types/parts/resource-parser.json` | `fd445d7d7191` |
 | `re-db/builds/1.0.2.1/types/parts/script-vm.json` | `d8512cf3a695` |
 | `re-db/builds/1.0.2.1/types/parts/streaming-pools.json` | `65b87d530758` |
-| `re-db/builds/1.0.2.1/anchors.json` | `4a5b1dc8719d` |
+| `re-db/builds/1.0.2.1/anchors.json` | `54520ddf3805` |
 | `re-db/builds/1.0.2.1/psoschema.json` | `97cc7299fced` |

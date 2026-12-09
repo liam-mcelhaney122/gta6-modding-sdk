@@ -5715,13 +5715,13 @@ Python: `from gta6mod import natives as N`. Luau: `local N = require("@gta6/nati
 
 ### _SET_PED_BLACKBOARD_HASH
 
-`0xA762C9D6CF165E0D` · sig `eusi>n` · params 4, argc_inferred 5, arg slots 5 · returns `void` · name: nativedb hash match (rdr3) · confidence **high** · status observed · handler RVA `0x4BD7CC0`
+`0xA762C9D6CF165E0D` · sig `euui>n` · params 4, argc_inferred 5, arg slots 5 · returns `void` · name: nativedb hash match (rdr3) · confidence **high** · status observed · handler RVA `0x4BD7CC0`
 
-- nativedb form: `void _SET_PED_BLACKBOARD_HASH(Ped ped, Hash variableName, const char* value, int removeTimer)`
-- C: `void G6_PED__SET_PED_BLACKBOARD_HASH(const g6_host_api* api, g6_entity ped, uint32_t variableName, const char* value, int32_t removeTimer)`
-- Python: `N.PED._SET_PED_BLACKBOARD_HASH(ped: int, variableName: int | str, value: str | None, removeTimer: int) -> None`
-- Luau: `N.PED._SET_PED_BLACKBOARD_HASH(ped: buffer | number, variableName: number | string, value: string?, removeTimer: number): ()`
-- provenance: nativedb hash match (rdr3); param 1 typed Hash (nativedb const char*) from handler evidence: slot 2 read as 32 bits (0x144bd7cf2), compared as a 32-bit key (0x1404b8af8); script-vm.param_types.observed.json (G-114)
+- nativedb form: `void _SET_PED_BLACKBOARD_HASH(Ped ped, Hash variableName, Hash value, int removeTimer)`
+- C: `void G6_PED__SET_PED_BLACKBOARD_HASH(const g6_host_api* api, g6_entity ped, uint32_t variableName, uint32_t value, int32_t removeTimer)`
+- Python: `N.PED._SET_PED_BLACKBOARD_HASH(ped: int, variableName: int | str, value: int | str, removeTimer: int) -> None`
+- Luau: `N.PED._SET_PED_BLACKBOARD_HASH(ped: buffer | number, variableName: number | string, value: number | string, removeTimer: number): ()`
+- provenance: nativedb hash match (rdr3); param 1 typed Hash (nativedb const char*) from handler evidence: slot 2 read as 32 bits (0x144bd7cf2), compared as a 32-bit key (0x1404b8af8); param 2 typed Hash (nativedb const char*) from script evidence: slot 3 read as 32 bits (0x144bd7cee); 203 call sites pass the scripts' hashed-name wrapper (a one-slot value holding a 32-bit constant); script-vm.param_types.observed.json (G-114/G-117)
 
 ### _SET_PED_BLACKBOARD_INT
 

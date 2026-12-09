@@ -62,9 +62,10 @@ def decode(program):
     """Commands as dicts, with 'end' on openers and 'occ'; raises ValueError like the C parser refuses."""
     r = _Reader(program)
     magic, version, _, count = r.take("IHHI")
-    if magic != E.PROGRAM_MAGIC or version != E.VERSION:
+    if magic != E.PROGRAM_MAGIC or version not in E.VERSIONS:
         raise ValueError("header")
     cmds, stack, seen = [], [], {}
+    clips = 0
     for idx in range(count):
         op = r.take("B")
         c = {"op": op, "s": ""}
@@ -106,27 +107,79 @@ def decode(program):
             if not stack or stack[-1][0] != kind:
                 raise ValueError("unbalanced")
             cmds[stack.pop()[1]]["end"] = idx
+        elif op >= E.DRAW_LAYER and version >= 2:
+            c["draw"], clips = decode_draw(r, op, clips)
         elif op not in (E.SEPARATOR, E.SAME_LINE):
             raise ValueError(f"op {op}")
         c["occ"] = seen.get((op, c["s"]), 0)
         seen[(op, c["s"])] = c["occ"] + 1
         cmds.append(c)
-    if stack or r.at != len(program):
+    if stack or clips or r.at != len(program):
         raise ValueError("unbalanced or trailing bytes")
     return cmds
+
+
+def decode_draw(r, op, clips):
+    """A drawing command as (g6_ui_draw_api entry name, args in C order) (ui_retained.cpp parse_draw)."""
+    name = {v: k for k, v in E.DRAW_OPS.items()}[op]
+
+    def pts():
+        n = r.take("I")
+        return [r.take("ff") for _ in range(n)]
+    if op == E.DRAW_LAYER:
+        args = (r.take("I"),)
+    elif op == E.DRAW_CLIP:
+        args, clips = r.take("ffff"), clips + 1
+    elif op == E.DRAW_UNCLIP:
+        if not clips:
+            raise ValueError("unclip without clip")
+        args, clips = (), clips - 1
+    elif op == E.DRAW_LINE:
+        args = r.take("ffff") + (r.take("I"), r.take("f"))
+    elif op == E.DRAW_POLYLINE:
+        args = (pts(), r.take("I"), r.take("f"), r.take("I"))
+    elif op == E.DRAW_CONVEX:
+        args = (pts(), r.take("I"))
+    elif op in (E.DRAW_CIRCLE, E.DRAW_CIRCLE_FILLED):
+        args = r.take("fff") + (r.take("I"), r.take("i"))
+        if op == E.DRAW_CIRCLE:
+            args += (r.take("f"),)
+    elif op == E.DRAW_ARC:
+        args = r.take("fffff") + (r.take("I"), r.take("i"), r.take("f"))
+    elif op == E.DRAW_RING:
+        args = r.take("ffffff") + (r.take("I"), r.take("i"))
+    elif op in (E.DRAW_RECT, E.DRAW_RECT_FILLED):
+        args = r.take("ffff") + (r.take("I"), r.take("f"))
+        if op == E.DRAW_RECT:
+            args += (r.take("f"),)
+    elif op == E.DRAW_TEXT:
+        args = r.take("fff") + (r.take("I"), r.take("I"), r.str())
+    else:
+        raise ValueError(f"op {op}")
+    return (name, tuple(args)), clips
 
 
 class FakeRetained:
     """The transport EmbeddedUi talks to; frames are drawn by ``target.frame()`` (the 'render thread')."""
 
-    def __init__(self, target):
+    def __init__(self, target, version=E.VERSION):
         self.target = target
         self.slots = {}
         self.next = 1
         self.refused = 0
+        self._version = version
+        self.can_draw = version >= 2
 
     def version(self):
-        return E.VERSION
+        return self._version
+
+    def text_size(self, size, text):
+        w, h = self.target.text_size(size, text)
+        return E.G6_OK, w, h
+
+    def viewport(self):
+        v = self.target.viewport()
+        return E.G6_OK, v.width, v.height, v.dpi_scale, v.font_size, v.frame
 
     def create(self, name, flags):
         h = self.next
@@ -258,6 +311,8 @@ class FakeRetained:
                     ui.same_line()
                 elif op == E.PLOT_LINES:
                     ui.plot_lines(c["s"], c["values"], c["overlay"], *c["scale"])
+                elif "draw" in c:
+                    ui.draw(*c["draw"])
                 i += 1
 
         run(0, len(cmds))
@@ -266,12 +321,12 @@ class FakeRetained:
 
 
 # ------------------------------------------------------------------ harness
-def embedded():
+def embedded(version=E.VERSION):
     """A mock runtime whose gta6mod.ui is EmbeddedUi over FakeRetained; returns (rt, sched, target MockUi, eui)."""
     rt = runtime.use_mock(quiet=True)
     sched = script.reset()
     target = rt.backend.ui
-    eui = E.EmbeddedUi(FakeRetained(target), log=rt.backend.log)
+    eui = E.EmbeddedUi(FakeRetained(target, version), log=rt.backend.log)
     rt.backend.ui = eui
     return rt, sched, target, eui
 

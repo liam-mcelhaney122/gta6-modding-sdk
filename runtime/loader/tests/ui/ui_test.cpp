@@ -5,7 +5,9 @@
 // three entry points), queue matching (ExecuteCommandLists and the swap chain's own queue), ImGui output in the
 // back buffer (pixel readback), input toggle/capture/click through the subclassed WndProc, HUD frames while
 // hidden, focus loss, ResizeBuffers (size and format), swap chain re-creation, the gate, ImGui error recovery
-// and SEH containment of a faulting callback, and a plugin drawing with its own ImGui copy on the shared context.
+// and SEH containment of a faulting callback, a plugin drawing with its own ImGui copy on the shared context, and
+// the HUD drawing table (UI ABI 1.1): every primitive in the draw lists and in pixels, clip, layers, bad input, the
+// per-plugin budget, clip repair, and table compatibility in both directions (1.0 plugin / 1.0 runtime).
 #include "g6ui.h"
 #include "ui_logic.hpp"
 
@@ -13,9 +15,11 @@
 #include <d3d12.h>
 #include <dxgi1_4.h>
 
+#include <cstddef>
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
+#include <limits>
 #include <utility>
 
 namespace {
@@ -317,6 +321,275 @@ void click_client(float x, float y) {
     frames(2);
 }
 
+// ------------------------------------------------------------------ HUD drawing (g6_ui_draw_api, UI ABI 1.1)
+// The UI ABI 1.0 table as a plugin built before 1.1 sees it (frozen copy of the old header's layout).
+struct g6_ui_api_1_0 {
+    uint32_t size;
+    uint16_t abi_major, abi_minor;
+    void* fn[25];
+};
+static_assert(sizeof(g6_ui_api_1_0) == G6_UI_API_SIZE_1_0, "UI ABI 1.0 table size is the 1.1 table's draw offset");
+static_assert(offsetof(g6_ui_api, plot_lines) == offsetof(g6_ui_api_1_0, fn) + 24 * sizeof(void*), "1.0 entries keep their offsets");
+static_assert(sizeof(g6_ui_api) == G6_UI_API_SIZE_1_0 + sizeof(void*), "1.1 appends exactly one entry");
+static_assert(sizeof(g6_ui_draw_api) == G6_UI_DRAW_API_SIZE_1_1 && sizeof(g6_ui_draw_api) == 8 + 15 * sizeof(void*),
+              "g6_ui_draw_api: header + 15 entry points");
+static_assert(sizeof(g6_ui_viewport) == 32 && sizeof(g6_ui_vec2) == 8, "viewport / vec2 layout");
+static_assert(G6_UI_RGBA(1, 2, 3, 4) == 0x04030201u, "G6_UI_RGBA packs r in the low byte (IM_COL32 order)");
+
+const g6_ui_draw_api* g_draw = nullptr;
+int g_draw_mode = 0;            // what draw_frame_cb does: 1 every primitive, 2 bad input, 3 budget, 4 leave a clip pushed
+int g_draw_frames = 0;
+int32_t g_draw_ok = 0, g_draw_bad_ok = 0;
+int32_t g_budget_drawn = 0, g_budget_refused = 0;
+g6_status g_ts_status = G6_E_INTERNAL;
+float g_ts_w = 0, g_ts_h = 0;
+
+constexpr std::uint32_t kYellow = G6_UI_RGBA(255, 255, 0, 255), kMagenta = G6_UI_RGBA(255, 0, 255, 255),
+                        kCyan = G6_UI_RGBA(0, 255, 255, 255), kWhite = G6_UI_RGBA(255, 255, 255, 255);
+
+void G6_CALL draw_frame_cb(const g6_ui_frame*, void*) {
+    ++g_draw_frames;
+    const g6_ui_draw_api* d = g_draw;
+    if (g_draw_mode == 1) {
+        int32_t ok = 1;
+        // background layer (the default)
+        ok &= d->rect_filled(400, 250, 460, 300, kYellow, 0);                 // probe (430, 275): yellow
+        ok &= d->push_clip_rect(480, 250, 520, 290);
+        ok &= d->rect_filled(470, 240, 600, 460, kMagenta, 0);                // clipped: magenta only inside the clip
+        ok &= d->pop_clip_rect();
+        ok &= d->line(400, 320, 460, 320, kWhite, 2);
+        const g6_ui_vec2 pl[4] = { { 400, 340 }, { 420, 360 }, { 440, 340 }, { 460, 360 } };
+        ok &= d->polyline(pl, 4, kWhite, 1.5f, 0);
+        ok &= d->polyline(pl, 4, kWhite, 1, G6_UI_POLYLINE_CLOSED);
+        const g6_ui_vec2 tri[3] = { { 400, 380 }, { 440, 380 }, { 420, 420 } };
+        ok &= d->convex_poly_filled(tri, 3, kCyan);                           // probe (420, 390): cyan
+        ok &= d->circle(560, 380, 20, kWhite, 0, 2);
+        ok &= d->circle_filled(560, 430, 15, kYellow, 24);                    // probe (560, 430): yellow
+        ok &= d->arc(500, 400, 30, -3.14159265f, 0.f, kWhite, 0, 3);
+        ok &= d->ring_filled(500, 400, 20, 28, 0.f, 1.5707963f, kMagenta, 0);  // lower-right quarter
+        ok &= d->ring_filled(600, 300, 0, 25, 0.f, 6.2831853f, kCyan, 32);    // a full disc as a ring (two halves)
+        ok &= d->rect(410, 440, 470, 470, kWhite, 4, 1);
+        ok &= d->text(560, 330, 0, kWhite, G6_UI_ALIGN_CENTER | G6_UI_ALIGN_MIDDLE, "N");
+        ok &= d->text(400, 250, 20, kWhite, G6_UI_ALIGN_RIGHT | G6_UI_ALIGN_BOTTOM, "rpm\nx1000");
+        // foreground layer
+        ok &= d->set_layer(G6_UI_LAYER_FOREGROUND);
+        ok &= d->rect_filled(610, 440, 635, 470, kYellow, 6);                 // probe (622, 455): yellow
+        g_draw_ok = ok;
+        g_ts_status = d->text_size(0, "8888", &g_ts_w, &g_ts_h);
+    } else if (g_draw_mode == 2) {
+        const float nan = std::numeric_limits<float>::quiet_NaN(), inf = std::numeric_limits<float>::infinity();
+        static char big[G6_UI_DRAW_MAX_TEXT_BYTES + 2];
+        std::memset(big, 'x', sizeof big - 1);
+        const g6_ui_vec2 one[1] = { { 1, 1 } };
+        const g6_ui_vec2 bad[3] = { { 1, 1 }, { nan, 2 }, { 3, 3 } };
+        int32_t any = 0;
+        any |= d->line(nan, 0, 10, 10, kWhite, 1);
+        any |= d->line(0, 0, 10, inf, kWhite, 1);
+        any |= d->line(0, 0, 2e6f, 10, kWhite, 1);                // |coordinate| > 1e6
+        any |= d->line(0, 0, 10, 10, kWhite, 0);                  // thickness 0
+        any |= d->line(0, 0, 10, 10, kWhite, 1000);               // thickness > 256
+        any |= d->polyline(one, 1, kWhite, 1, 0);                 // too few points
+        any |= d->polyline(nullptr, 3, kWhite, 1, 0);
+        any |= d->polyline(bad, 3, kWhite, 1, 0);
+        any |= d->polyline(bad, 3, kWhite, 1, 0x80);
+        any |= d->convex_poly_filled(bad, 2, kWhite);
+        any |= d->convex_poly_filled(bad, G6_UI_DRAW_MAX_POINTS + 1, kWhite);
+        any |= d->circle(10, 10, -1, kWhite, 0, 1);
+        any |= d->circle_filled(10, 10, 5, kWhite, 2);            // 2 segments
+        any |= d->circle_filled(10, 10, 5, kWhite, 100000);
+        any |= d->arc(10, 10, 5, 0, nan, kWhite, 0, 1);
+        any |= d->arc(10, 10, 5, 0, 1e9f, kWhite, 0, 1);
+        any |= d->ring_filled(10, 10, 6, 5, 0, 1, kWhite, 0);    // inner >= outer
+        any |= d->rect(0, 0, 10, 10, kWhite, -1, 1);
+        any |= d->rect_filled(0, 0, nan, 10, kWhite, 0);
+        any |= d->text(0, 0, 0, kWhite, 3, "x");                  // align 3
+        any |= d->text(0, 0, 0.5f, kWhite, 0, "x");               // size below 1
+        any |= d->text(0, 0, 0, kWhite, 0, big);                  // 4097 bytes
+        any |= d->text(0, 0, 0, kWhite, 0, nullptr);
+        any |= d->set_layer(7);
+        any |= d->pop_clip_rect();                                // nothing pushed
+        any |= d->push_clip_rect(0, nan, 1, 1);
+        g_draw_bad_ok = any;
+    } else if (g_draw_mode == 3) {
+        for (int i = 0; i < 30000; ++i) {
+            const float y = 250.f + static_cast<float>(i % 200);
+            if (d->line(400, y, 600, y, kWhite, 1)) ++g_budget_drawn;
+            else ++g_budget_refused;
+        }
+    } else if (g_draw_mode == 4) {
+        d->push_clip_rect(400, 250, 420, 270);
+        d->set_layer(G6_UI_LAYER_FOREGROUND);
+        d->push_clip_rect(400, 250, 410, 260);
+        d->rect_filled(400, 250, 600, 460, kWhite, 0);
+    }
+}
+
+bool layer_has_clip(const g6ui_draw_list_info& li, float x0, float y0, float x1, float y1) {
+    for (std::uint32_t i = 0; i < li.nclips; ++i)
+        if (li.clip[i][0] == x0 && li.clip[i][1] == y0 && li.clip[i][2] == x1 && li.clip[i][3] == y1) return true;
+    return false;
+}
+
+// A host table whose ui() returns `table` (g6_ui_get reads through it).
+const g6_ui_api* g_fake_ui = nullptr;
+const g6_ui_api* G6_CALL fake_host_ui(void) { return g_fake_ui; }
+g6_host_api fake_host(const g6_ui_api* table) {
+    g6_host_api h{};
+    h.size = sizeof h;
+    h.version_major = G6_API_VERSION_MAJOR;
+    h.version_minor = G6_API_VERSION_MINOR;
+    h.ui = fake_host_ui;
+    g_fake_ui = table;
+    return h;
+}
+
+int g_compat_frames = 0;
+const g6_ui_api* g_compat_ui = nullptr;
+void G6_CALL compat_frame(const g6_ui_frame*, void*) {
+    ++g_compat_frames;
+    g_compat_ui->set_next_window_pos(20, 400, G6_UI_COND_ALWAYS);
+    if (g_compat_ui->begin("compat", nullptr, G6_UI_WINDOW_AUTO_RESIZE)) g_compat_ui->text("widgets work");
+    g_compat_ui->end();
+}
+
+void draw_compat_checks() {
+    // New plugin, old (1.0) runtime: the table is 1.0-sized and has no draw entry.
+    g6_ui_api old_table{};
+    std::memcpy(&old_table, g_ui, G6_UI_API_SIZE_1_0);
+    old_table.size = static_cast<std::uint32_t>(G6_UI_API_SIZE_1_0);
+    old_table.abi_minor = 0;
+    old_table.draw = nullptr;   // beyond the 1.0 table: a 1.0 runtime has whatever memory follows; size says so
+    g6_host_api h = fake_host(&old_table);
+    const g6_ui_api* got = g6_ui_get(&h);
+    CHECK(got == &old_table, "new plugin on a 1.0 runtime: g6_ui_get still returns the UI table");
+    CHECK(g6_ui_draw_get(got) == nullptr, "new plugin on a 1.0 runtime: no drawing table");
+    old_table.draw = g_ui->draw;   // even if the bytes after a 1.0 table look like a pointer, size rules
+    CHECK(g6_ui_draw_get(got) == nullptr, "size, not the pointer, decides");
+    g_compat_ui = got;
+    g6_ui_id id = 0;
+    const g6_ui_frame_desc cd{ sizeof(g6_ui_frame_desc), 0, "compat", compat_frame, nullptr };
+    CHECK(got->frame_register(&cd, &id) == G6_OK, "new plugin on a 1.0 runtime: registers widgets");
+    frames(2);
+    CHECK(g_compat_frames >= 2, "new plugin on a 1.0 runtime: its widget frame runs (%d)", g_compat_frames);
+    got->frame_unregister(id);
+    // Old (1.0) plugin, new runtime: the old g6_ui_get compared size with its own sizeof.
+    const g6_ui_api_1_0* t10 = reinterpret_cast<const g6_ui_api_1_0*>(g_ui);
+    CHECK(t10->abi_major == G6_UI_ABI_MAJOR && t10->size >= sizeof(g6_ui_api_1_0), "old plugin on the 1.1 runtime: accepted");
+    CHECK(t10->fn[0] == reinterpret_cast<const void*>(g_ui->frame_register) && t10->fn[24] == reinterpret_cast<const void*>(g_ui->plot_lines),
+          "old plugin on the 1.1 runtime: same entry points at the old offsets");
+    // A 1.0 table of a smaller size than 1.0 (corrupt) and a newer major are refused as before.
+    old_table.size = static_cast<std::uint32_t>(G6_UI_API_SIZE_1_0 - 8);
+    CHECK(g6_ui_get(&h) == nullptr, "a table shorter than 1.0 is refused");
+    old_table.size = static_cast<std::uint32_t>(sizeof old_table);
+    old_table.abi_major = G6_UI_ABI_MAJOR + 1;
+    CHECK(g6_ui_get(&h) == nullptr, "another UI ABI major is refused");
+}
+
+void draw_checks() {
+    g_draw = g6_ui_draw_get(g_ui);
+    CHECK(g_draw && g_draw->size == sizeof(g6_ui_draw_api) && g_draw->abi_major == G6_UI_ABI_MAJOR && g_draw->abi_minor >= 1 &&
+              g_ui->abi_minor >= 1, "drawing table reachable through g6_ui_draw_get (UI ABI 1.%u)", g_ui->abi_minor);
+    if (!g_draw) return;
+    draw_compat_checks();
+
+    // Outside a frame: nothing drawn, counted, no crash.
+    const std::uint64_t outside0 = stats().draw_outside;
+    CHECK(g_draw->line(0, 0, 10, 10, kWhite, 1) == 0 && g_draw->set_layer(G6_UI_LAYER_FOREGROUND) == 0 && g_draw->pop_clip_rect() == 0,
+          "draw calls outside a frame callback return 0");
+    CHECK(stats().draw_outside == outside0 + 3, "and are counted (%llu)", static_cast<unsigned long long>(stats().draw_outside - outside0));
+
+    // Any-thread queries: the viewport of the last frame, the font metrics.
+    g6_ui_viewport vp{};
+    vp.size = sizeof vp;
+    CHECK(g_draw->viewport(&vp) == G6_OK && vp.display_w == 640.f && vp.display_h == 480.f && vp.dpi_scale > 0.f && vp.font_size > 0.f,
+          "viewport: %.0fx%.0f dpi %.2f font %.1f", vp.display_w, vp.display_h, vp.dpi_scale, vp.font_size);
+    float tw = 0, th = 0;
+    CHECK(g_draw->text_size(0, "8888", &tw, &th) == G6_OK && tw > 0 && th == vp.font_size, "text_size off the render thread: %.1f x %.1f", tw, th);
+    float tw2 = 0, th2 = 0;
+    CHECK(g_draw->text_size(26, "8888\n88", &tw2, &th2) == G6_OK && th2 == 52.f && tw2 > tw, "text_size scales and counts lines: %.1f x %.1f", tw2, th2);
+    CHECK(g_draw->text_size(0, nullptr, &tw2, &th2) == G6_E_INVALID_ARG && g_draw->text_size(-1, "x", &tw2, &th2) == G6_E_INVALID_ARG,
+          "text_size refuses bad input");
+
+    // Every primitive, as a HUD while the menu is hidden.
+    press_insert();
+    CHECK(stats().visible == 0, "menu hidden for the drawing checks");
+    g6_ui_id hud = 0;
+    const g6_ui_frame_desc hd{ sizeof(g6_ui_frame_desc), G6_UI_FRAME_ALWAYS, "draw-hud", draw_frame_cb, nullptr };
+    CHECK(g6ui_owned_(&hd, &g_draw_mode, &hud) == G6_OK, "register the drawing HUD");
+    g_draw_mode = 1;
+    const std::uint64_t calls0 = stats().draw_calls;
+    frames(2);
+    CHECK(g_draw_frames >= 2 && g_draw_ok == 1, "every primitive drew (frames %d, ok %d)", g_draw_frames, g_draw_ok);
+    CHECK(stats().draw_calls >= calls0 + 2 * 17, "draw calls counted (%llu)", static_cast<unsigned long long>(stats().draw_calls - calls0));
+    CHECK(g_ts_status == G6_OK && g_ts_w == tw && g_ts_h == th, "text_size inside a frame equals off-thread (%.1f x %.1f)", g_ts_w, g_ts_h);
+    g6ui_draw_lists dl{};
+    dl.size = sizeof dl;
+    CHECK(g_t->draw_lists(&dl) == 1 && dl.valid, "draw lists of the last frame");
+    const g6ui_draw_list_info& bg = dl.layer[G6_UI_LAYER_BACKGROUND];
+    const g6ui_draw_list_info& fg = dl.layer[G6_UI_LAYER_FOREGROUND];
+    CHECK(bg.vtx_count > 100 && bg.idx_count > 0 && bg.cmd_count >= 3, "background layer has the shapes (%u vertices, %u commands)", bg.vtx_count, bg.cmd_count);
+    CHECK(fg.vtx_count > 0, "foreground layer has its shape (%u vertices)", fg.vtx_count);
+    CHECK(layer_has_clip(bg, 480, 250, 520, 290), "the clipped rect's command carries the clip rect (%u clips listed)", bg.nclips);
+    CHECK(layer_has_clip(bg, 0, 0, 640, 480), "the other commands use the full viewport");
+    std::uint32_t px = probe(430, 275);
+    CHECK(near_rgb(px, 255, 255, 0), "filled rect: yellow at (430,275): 0x%08X", px);
+    px = probe(500, 270);
+    CHECK(near_rgb(px, 255, 0, 255), "inside the clip: magenta at (500,270): 0x%08X", px);
+    px = probe(560, 270);
+    CHECK(is(px, kBlue), "outside the clip, inside the clipped rect: host blue at (560,270): 0x%08X", px);
+    px = probe(500, 440);
+    CHECK(is(px, kBlue), "outside the clip below it: host blue at (500,440): 0x%08X", px);
+    px = probe(420, 390);
+    CHECK(near_rgb(px, 0, 255, 255), "convex polygon: cyan at (420,390): 0x%08X", px);
+    px = probe(560, 430);
+    CHECK(near_rgb(px, 255, 255, 0), "filled circle: yellow at (560,430): 0x%08X", px);
+    px = probe(600, 300);
+    CHECK(near_rgb(px, 0, 255, 255), "full ring as a disc: cyan at its centre (600,300): 0x%08X", px);
+    px = probe(500 + 17, 400 + 17);   // radius 24 at 45 degrees (y down: lower right)
+    CHECK(near_rgb(px, 255, 0, 255), "ring sector 0..pi/2 lies lower right (clockwise, y down): 0x%08X", px);
+    px = probe(500 - 17, 400 + 17);
+    CHECK(is(px, kBlue), "and not lower left: 0x%08X", px);
+    px = probe(622, 455);
+    CHECK(near_rgb(px, 255, 255, 0), "foreground rounded rect: yellow at (622,455): 0x%08X", px);
+
+    // Bad input: refused, counted, nothing drawn.
+    g_draw_mode = 2;
+    const std::uint64_t rej0 = stats().draw_rejected;
+    frames(1);
+    CHECK(g_draw_bad_ok == 0, "every bad call returned 0");
+    CHECK(stats().draw_rejected == rej0 + 26, "26 bad calls counted as rejected (%llu)", static_cast<unsigned long long>(stats().draw_rejected - rej0));
+    CHECK(g_t->draw_lists(&dl) == 1 && dl.layer[G6_UI_LAYER_BACKGROUND].vtx_count == 0,
+          "nothing reached the background layer (%u vertices)", dl.layer[G6_UI_LAYER_BACKGROUND].vtx_count);
+
+    // Budget: 30000 lines in one frame; the plugin's calls stop at the limit.
+    g_draw_mode = 3;
+    const std::uint64_t over0 = stats().draw_over_budget;
+    frames(1);
+    CHECK(g_budget_drawn > 0 && g_budget_drawn <= G6_UI_DRAW_MAX_CALLS && g_budget_refused == 30000 - g_budget_drawn,
+          "budget: %d drawn, %d refused", g_budget_drawn, g_budget_refused);
+    CHECK(stats().draw_over_budget == over0 + static_cast<std::uint64_t>(g_budget_refused), "over-budget calls counted");
+    CHECK(g_t->draw_lists(&dl) == 1 && dl.layer[0].vtx_count <= G6_UI_DRAW_MAX_VERTICES + 64 && dl.layer[0].vtx_count > 0,
+          "vertices bounded by the budget (%u)", dl.layer[0].vtx_count);
+    g_budget_drawn = g_budget_refused = 0;
+    frames(1);
+    CHECK(g_budget_drawn > 0, "the budget is per frame: the next frame draws again (%d)", g_budget_drawn);
+
+    // A callback that leaves clip rects pushed (on both layers) is repaired.
+    g_draw_mode = 4;
+    const std::uint64_t rep0 = stats().draw_clip_repairs;
+    frames(2);
+    CHECK(stats().draw_clip_repairs >= rep0 + 2, "left clip rects popped by the overlay (%llu)", static_cast<unsigned long long>(stats().draw_clip_repairs - rep0));
+    g_draw_mode = 1;
+    frames(1);
+    px = probe(430, 275);
+    CHECK(near_rgb(px, 255, 255, 0), "drawing is normal after the repair: 0x%08X", px);
+
+    CHECK(g_ui->frame_unregister(hud) == G6_OK, "unregister the drawing HUD");
+    g_draw_mode = 0;
+    press_insert();
+    CHECK(stats().visible == 1, "menu shown again");
+}
+
 }  // namespace
 
 int main(int argc, char** argv) {
@@ -454,6 +727,9 @@ int main(int argc, char** argv) {
     CHECK(g_ui->frame_unregister(ub) == G6_OK, "unregister the unbalanced callback");
     px = probe(120, 220);
     CHECK(is(px, kRed), "still drawing after recovery (0x%08X)", px);
+
+    // 8b. HUD drawing (UI ABI 1.1).
+    draw_checks();
 
     // 9. ResizeBuffers: size (client stays 640x480, back buffer 800x600: mouse scaled), then format.
     wait_gpu();

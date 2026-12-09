@@ -41,12 +41,37 @@ if errorlevel 1 (echo BUILD FAILED: ui_test_plugin.dll & exit /b 1)
 
 "%CXX%" %FLAGS% %INCS% /LD "%HERE%plugins\g6trainer\g6trainer.cpp" /Fo"%OUT%\obj\ui\\" /Fd"%OUT%\obj\ui\\" /Fe"%TROUT%\g6trainer.dll" -fuse-ld=lld /link /DEBUG kernel32.lib
 if errorlevel 1 (echo BUILD FAILED: g6trainer.dll & exit /b 1)
+if not exist "%OUT%\drawprobe" mkdir "%OUT%\drawprobe"
+"%CXX%" %FLAGS% %INCS% /LD "%HERE%plugins\g6drawprobe\g6drawprobe.cpp" /Fo"%OUT%\obj\ui\\" /Fd"%OUT%\obj\ui\\" /Fe"%OUT%\drawprobe\g6drawprobe.dll" -fuse-ld=lld /link /DEBUG kernel32.lib
+if errorlevel 1 (echo BUILD FAILED: g6drawprobe.dll & exit /b 1)
+if not exist "%OUT%\nativemenu" mkdir "%OUT%\nativemenu"
+"%CXX%" %FLAGS% %INCS% /LD "%HERE%plugins\g6nativemenu\g6nativemenu.cpp" /Fo"%OUT%\obj\ui\\" /Fd"%OUT%\obj\ui\\" /Fe"%OUT%\nativemenu\g6nativemenu.dll" -fuse-ld=lld /link /DEBUG kernel32.lib
+if errorlevel 1 (echo BUILD FAILED: g6nativemenu.dll & exit /b 1)
 "%CXX%" %FLAGS% %INCS% "%HERE%tests\ui\trainer_mock_test.cpp" /Fo"%OUT%\obj\ui\\" /Fd"%OUT%\obj\ui\\" /Fe"%UOUT%\trainer_mock_test.exe" -fuse-ld=lld
 if errorlevel 1 (echo BUILD FAILED: trainer_mock_test.exe & exit /b 1)
-"%CXX%" /nologo /O2 /W4 /WX /std:c11 /MT /I"%HERE%..\..\include" /LD "%HERE%..\src\mock_backend.c" /Fo"%OUT%\obj\ui\\" /Fe"%UOUT%\gta6mod_mock.dll" -fuse-ld=lld
+rem The mock with mod settings: settings_core.cpp and mock_settings.cpp are C++, compiled apart and linked in.
+if not exist "%OUT%\obj\ui\mocksettings" mkdir "%OUT%\obj\ui\mocksettings"
+"%CXX%" /nologo /O2 /W4 /WX /std:c++20 /EHsc /MT /DWIN32_LEAN_AND_MEAN /DNOMINMAX /DUNICODE /D_UNICODE /I"%HERE%..\..\include" /c "%HERE%..\src\settings_core.cpp" "%HERE%..\src\mock_settings.cpp" /Fo"%OUT%\obj\ui\mocksettings\\"
+if errorlevel 1 (echo BUILD FAILED: mock settings objects & exit /b 1)
+"%CXX%" /nologo /O2 /W4 /WX /std:c11 /MT /DG6_MOCK_SETTINGS=1 /I"%HERE%..\..\include" /LD "%HERE%..\src\mock_backend.c" "%OUT%\obj\ui\mocksettings\settings_core.obj" "%OUT%\obj\ui\mocksettings\mock_settings.obj" /Fo"%OUT%\obj\ui\\" /Fe"%UOUT%\gta6mod_mock.dll" -fuse-ld=lld
 if errorlevel 1 (echo BUILD FAILED: ui_test\gta6mod_mock.dll & exit /b 1)
+rem The Mods menu, the settings demo mod, and their end-to-end test on the mock (linked against its import lib)
+if not exist "%OUT%\g6modmenu" mkdir "%OUT%\g6modmenu"
+if not exist "%OUT%\g6settingsdemo" mkdir "%OUT%\g6settingsdemo"
+"%CXX%" %FLAGS% %INCS% /LD "%HERE%plugins\g6modmenu\g6modmenu.cpp" /Fo"%OUT%\obj\ui\\" /Fd"%OUT%\obj\ui\\" /Fe"%OUT%\g6modmenu\g6modmenu.dll" -fuse-ld=lld /link /DEBUG kernel32.lib user32.lib
+if errorlevel 1 (echo BUILD FAILED: g6modmenu.dll & exit /b 1)
+"%CXX%" %FLAGS% %INCS% /LD "%HERE%plugins\g6settingsdemo\g6settingsdemo.cpp" /Fo"%OUT%\obj\ui\\" /Fd"%OUT%\obj\ui\\" /Fe"%OUT%\g6settingsdemo\g6settingsdemo.dll" -fuse-ld=lld /link /DEBUG kernel32.lib user32.lib
+if errorlevel 1 (echo BUILD FAILED: g6settingsdemo.dll & exit /b 1)
+rem the Mods menu's button glyphs (CC0, sdk\third_party\kenney_input_prompts) go next to it: deploy as plugins\g6modmenu\glyphs
+if not exist "%OUT%\g6modmenu\glyphs" mkdir "%OUT%\g6modmenu\glyphs"
+copy /y "%HERE%..\..\third_party\kenney_input_prompts\xbox\*.png" "%OUT%\g6modmenu\glyphs\" >nul
+copy /y "%HERE%..\..\third_party\kenney_input_prompts\keyboard\*.png" "%OUT%\g6modmenu\glyphs\" >nul
+rem preferred controller glyphs, when made locally (sdk\third_party\xbox_controller_icons\README.md): copied last, so they win
+if exist "%HERE%..\..\third_party\xbox_controller_icons\glyphs\*.png" copy /y "%HERE%..\..\third_party\xbox_controller_icons\glyphs\*.png" "%OUT%\g6modmenu\glyphs\" >nul
+"%CXX%" %FLAGS% %INCS% "%HERE%tests\ui\modmenu_mock_test.cpp" /Fo"%OUT%\obj\ui\\" /Fd"%OUT%\obj\ui\\" /Fe"%UOUT%\modmenu_mock_test.exe" -fuse-ld=lld /link "%UOUT%\gta6mod_mock.lib"
+if errorlevel 1 (echo BUILD FAILED: modmenu_mock_test.exe & exit /b 1)
 
-echo built: %OUT%\g6ui.dll %TROUT%\g6trainer.dll
+echo built: %OUT%\g6ui.dll %TROUT%\g6trainer.dll %OUT%\g6modmenu\g6modmenu.dll %OUT%\g6settingsdemo\g6settingsdemo.dll
 rem Top-level test steps: an "exit /b 1" from a ( ) block with more commands after it exits 0 under cmd /c.
 if /i not "%~1"=="test" exit /b 0
 "%UOUT%\ui_test.exe" "%OUT%\g6ui.dll" "%UOUT%\ui_test_plugin.dll"
@@ -55,4 +80,7 @@ if errorlevel 1 (echo TEST FAILED: ui_test.exe & exit /b 1)
 if errorlevel 1 (echo TEST FAILED: ui_test.exe --warp & exit /b 1)
 "%UOUT%\trainer_mock_test.exe" "%UOUT%\gta6mod_mock.dll" "%TROUT%\g6trainer.dll"
 if errorlevel 1 (echo TEST FAILED: trainer_mock_test.exe & exit /b 1)
+rem gta6mod_mock.dll is found next to the test exe
+"%UOUT%\modmenu_mock_test.exe" "%OUT%\g6modmenu\g6modmenu.dll" "%OUT%\g6settingsdemo\g6settingsdemo.dll" "%HERE%..\.."
+if errorlevel 1 (echo TEST FAILED: modmenu_mock_test.exe & exit /b 1)
 exit /b 0

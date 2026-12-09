@@ -12,6 +12,22 @@ Event specs match ``g6_luau_runner`` (sdk/docs/script_layer.md, "Mock world"):
     ui_set   LABEL=V@MS   the next widget labelled LABEL takes value V (checkbox 1/0, slider, text, combo, r,g,b,a)
     ui_menu  0|1@MS       hide/show the menu (hidden: only frames registered with always=True run)
 
+Host input (gta6mod.input, sdk/docs/input.md "Offline"; the rules of runtime/src/mock_world.cpp):
+
+    press    PAD_RB@MS[+HOLD] / KEY_2@MS[+HOLD] / PAD_LT@MS   a host pad button, key or trigger (fully in), held
+                          as a control is
+    axis     PAD_LT=FROM:TO@MS[+RAMP]   ramp a trigger or half stick axis over RAMP ms (=V@MS: set it now)
+    focus    0|1@MS       the game window loses / regains the foreground (input gated while lost)
+    input_menu 0|1@MS     the overlay menu takes / gives back the input (gated while it has it)
+    larp_page 0|1@MS      the simulated LarpCity input page (claims and injection) goes away / appears
+
+Vehicle (gta6mod.vehicle, sdk/docs/vehicle.md "Mock car"):
+
+    vehicle  driver|passenger|pilot|exit@MS   the player takes that seat in the scenario's car (pilot: a helicopter)
+                          or gets out
+    pause    0|1@MS       the game's pause (out of play, the car's physics stopped, target lapses go on)
+    pedal    V@MS         the player's drive input -1..1 from MS on
+
 ``drive`` draws one UI frame after every tick when the backend has a UI that draws on request (the mock UIs).
 
 An event fires on the tick whose time equals MS, so use multiples of the frame time (16 ms).
@@ -23,7 +39,14 @@ from dataclasses import dataclass
 from .joaat import joaat
 from .types import Vector3
 
-KINDS = ("press", "damage", "wanted", "waypoint", "ui_click", "ui_set", "ui_menu")
+KINDS = ("press", "damage", "wanted", "waypoint", "ui_click", "ui_set", "ui_menu", "axis", "focus", "input_menu",
+         "larp_page", "vehicle", "pause", "pedal")
+INPUT_KINDS = ("axis", "focus", "input_menu", "larp_page")
+
+
+def is_input_token(value: str) -> bool:
+    """A host input (PAD_RB, PAD0_LT, KEY_2) rather than a game control (INPUT_*, a number)."""
+    return value.upper().startswith(("PAD", "KEY_"))
 
 
 @dataclass(frozen=True)
@@ -49,6 +72,34 @@ def parse(kind: str, spec: str) -> Event:
         if kind == "ui_menu" and value not in ("0", "1"):
             raise ValueError(f"ui_menu needs 0@MS or 1@MS: {spec!r}")
         return Event(int(at), kind, value)
+    if kind == "vehicle":
+        value, sep, at = spec.partition("@")
+        if not sep or value not in ("driver", "passenger", "pilot", "exit"):
+            raise ValueError(f"vehicle needs driver|passenger|pilot|exit@MS: {spec!r}")
+        return Event(int(at), kind, value)
+    if kind == "pedal":
+        value, sep, at = spec.partition("@")
+        v = float(value) if sep else float("nan")
+        if not sep or not (-1.0 <= v <= 1.0):
+            raise ValueError(f"pedal needs V@MS with -1 <= V <= 1: {spec!r}")
+        return Event(int(at), kind, v)
+    if kind in ("focus", "input_menu", "larp_page", "pause"):
+        value, sep, at = spec.partition("@")
+        if not sep or value not in ("0", "1"):
+            raise ValueError(f"{kind} needs 0@MS or 1@MS: {spec!r}")
+        return Event(int(at), kind, value == "1")
+    if kind == "axis":
+        from .input_engine import IN_AXIS, parse_input
+        head, sep, at = spec.partition("@")
+        token, eq, vals = head.partition("=")
+        at, plus, ramp = at.partition("+")
+        i = parse_input(token)
+        if not sep or not eq or i is None or i.type != IN_AXIS:
+            raise ValueError(f"axis needs PAD_LT=V@MS or PAD_LT=FROM:TO@MS+RAMP: {spec!r}")
+        a, colon, b = vals.partition(":")
+        start = float(a)
+        end = float(b) if colon else start
+        return Event(int(at), kind, (token, start, end), int(ramp) if plus else 0)
     value, _, at = spec.partition("@")
     at, plus, hold = at.partition("+")
     if plus and kind != "press":
@@ -58,6 +109,11 @@ def parse(kind: str, spec: str) -> Event:
         if len(parts) != 3:
             raise ValueError(f"waypoint needs X,Y,Z: {spec!r}")
         v: object = Vector3(*parts)
+    elif kind == "press" and is_input_token(value):
+        from .input_engine import parse_input
+        if parse_input(value) is None:
+            raise ValueError(f"unknown input {value!r}: {spec!r}")
+        v = value
     elif kind == "press":
         v = joaat(value) if value[:1].isalpha() else int(value, 0)
     else:
@@ -71,8 +127,21 @@ def parse(kind: str, spec: str) -> Event:
 
 
 def apply(backend, ev: Event) -> None:
-    if ev.kind == "press":
+    if ev.kind == "press" and isinstance(ev.value, str):
+        backend.press_input(ev.value, ev.hold)
+    elif ev.kind == "press":
         backend.press_control(0, ev.value, ev.hold)
+    elif ev.kind == "axis":
+        token, start, end = ev.value
+        backend.set_axis(token, start, end, ev.hold)
+    elif ev.kind in ("focus", "input_menu", "larp_page"):
+        backend.input_event(ev.kind, ev.value)
+    elif ev.kind == "vehicle":
+        backend.vehicle_event(ev.value)
+    elif ev.kind == "pause":
+        backend.pause_event(ev.value)
+    elif ev.kind == "pedal":
+        backend.set_pedal(ev.value)
     elif ev.kind == "damage":
         backend.damage_player(ev.value)
     elif ev.kind == "wanted":
@@ -87,8 +156,10 @@ def apply(backend, ev: Event) -> None:
         backend.ui.set_menu_open(ev.value == "1")
 
 
-def drive(sched, backend, ms: int, events: list[Event] = (), frame_ms: int = 16) -> int:
-    """Tick ``sched`` for ``ms`` of mock time, firing ``events``. Returns the elapsed time."""
+def drive(sched, backend, ms: int, events: list[Event] = (), frame_ms: int = 16, after_tick=None) -> int:
+    """Tick ``sched`` for ``ms`` of mock time, firing ``events``. Returns the elapsed time. ``after_tick(t)`` runs
+    after each tick's scripts and before ``backend.step`` (where ``backend.draw.transcript`` holds that tick's
+    drawing; the step starts the next draw frame)."""
     draw = getattr(getattr(backend, "ui", None), "frame", None)  # MockUi / CAbiUi over gta6mod_mock.dll
     if draw is not None and not getattr(backend.ui, "is_mock", True):
         draw = None
@@ -98,6 +169,8 @@ def drive(sched, backend, ms: int, events: list[Event] = (), frame_ms: int = 16)
             if ev.at == t:
                 apply(backend, ev)
         sched.tick()
+        if after_tick is not None:
+            after_tick(t)
         backend.step(frame_ms)
         if draw is not None:
             draw()

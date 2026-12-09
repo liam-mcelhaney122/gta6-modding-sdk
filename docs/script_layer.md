@@ -70,7 +70,13 @@ so a re-db update that verifies or renames a native changes nothing here.
 | streaming | `models.hash_of`, `.is_valid`, `.request(model, timeout_ms)` (generator), `.release(model)` | `game.models.hashOf/isValid/request/release` |
 | world | `world.waypoint()`, `.ground_z(x, y)`, `.find_ground(x, y, timeout_ms)` (generator), `.request_collision(pos)`, `.set_time_scale(s)` | same |
 | clock | `clock.time()`, `clock.set_time(h, m, s)`, `clock.add(h, m, s)`, `clock.pause(on)` | same |
+| registry | `registry.ped(id)`, `.vehicle`, `.train`, `.prop`, `.pickup`, `.weapon_pickup`, `.perschar_ped`, `.perschar`, `.volume`, `.scenario_point` (below) | `game.registry.ped(id)`, `.vehicle`, `.train`, `.prop`, `.pickup`, `.weaponPickup`, `.perscharPed`, `.perschar`, `.volume`, `.scenarioPoint` |
+| 2D drawing | `draw.rect(x, y, w, h, color, heading=0.0, p0=0)`, `draw.sprite_with_uv(dict_raw, name_raw, x, y, w, h, color, uv, heading=0.0)` | `game.draw.rect(x, y, w, h, color, heading?, p0?)`, `game.draw.spriteWithUv(...)` |
+| objective (HUD) | `ui.objective(text, ms)`, `ui.clear_objective()`, `ui.objective_displayed()` (`gta6mod.ui`) | `ui.objective`, `ui.clearObjective`, `ui.objectiveDisplayed` (`@gta6/ui`) |
+| hashed names | `hash_of(name_or_hash)`, `Ped.set_blackboard_hash(var, value, remove_timer)`, `Ped.task_react(to, coords, reaction, p6, p7, p8)`, `Entity.decor_set_string(name, value)`, `decor.register(name, type)`, `player.set_wanted(n)`, `world.add_relationship_group(name)`, `world.remove_relationship_group(group)` | `game.hashOf`, `ped:setBlackboardHash`, `ped:taskReact`, `ent:decorSetString`, `game.decor.register`, `player.setWanted`, `world.addRelationshipGroup`, `world.removeRelationshipGroup` |
 | input | `controls.just_pressed(action, pad)`, `.pressed`, `.just_released`, `.released`, `.normal`, `.disable`, `.enable`; actions `Control.*`, groups `ControlGroup.*` (`gta6mod.controls`, [reference](api/controls.md)) | same; tables in `@gta6/controls`, re-exported as `game.Control` / `game.ControlGroup` |
+| mod input ([input.md](input.md)) | `a = m.action(name, default=Pad.RB, key=Key["2"], analog=)`, `@m.on_action(a, on=, ms=, repeat_ms=, max_ms=)`, `m.claim(*actions, when=)`, `m.inject(buttons=, lt=, ...)`; tokens `Pad`, `Key`, `chord`, `threshold`, `PadBit` | `m.action(name, opts)`, `m.onAction(a, fn, opts)`, `m.claim(list, opts)`, `m.inject(state)`; `game.Pad`, `game.Key`, `game.chord`, `game.threshold`, `game.PadBit`, `game.input` |
+| vehicle and drivetrain ([vehicle.md](vehicle.md)) | `player.vehicle_state()`, `gta6mod.vehicle` (`state`, `seat`, `player_vehicle_id`, `drivetrain.read/set_*`), holds `m.drivetrain()`, `player.drivetrain()`, `Vehicle.drivetrain` (`set_gear`, `set_clutch`, ..., `release`), `vibrate(ms, strength)` | `game.player.vehicleState()`, `@gta6/vehicle`, `@gta6/drivetrain` (`read`, `setGear`, ...), holds `m.drivetrain()`, `game.player.drivetrain()`, `veh:drivetrain()` (`h:setGear`, ..., `h:release`), `game.vibrate(ms, strength)` |
 | offline | `gta6mod.scenario` (timed mock events), `script.reset()`, `MockBackend(quiet=True).logs` | `g6_luau_runner` flags |
 
 Two language rules:
@@ -113,6 +119,35 @@ Two language rules:
   `g6_plugin_stop` on the game script thread before `g6_plugin_unload` (`gta6mod.h`, API 0.2), so toggle cleanup
   can still call natives; without a script tick within 1 s it calls it from the shutdown thread, where natives are
   refused.
+
+## Helpers for natives named or retyped after phase 1
+
+Added for the natives that findings/phase5/32 (registry, SET_PLAYER_WANTED_LEVEL, ADD_RELATIONSHIP_GROUP), 34 (draw
+builder, compare-proven `Hash` keys), 36 (traced consumers), 37 (script text objects) and 38 (`Hash` by script
+evidence, `_UILOG_IS_CACHED_OBJECTIVE_DISPLAYED`) named or retyped. Every one is **unverified live**: the natives
+are `observed`, so real backends refuse them without `allow_unverified`, exactly as the raw wrappers. Arguments
+whose meaning is unknown are passed unchanged under an honest name (`p0`, `p6`, `texture_dict_raw`,
+`remove_timer`, `decor_type`). A name argument goes through `hash_of` / `game.hashOf`: a string is joaat-ed
+lower-cased like GET_HASH_KEY, a number is the hash itself (pass the number for a case-sensitive key).
+
+| Helper (Python / Luau) | Native(s) | Confidence | What the evidence supports, and what not |
+|---|---|---|---|
+| `registry.*` / `game.registry.*` | the ten `_GET_REGISTERED_*` | name high | A 32-bit id resolved in the running script's scope; a typed builder returns the member's 16-byte handle only for a matching type tag, otherwise null (returned as None / nil). `ped` also takes a perschar member (its ped). `perschar` and `scenario_point` return the raw 16-byte handle (not entities); `volume` returns the 32-bit handle, None for -1. **The id's meaning is unknown**, so it is an int only; a string is refused, not hashed. |
+| `draw.rect` / `game.draw.rect` | `_DRAW_RECT` | medium | Centre x/y, width, height and four 0..255 colour ints reach the 2D draw builder `0x143c34710`; items come from a per-frame buffer (draw every tick). Unknown: coordinate units, the `heading` float's effect, the colour order (nativedb's), and `p0` (mapped through an 8-entry table, stored only when non-zero; default 0). |
+| `draw.sprite_with_uv` / `game.draw.spriteWithUv` | `_DRAW_SPRITE_WITH_UV` | medium | As `rect`, plus two UV pairs (u1, v1, u2, v2). The two 64-bit texture arguments are passed raw: whether they are string objects or keys is not established, so no name-based form exists yet. |
+| `ui.objective_displayed` / `ui.objectiveDisplayed` | `_UILOG_IS_CACHED_OBJECTIVE_DISPLAYED` | medium | True while the objective manager's flag is set and its text is not empty; the flag clears when PRINT's display time runs out (per-frame countdown) or on CLEAR. Whether the text is drawn is G-087. `ui.objective` / `clear_objective` (G-120) are unchanged. |
+| `player.set_wanted` / `player.setWanted` | `SET_PLAYER_WANTED_LEVEL` | medium | Takes the player ped (G-090), requests the level with three fixed flags of unknown meaning; 0 takes the clear path. Same-frame application and the max-level cap are not established. |
+| `Ped.set_blackboard_hash` / `ped:setBlackboardHash` | `_SET_PED_BLACKBOARD_HASH` | param: script evidence | Same handler code as the int setter, key tagged bit 33; the value is a hash (203 wrapped constants). No getter: `_GET_PED_BLACKBOARD_HASH`'s tag was not decoded. `remove_timer` raw. |
+| `Entity.decor_set_string` / `ent:decorSetString`, `decor.register` / `game.decor.register` | `DECOR_SET_STRING`, `DECOR_REGISTER` | keys compare-proven, value script evidence | The value is stored only into a decorator entry of type 4; which `decor_type` makes that entry is not established. |
+| `Ped.task_react` / `ped:taskReact` | `TASK_REACT` | param: script evidence | The handler builds a task and copies the reaction key into it; reaction keys are shared with TASK_COWER and the emotional-preset natives. `p6`, `p7`, `p8` raw; accepted reactions unknown. |
+| `world.add_relationship_group` / `world.addRelationshipGroup`, `remove_relationship_group` | `ADD_RELATIONSHIP_GROUP`, `REMOVE_RELATIONSHIP_GROUP` | medium | Finds or creates the group by a 32-bit hash (GTA V took a string), writes the group hash back (returned; None / nil when the native returns false, as for 0), and ties it to the calling script's resources. |
+
+Not wrapped, on purpose: `USE_PARTICLE_FX_ASSET` (in 1.0.2.1 its handler only stores a value that readers test for
+zero, findings/phase5/36 §3, so a "use this asset" helper would claim behaviour the code does not show) and
+`_ANIMPOSTFX_STOP_TAG` (typed `Hash` from 3 sites; the consumer of the command it queues was not found). Both
+clean names (`names.graphics.use_particle_fx_asset`, `names.graphics.animpostfx_stop_tag`) already take a name or a
+hash. The script String (`S`) natives take a `str` directly through their generated wrapper, so no helper adds
+anything there (`_BUSYSPINNER_SET_TEXT`; `START_SCRIPT_FIRE` has unknown slots).
 
 Entity wrappers hold the 16-byte handle unchanged (Python int, Luau buffer). They never build or modify a
 handle themselves. A wrapper whose handle is 0 (`lo == 0`) is falsy in Python (`if not veh:`), and `isValid()` in Luau.
@@ -162,6 +197,26 @@ Mock semantics, identical in `runtime/mock.py` and `runtime/src/mock_world.cpp` 
 - Scenario points (`h`, 16-byte non-entity handles): `_GET_REGISTERED_SCENARIO_POINT(id)` returns
   lo = `0x5C00000000000000 | id`, hi = `0x5C5C` for a non-zero id and 16 zero bytes for 0.
   `DOES_SCENARIO_POINT_EXIST(point)` is true only for such a handle with both halves intact.
+- Script entity registry (both mocks, same table): id `0xA001` ped (entity `0x2001`), `0xA002` vehicle (`0x2002`),
+  `0xA003` prop, `0xA004` pickup, `0xA005` weaponpickup (`0x2003`-`0x2005`, objects), `0xA006` train (`0x2006`,
+  a vehicle), `0xA007` perschar (ped `0x2007`; perschar handle lo = `0x9C00000000000000 | id`, hi = `0x9C9C`),
+  `0xA008` volume (handle 8). A lookup returns the member only for its own type (the ped lookup also for the
+  perschar, returning its ped); anything else gives a null handle or volume -1. Entities are created on their first
+  lookup (not script-owned, at the origin, heading 0, model joaat of the tag, health 1000 vehicle / 200 otherwise).
+- `_DRAW_RECT` / `_DRAW_SPRITE_WITH_UV` clamp colours to 0..255 and log `draw rect X Y W H heading HD rgba R G B A
+  p0 P0` / `draw sprite 0xDICT 0xNAME X Y W H heading HD rgba R G B A uv U1 V1 U2 V2` (`%.3f`, heading `%.1f`)
+  whenever the item differs from the last one of its kind logged.
+- Objective: PRINT(ms) on a non-empty text sets the display flag and a display time of `ms` game ms (negative: no
+  timeout, a mock assumption); SET while displayed restarts it at 7500 ms (findings 35 §5); CLEAR clears text and
+  flag. `_UILOG_IS_CACHED_OBJECTIVE_DISPLAYED` = text not empty, flag set, time left.
+- `SET_PLAYER_WANTED_LEVEL` (player ped only) sets the level (at least 0; the max is not applied).
+  `_SET_PED_BLACKBOARD_HASH` stores and logs `blackboard hash on 0xPED: 0xVAR = 0xVALUE (remove timer T)` for a
+  ped. `DECOR_REGISTER` records the type; `DECOR_SET_STRING` returns true, stores and logs `decor string on 0xENT:
+  0xNAME = 0xVALUE` only for an existing entity and a decorator registered with type 4 (that the registered type
+  is the checked field is a mock assumption). `TASK_REACT` logs `task react 0xPED: to 0xTARGET at X Y Z reaction
+  0xR p6 %.2f p7 %.2f p8 N` for a ped. `ADD_RELATIONSHIP_GROUP` writes the name hash back and returns true for a
+  non-zero name (mock assumption), logging `relationship group added 0xNAME`; `REMOVE_RELATIONSHIP_GROUP` logs
+  `relationship group removed 0xNAME` for a known group.
 - Clock starts 12:00:00 and does not advance by itself. `ADD_TO_CLOCK_TIME` normalises and wraps at 24 h.
   `PAUSE_CLOCK` and `SET_TIME_SCALE` only store their value.
 - Controls on group 0 only. A press is just pressed on its tick and held until its release time
@@ -192,7 +247,8 @@ transcript for the same frame function.
   `input_text <label> = <text>`, `combo <label> = <index> (<item>)`, `separator`, `same_line`,
   `tree_node <label>[ (open)]`, `tree_pop`, `tab_bar <id>`, `tab_item <label>[ (selected)]`, `end_tab_item`,
   `end_tab_bar`, `color_edit <label> = <r> <g> <b> <a>` (`%.3f`), `plot_lines <label> (<n> values[, <overlay>])`.
-  Indices are 0-based in the transcript (Luau's `ui.combo` is 1-based).
+  Indices are 0-based in the transcript (Luau's `ui.combo` is 1-based). HUD drawing (`ui.draw`) writes one
+  `draw ...` line per call (formats: sdk/docs/ui_draw.md, "Mock transcript"); a clip rect left pushed is an error.
 - `--ui-click LABEL@MS` / `ui_click`: the next widget with exactly that label clicks (a button returns true once,
   a checkbox flips, a tree node opens or closes, a tab is selected, a closable window's close button).
   `--ui-set LABEL=VALUE@MS` / `ui_set`: checkbox `1`/`0`, slider number (clamped), input text, combo index or item
@@ -247,6 +303,12 @@ Logs use the mod name as the source (`[INFO] god_mode: god mode ON`). Floats use
   success `put_into(veh)` and log `spawned adder and seated the player`.
   Every 1000 ms: if the player is in a vehicle with `health < max_health`, repair it and log
   `repaired vehicle (<before> -> <after>)`.
+- **objective_overlay**, action `INPUT_CONTEXT`. Press: `ui.objective("Reach the marker", 1000)`, log
+  `objective set`. Every tick: if `objective_displayed()`, `draw.rect(0.5, 0.08, 0.32, 0.05, (0, 0, 0, 160))`;
+  when the displayed state changes, log `objective displayed` / `objective gone`. Scenario `--press
+  INPUT_CONTEXT@496`, 2000 ms: the mod logs `objective set`, `objective displayed`, `objective gone`; the mock logs
+  `objective shown: Reach the marker (1000 ms)`, one `draw rect 0.500 0.080 0.320 0.050 heading 0.0 rgba 0 0 0 160
+  p0 0` and `objective cleared`.
 - **time_control**, actions `INPUT_MULTIPLAYER_INFO` and `INPUT_SPECIAL_ABILITY`. Time scales cycle 1.0 → 0.5 → 0.2 → 1.0.
   `INPUT_MULTIPLAYER_INFO` tapped (released at most 300 ms after the press): set the next scale, log
   `time scale <s %.2f>`. `INPUT_MULTIPLAYER_INFO` held 1000 ms, and on stop: if the scale is not 1.0, set 1.0
@@ -263,6 +325,7 @@ with the same behaviour and the same log lines.
 | `never_wanted` | `INPUT_VEH_HEADLIGHT` (H) toggle | saving and restoring game state, periodic clearing |
 | `waypoint_teleport` | `INPUT_VEH_DUCK` (X) teleport | waypoint read, collision request, ground probe with retry and timeout, teleport with vehicle |
 | `vehicle_spawner` | `INPUT_CONTEXT_SECONDARY` (Q) spawn | model streaming, offsets, seating the player, auto-repair loop |
+| `objective_overlay` | `INPUT_CONTEXT` (E) show | `ui.objective` / `objective_displayed`, `draw.rect` every tick (all medium, unverified live) |
 | `time_control` | `INPUT_MULTIPLAYER_INFO` (Z) tap: cycle time scale, hold 1 s: reset it; `INPUT_SPECIAL_ABILITY` +1 hour (GTA V's `SPECIAL_ABILITY_SECONDARY` does not exist in GTA VI) | tap and hold on one key, clock and time scale, restore on stop |
 
 ## Unknowns (kept visible, not guessed)
@@ -284,8 +347,9 @@ with the same behaviour and the same log lines.
   `allow_unverified`. The helpers do not bypass that.
 - **Unload hook** (resolved, G-086): the stop event above. It is offline-tested only (mocks, `plugin_check`,
   the runtime self-test with fake plugins); no unload has run in game.
-- **No on-screen text yet.** No notification or text-draw native is named in 1.0.2.1, so feedback goes to
-  `log`.
+- **On-screen output is unverified.** The only script text path is the objective line (`ui.objective`, G-087/G-120)
+  and the only draw natives are `_DRAW_RECT` / `_DRAW_SPRITE_WITH_UV` (medium); none has been seen on screen. Mod
+  feedback still goes to `log` first.
 
 ## Phases
 

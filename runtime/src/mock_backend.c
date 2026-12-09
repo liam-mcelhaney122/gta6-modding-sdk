@@ -12,10 +12,18 @@
  *   anchor_address         -> address manifest (exe SHA-256 -> RVAs) + pattern fallback
  *   vfs_add_overlay        -> fiDevice / file-layer hooks (mods/ overlay)
  *   ui                     -> g6ui.dll: Dear ImGui on the host's swap chain (here: a recorder, "Mock UI")
+ *   input                  -> XInput, keys and LarpCity's shared page (here: scripted state and a page in memory)
+ *   vehicle_state          -> guarded reads of the title's player/vehicle state (here: a scripted seat and pause)
+ *   drivetrain             -> physics-substep hooks applying targets (here: the mock car, g6_vehicle_sim.h)
  */
 #define G6_BUILDING_RUNTIME 1
 #include "gta6mod/gta6mod.h"
 #include "gta6mod/script_objects.h"
+
+#include "g6_input_engine.h"
+#include "g6_vehicle_sim.h"
+#include "ui_draw_check.h"
+#include "g6_text_raster.h"   /* the draw layer's engine (g6_draw_engine.h) and the GDI text rasteriser */
 
 #include <stdarg.h>
 #include <stdio.h>
@@ -474,6 +482,180 @@ static g6_status G6_CALL ui_imgui_info(g6_ui_imgui_info* out) {
     return G6_E_NOT_IMPLEMENTED;  /* the mock has no ImGui */
 }
 
+/* ------------------------------------------------------------ mock HUD drawing (g6_ui_draw_api)
+ * Each draw call appends one "draw ..." line to the transcript (formats: sdk/docs/ui_draw.md, "Mock transcript";
+ * gta6mod/runtime/mock_ui.py writes the same lines). Input is checked by ui_draw_check.h as in g6ui.dll: a refused
+ * call writes "draw <fn> rejected: <why>" and draws nothing. Outside a frame callback calls do nothing. The mock
+ * has no budget. text_size uses the mock font (13 px, 7 px advance). */
+static int      g_ui_clips;         /* clip rects the running callback pushed */
+
+static void ui_col(char out[10], uint32_t c) {
+    snprintf(out, 10, "#%02x%02x%02x%02x", (unsigned)(c & 0xFFu), (unsigned)((c >> 8) & 0xFFu), (unsigned)((c >> 16) & 0xFFu),
+             (unsigned)(c >> 24));
+}
+static int32_t ui_refuse(const char* fn, const char* why) {
+    ui_line("draw %s rejected: %s", fn, why);
+    ++g_ui_errors;
+    return 0;
+}
+
+static g6_status G6_CALL dr_viewport(g6_ui_viewport* out) {
+    if (!out || out->size < sizeof(g6_ui_viewport)) return G6_E_INVALID_ARG;
+    out->display_w = 1920.f;
+    out->display_h = 1080.f;
+    out->dpi_scale = 1.f;
+    out->font_size = G6DC_MOCK_FONT_SIZE;
+    out->_pad = 0;
+    out->frame = g_ui_frame_no ? g_ui_frame_no - 1u : 0u;   /* the frame drawn last (or now) */
+    return G6_OK;
+}
+static g6_status G6_CALL dr_text_size(float size, const char* text, float* w, float* h) {
+    if (w) *w = 0.f;
+    if (h) *h = 0.f;
+    if (!w || !h || !g6dc_text_size(size) || g6dc_text_len(text) < 0) return G6_E_INVALID_ARG;
+    g6dc_mock_text_size(size, text, w, h);
+    return G6_OK;
+}
+static int32_t G6_CALL dr_set_layer(uint32_t layer) {
+    const char* why;
+    if (!g_ui_in_frame) return 0;
+    if ((why = g6dc_check_layer(layer)) != NULL) return ui_refuse("set_layer", why);
+    ui_line("draw layer %s", layer == G6_UI_LAYER_FOREGROUND ? "foreground" : "background");
+    return 1;
+}
+static int32_t G6_CALL dr_push_clip(float x0, float y0, float x1, float y1) {
+    const char* why;
+    if (!g_ui_in_frame) return 0;
+    if ((why = g6dc_check_rect4(x0, y0, x1, y1)) != NULL) return ui_refuse("push_clip_rect", why);
+    if (g_ui_clips >= G6_UI_DRAW_MAX_CLIP_DEPTH) return ui_refuse("push_clip_rect", "clip rects nested deeper than 32");
+    ++g_ui_clips;
+    ui_line("draw clip %.1f,%.1f %.1f,%.1f", (double)x0, (double)y0, (double)x1, (double)y1);
+    return 1;
+}
+static int32_t G6_CALL dr_pop_clip(void) {
+    if (!g_ui_in_frame) return 0;
+    if (g_ui_clips <= 0) return ui_refuse("pop_clip_rect", "no clip rect of this callback is pushed");
+    --g_ui_clips;
+    ui_line("draw unclip");
+    return 1;
+}
+static int32_t G6_CALL dr_line(float x0, float y0, float x1, float y1, uint32_t rgba, float t) {
+    const char* why;
+    char c[10];
+    if (!g_ui_in_frame) return 0;
+    if ((why = g6dc_check_line(x0, y0, x1, y1, t)) != NULL) return ui_refuse("line", why);
+    ui_col(c, rgba);
+    ui_line("draw line %.1f,%.1f %.1f,%.1f %s w=%.1f", (double)x0, (double)y0, (double)x1, (double)y1, c, (double)t);
+    return 1;
+}
+static int32_t G6_CALL dr_polyline(const g6_ui_vec2* p, int32_t n, uint32_t rgba, float t, uint32_t flags) {
+    const char* why;
+    char c[10];
+    if (!g_ui_in_frame) return 0;
+    if ((why = g6dc_check_polyline(p, n, t, flags)) != NULL) return ui_refuse("polyline", why);
+    ui_col(c, rgba);
+    ui_line("draw polyline %d points from %.1f,%.1f %s %s w=%.1f", n, (double)p[0].x, (double)p[0].y,
+            (flags & G6_UI_POLYLINE_CLOSED) ? "closed" : "open", c, (double)t);
+    return 1;
+}
+static int32_t G6_CALL dr_convex(const g6_ui_vec2* p, int32_t n, uint32_t rgba) {
+    const char* why;
+    char c[10];
+    if (!g_ui_in_frame) return 0;
+    if ((why = g6dc_check_points(p, n, 3)) != NULL) return ui_refuse("convex_poly_filled", why);
+    ui_col(c, rgba);
+    ui_line("draw convex_poly_filled %d points from %.1f,%.1f %s", n, (double)p[0].x, (double)p[0].y, c);
+    return 1;
+}
+static int32_t G6_CALL dr_circle(float cx, float cy, float r, uint32_t rgba, int32_t seg, float t) {
+    const char* why;
+    char c[10];
+    if (!g_ui_in_frame) return 0;
+    why = g6dc_check_circle(cx, cy, r, seg);
+    if (!why && !g6dc_thickness(t)) why = "thickness not in (0, 256]";
+    if (why) return ui_refuse("circle", why);
+    ui_col(c, rgba);
+    ui_line("draw circle %.1f,%.1f r=%.1f %s seg=%d w=%.1f", (double)cx, (double)cy, (double)r, c, seg, (double)t);
+    return 1;
+}
+static int32_t G6_CALL dr_circle_filled(float cx, float cy, float r, uint32_t rgba, int32_t seg) {
+    const char* why;
+    char c[10];
+    if (!g_ui_in_frame) return 0;
+    if ((why = g6dc_check_circle(cx, cy, r, seg)) != NULL) return ui_refuse("circle_filled", why);
+    ui_col(c, rgba);
+    ui_line("draw circle_filled %.1f,%.1f r=%.1f %s seg=%d", (double)cx, (double)cy, (double)r, c, seg);
+    return 1;
+}
+static int32_t G6_CALL dr_arc(float cx, float cy, float r, float a0, float a1, uint32_t rgba, int32_t seg, float t) {
+    const char* why;
+    char c[10];
+    if (!g_ui_in_frame) return 0;
+    why = g6dc_check_arc(cx, cy, r, a0, a1, seg);
+    if (!why && !g6dc_thickness(t)) why = "thickness not in (0, 256]";
+    if (why) return ui_refuse("arc", why);
+    ui_col(c, rgba);
+    ui_line("draw arc %.1f,%.1f r=%.1f %.3f..%.3f %s seg=%d w=%.1f", (double)cx, (double)cy, (double)r, (double)a0, (double)a1, c,
+            seg, (double)t);
+    return 1;
+}
+static int32_t G6_CALL dr_ring(float cx, float cy, float ri, float ro, float a0, float a1, uint32_t rgba, int32_t seg) {
+    const char* why;
+    char c[10];
+    if (!g_ui_in_frame) return 0;
+    if ((why = g6dc_check_ring(cx, cy, ri, ro, a0, a1, seg)) != NULL) return ui_refuse("ring_filled", why);
+    ui_col(c, rgba);
+    ui_line("draw ring_filled %.1f,%.1f r=%.1f..%.1f %.3f..%.3f %s seg=%d", (double)cx, (double)cy, (double)ri, (double)ro,
+            (double)a0, (double)a1, c, seg);
+    return 1;
+}
+static int32_t G6_CALL dr_rect(float x0, float y0, float x1, float y1, uint32_t rgba, float rounding, float t) {
+    const char* why;
+    char c[10];
+    if (!g_ui_in_frame) return 0;
+    why = g6dc_check_rect(x0, y0, x1, y1, rounding);
+    if (!why && !g6dc_thickness(t)) why = "thickness not in (0, 256]";
+    if (why) return ui_refuse("rect", why);
+    ui_col(c, rgba);
+    ui_line("draw rect %.1f,%.1f %.1f,%.1f %s round=%.1f w=%.1f", (double)x0, (double)y0, (double)x1, (double)y1, c,
+            (double)rounding, (double)t);
+    return 1;
+}
+static int32_t G6_CALL dr_rect_filled(float x0, float y0, float x1, float y1, uint32_t rgba, float rounding) {
+    const char* why;
+    char c[10];
+    if (!g_ui_in_frame) return 0;
+    if ((why = g6dc_check_rect(x0, y0, x1, y1, rounding)) != NULL) return ui_refuse("rect_filled", why);
+    ui_col(c, rgba);
+    ui_line("draw rect_filled %.1f,%.1f %.1f,%.1f %s round=%.1f", (double)x0, (double)y0, (double)x1, (double)y1, c, (double)rounding);
+    return 1;
+}
+static int32_t G6_CALL dr_text(float x, float y, float size, uint32_t rgba, uint32_t align, const char* text) {
+    static const char* const h[] = { "left", "center", "right" };
+    static const char* const v[] = { "top", "middle", "bottom" };
+    const char* why;
+    char c[10];
+    char esc[2 * G6_UI_DRAW_MAX_TEXT_BYTES + 1];   /* "\n" (2 chars) for each line break: one transcript line per call */
+    size_t n = 0;
+    if (!g_ui_in_frame) return 0;
+    if ((why = g6dc_check_text(x, y, size, align, text)) != NULL) return ui_refuse("text", why);
+    for (const char* s = text; *s; ++s) {
+        if (*s == '\n') { esc[n++] = '\\'; esc[n++] = 'n'; }
+        else esc[n++] = *s;
+    }
+    esc[n] = 0;
+    ui_col(c, rgba);
+    ui_line("draw text %.1f,%.1f size=%.1f %s %s %s %s", (double)x, (double)y, (double)size, c, h[align & 3u], v[(align >> 2) & 3u], esc);
+    return 1;
+}
+
+static const g6_ui_draw_api g_ui_draw_api = {
+    sizeof(g6_ui_draw_api), G6_UI_ABI_MAJOR, G6_UI_ABI_MINOR,
+    dr_viewport, dr_text_size, dr_set_layer, dr_push_clip, dr_pop_clip, dr_line, dr_polyline, dr_convex, dr_circle,
+    dr_circle_filled, dr_arc, dr_ring, dr_rect, dr_rect_filled, dr_text,
+};
+static const g6_ui_draw_api* G6_CALL ui_draw(void) { return &g_ui_draw_api; }
+
 static const g6_ui_api g_ui_api = {
     sizeof(g6_ui_api), G6_UI_ABI_MAJOR, G6_UI_ABI_MINOR,
     ui_frame_register, ui_frame_unregister, ui_imgui_info,
@@ -481,9 +663,709 @@ static const g6_ui_api g_ui_api = {
     ui_slider_int, ui_slider_float, ui_input_text, ui_combo, ui_separator, ui_same_line,
     ui_tree_node, ui_tree_pop, ui_begin_tab_bar, ui_end_tab_bar, ui_begin_tab_item, ui_end_tab_item,
     ui_color_edit, ui_plot_lines,
+    ui_draw,
 };
 
 static const g6_ui_api* G6_CALL host_ui(void) { return &g_ui_api; }
+
+/* ------------------------------------------------------------ mock input
+ * The shared engine (g6_input_engine.h) over scripted host state. The snapshot of a tick is taken at the first
+ * input query of the tick (the clock changed since the last one), or at the end of g6_mock_step when nothing asked,
+ * so every frame has one; claims and injection are written to the simulated page after the tick's scripts ran. */
+#define MOCK_DISABLE_CONTROL_ACTION 0xFE99B66D079CF6BCull   /* DISABLE_CONTROL_ACTION, 'iub>n' (observed) */
+
+static g6ie_engine      g_in;
+static g6ie_raw         g_in_raw;          /* scripted host state */
+static uint32_t         g_in_gate;
+static uint64_t         g_in_snap_ms = UINT64_MAX;
+static int              g_in_ready;
+static G6_ALIGNAS(4096) unsigned char g_page_mem[4096];
+static int              g_page_present;
+static g6ie_page_writer g_page_w;
+static char             g_in_ini[1024];
+static uint32_t         g_in_disables;
+static uint32_t         g_in_seq;
+
+static FILE* mock_fopen(const char* path, const char* mode) {
+    FILE* f = NULL;
+#if defined(_MSC_VER)
+    if (fopen_s(&f, path, mode) != 0) f = NULL;
+#else
+    f = fopen(path, mode);
+#endif
+    return f;
+}
+
+static void input_ready(void) {
+    if (g_in_ready) return;
+    g_in_ready = 1;
+    g6ie_init(&g_in);
+    memset(&g_in_raw, 0, sizeof g_in_raw);
+    for (uint32_t s = 0; s < G6_INPUT_MAX_PADS; ++s) g_in_raw.pads[s].size = sizeof(g6_pad_state);
+    g_in_raw.pads[0].connected = 1;
+    g_in_raw.page.size = sizeof(g6_pad_state);
+}
+
+static g6ie_vpage* mock_page(void) { return g_page_present ? (g6ie_vpage*)(void*)g_page_mem : NULL; }
+
+static void input_snapshot(void) {
+    input_ready();
+    if (g_in_snap_ms == g_clock_ms) return;
+    g_in_snap_ms = g_clock_ms;
+    g6ie_update(&g_in, &g_in_raw, g_in_gate, g_clock_ms);
+}
+
+/* After the tick's scripts: claims and injection to the page, the claim fallback's disables. */
+static void input_end_tick(void) {
+    uint32_t acts[64];
+    g6_pad_state inj;
+    int active;
+    input_snapshot();
+    if (mock_page()) {
+        g6ie_page_claims(&g_in);
+        g6ie_page_write_claims(mock_page(), &g_in, &g_page_w);
+        active = g6ie_inject_combined(&g_in, &inj);
+        g6ie_page_write_inject(mock_page(), &inj, active, &g_page_w);
+    } else {
+        (void)g6ie_inject_combined(&g_in, &inj);   /* drops expired injectors */
+    }
+    {
+        const uint32_t n = g_in_gate ? 0u : g6ie_claim_disables(&g_in, acts, 64);
+        for (uint32_t i = 0; i < n; ++i) {
+            g6_native_call c;
+            memset(&c, 0, sizeof c);
+            c.size = sizeof c;
+            c.argc = 3;
+            c.args[0] = 0;
+            c.args[1] = acts[i];
+            c.args[2] = 0;
+            ++g_in_disables;
+            if (find_slot(MOCK_DISABLE_CONTROL_ACTION, 0)) {
+                const int f = g_ui_in_frame;
+                g_ui_in_frame = 0;
+                host_native_invoke_hash(MOCK_DISABLE_CONTROL_ACTION, &c);
+                g_ui_in_frame = f;
+            }
+        }
+    }
+}
+
+static g6_status input_query_ok(void) {
+    if (g_ui_in_frame) return G6_E_NOT_ON_SCRIPT_THREAD;   /* as natives: the render thread in game */
+    input_snapshot();
+    return G6_OK;
+}
+
+static g6_status G6_CALL in_frame_info(g6_input_frame* out) {
+    g6_status st;
+    if (!out || out->size < sizeof(g6_input_frame)) return G6_E_INVALID_ARG;
+    if ((st = input_query_ok()) != G6_OK) return st;
+    out->gate = g_in.gate | (g6ie_modal_count(&g_in) ? G6_INPUT_GATE_MODAL : 0u);
+    out->pads = 0;
+    for (uint32_t s = 0; s < G6_INPUT_MAX_PADS; ++s) if (g_in.raw.pads[s].connected) out->pads |= 1u << s;
+    out->sources = G6_INPUT_SOURCE_MOCK | G6_INPUT_SOURCE_KEYBOARD | (mock_page() ? G6_INPUT_SOURCE_PAGE : 0u);
+    out->frame = g_in.frame;
+    out->time_ms = g_in.time_ms;
+    return G6_OK;
+}
+static g6_status G6_CALL in_pad_state(uint32_t slot, g6_pad_state* out) {
+    g6_status st = input_query_ok();
+    return st != G6_OK ? st : g6ie_pad_state(&g_in, slot, out);
+}
+static int32_t G6_CALL in_key_down(uint32_t vk) {
+    if (input_query_ok() != G6_OK || vk > 255) return 0;
+    return g_in.raw.keys[vk] ? 1 : 0;
+}
+static g6_status G6_CALL in_action_register(const g6_input_action_desc* d, g6_input_action* out) {
+    char err[160];
+    g6_status st;
+    input_ready();
+    st = g6ie_register(&g_in, d, NULL, out, err, sizeof err);
+    if (st != G6_OK) host_log(G6_LOG_ERROR, "input", err);
+    return st;
+}
+static g6_status G6_CALL in_action_find(const char* name, g6_input_action* out) { input_ready(); return g6ie_find(&g_in, name, out); }
+static g6_status G6_CALL in_action_unregister(g6_input_action a) { input_ready(); return g6ie_unregister(&g_in, a); }
+static g6_status G6_CALL in_action_state(g6_input_action a, g6_input_action_state* out) {
+    g6_status st = input_query_ok();
+    return st != G6_OK ? st : g6ie_state(&g_in, a, out);
+}
+static g6_status G6_CALL in_action_bindings(g6_input_action a, char* buf, size_t cap) { input_ready(); return g6ie_bindings_text(&g_in, a, buf, cap); }
+static g6_status G6_CALL in_action_rebind(g6_input_action a, const char* text) {
+    char err[160];
+    g6_status st;
+    input_ready();
+    st = g6ie_rebind(&g_in, a, text, err, sizeof err);
+    if (st != G6_OK && err[0]) host_log(G6_LOG_WARN, "input", err);
+    return st;
+}
+static g6_status G6_CALL in_config_load(void) {
+    FILE* f;
+    char* text;
+    long n;
+    char err[200];
+    uint32_t bad;
+    input_ready();
+    if (!g_in_ini[0]) return G6_E_NOT_IMPLEMENTED;
+    f = mock_fopen(g_in_ini, "rb");
+    if (!f) return G6_E_INVALID_ARG;
+    fseek(f, 0, SEEK_END);
+    n = ftell(f);
+    fseek(f, 0, SEEK_SET);
+    if (n < 0 || n > (1L << 20)) { fclose(f); return G6_E_INVALID_ARG; }
+    text = (char*)calloc(1, (size_t)n + 1);
+    if (!text) { fclose(f); return G6_E_INTERNAL; }
+    n = (long)fread(text, 1, (size_t)n, f);
+    fclose(f);
+    text[n] = 0;
+    bad = g6ie_ini_parse(&g_in, text, err, sizeof err);
+    free(text);
+    if (bad) {
+        char msg[300];
+        snprintf(msg, sizeof msg, "%s: %u bad line(s) skipped; first: %s", g_in_ini, bad, err);
+        host_log(G6_LOG_WARN, "input", msg);
+    }
+    return G6_OK;
+}
+static g6_status G6_CALL in_config_save(void) {
+    static char buf[1 << 17];
+    FILE* f;
+    size_t n;
+    input_ready();
+    if (!g_in_ini[0]) return G6_E_NOT_IMPLEMENTED;
+    n = g6ie_ini_write(&g_in, buf, sizeof buf);
+    if (!n) return G6_E_INTERNAL;
+    f = mock_fopen(g_in_ini, "wb");
+    if (!f) return G6_E_INVALID_ARG;
+    if (fwrite(buf, 1, n, f) != n) { fclose(f); return G6_E_INTERNAL; }
+    fclose(f);
+    g_in.unsaved = 0;
+    return G6_OK;
+}
+static g6_status G6_CALL in_claim_set(g6_input_action a, int32_t active) { input_ready(); return g6ie_claim_set(&g_in, a, active); }
+static uint32_t G6_CALL in_caps(void) {
+    input_ready();
+    return (mock_page() ? (G6_INPUT_CAP_CLAIM_PAGE | G6_INPUT_CAP_INJECT) : 0u) | (g_in.ncm ? G6_INPUT_CAP_CLAIM_DISABLE : 0u);
+}
+static g6_status G6_CALL in_inject_set(const char* source, const g6_pad_state* st) {
+    g6_status q = input_query_ok();
+    if (q != G6_OK) return q;
+    if (!mock_page()) return G6_E_NOT_IMPLEMENTED;
+    return g6ie_inject_set(&g_in, source, st, g_in.frame);
+}
+
+static g6_status G6_CALL in_modal_set(const char* owner, int32_t active) {
+    input_ready();
+    return g6ie_modal_set(&g_in, owner, active, NULL);
+}
+static int32_t G6_CALL in_modal_held(const char* owner) { input_ready(); return g6ie_modal_held(&g_in, owner); }
+
+static const g6_input_api g_input_api = {
+    sizeof(g6_input_api), G6_INPUT_ABI_MAJOR, G6_INPUT_ABI_MINOR,
+    in_frame_info, in_pad_state, in_key_down,
+    in_action_register, in_action_find, in_action_unregister, in_action_state, in_action_bindings, in_action_rebind,
+    in_config_load, in_config_save,
+    in_claim_set, in_caps, in_inject_set,
+    in_modal_set, in_modal_held,
+};
+static const g6_input_api* G6_CALL host_input(void) { input_ready(); return &g_input_api; }
+
+G6_EXPORT g6_status G6_CALL g6_mock_input_set_pad(uint32_t slot, const g6_pad_state* st) {
+    input_ready();
+    if (slot >= G6_INPUT_MAX_PADS || (st && st->size < sizeof(g6_pad_state))) return G6_E_INVALID_ARG;
+    if (!st) { memset(&g_in_raw.pads[slot], 0, sizeof(g6_pad_state)); g_in_raw.pads[slot].size = sizeof(g6_pad_state); return G6_OK; }
+    g_in_raw.pads[slot] = *st;
+    g_in_raw.pads[slot].size = sizeof(g6_pad_state);
+    g_in_raw.pads[slot].connected = 1;
+    g_in_raw.pads[slot].sequence = ++g_in_seq;
+    return G6_OK;
+}
+G6_EXPORT g6_status G6_CALL g6_mock_input_set_key(uint32_t vk, int32_t down) {
+    input_ready();
+    if (vk > 255) return G6_E_INVALID_ARG;
+    g_in_raw.keys[vk] = down ? 1 : 0;
+    return G6_OK;
+}
+G6_EXPORT void G6_CALL g6_mock_input_set_gate(uint32_t gate) { input_ready(); g_in_gate = gate; }
+G6_EXPORT g6_status G6_CALL g6_mock_input_config(const char* path) {
+    input_ready();
+    g_in_ini[0] = 0;
+    if (!path) return G6_OK;
+    if (strlen(path) >= sizeof g_in_ini) return G6_E_INVALID_ARG;
+    memcpy(g_in_ini, path, strlen(path) + 1);
+    {
+        FILE* f = mock_fopen(g_in_ini, "rb");
+        if (!f) return G6_OK;
+        fclose(f);
+    }
+    return in_config_load();
+}
+G6_EXPORT void G6_CALL g6_mock_input_page(int32_t present) {
+    g6ie_vpage* p = (g6ie_vpage*)(void*)g_page_mem;
+    input_ready();
+    if (present && !g_page_present) {
+        memset(g_page_mem, 0, sizeof g_page_mem);
+        p->version = 1;
+        p->ext_version = 1;
+        p->ext_magic = G6IE_PAGE_EXT_MAGIC;
+        p->magic = G6IE_PAGE_MAGIC;
+        memset(&g_page_w, 0, sizeof g_page_w);
+    }
+    g_page_present = present != 0;
+}
+G6_EXPORT void* G6_CALL g6_mock_input_page_ptr(void) { return g_page_present ? (void*)g_page_mem : NULL; }
+G6_EXPORT uint32_t G6_CALL g6_mock_input_disables(void) { return g_in_disables; }
+G6_EXPORT void G6_CALL g6_mock_input_reset(void) {
+    g_in_ready = 0;
+    input_ready();
+    g_in_gate = 0;
+    g_in_snap_ms = UINT64_MAX;
+    g_page_present = 0;
+    memset(&g_page_w, 0, sizeof g_page_w);
+    g_in_ini[0] = 0;
+    g_in_disables = 0;
+}
+
+/* ------------------------------------------------------------------ vehicle state and drivetrain (API 0.6)
+ * The player's vehicle and the mock car (g6_vehicle_sim.h; sdk/docs/vehicle.md "Mock car"). The car is simulated in
+ * g6_mock_step after the tick's scripts; targets lapse on the mock game clock. */
+static g6vs_world g_vs;
+static int        g_vs_ready;
+
+static void vs_ready(void) {
+    if (!g_vs_ready) { g6vs_reset(&g_vs); g_vs_ready = 1; }
+}
+static int32_t G6_CALL vs_in_play(void) { vs_ready(); return g_vs.paused ? 0 : 1; }
+static int32_t G6_CALL vs_seat(void) { vs_ready(); return g6vs_seat_now(&g_vs); }
+static uint64_t G6_CALL vs_player_vehicle(void) { vs_ready(); return g_vs.vehicle; }
+static int32_t G6_CALL vs_is_aircraft(uint64_t v) { vs_ready(); return v != 0 && v == g_vs.vehicle && g_vs.aircraft; }
+static int32_t G6_CALL vs_cinematic(void) { return 0; }
+static g6_status G6_CALL vs_read(g6_vehicle_state* out) {
+    uint32_t size;
+    vs_ready();
+    if (!out || out->size < sizeof(g6_vehicle_state)) return G6_E_INVALID_ARG;
+    size = out->size;
+    memset(out, 0, sizeof(g6_vehicle_state));
+    out->size = size;
+    out->bound = 1;
+    out->in_play = g_vs.paused ? 0 : 1;
+    out->aircraft = (uint8_t)(g_vs.vehicle && g_vs.aircraft);
+    out->cinematic = 0;
+    out->seat = g6vs_seat_now(&g_vs);
+    out->why = g6vs_why(&g_vs);
+    out->vehicle_type = g_vs.vehicle ? (g_vs.aircraft ? G6VS_AIRCRAFT_TYPE : G6VS_CAR_TYPE) : 0xFFFFFFFFu;
+    out->vehicle = g_vs.vehicle;
+    return G6_OK;
+}
+static const g6_vehicle_state_api g_vehicle_api = {
+    sizeof(g6_vehicle_state_api), G6_VEHICLE_ABI_MAJOR, G6_VEHICLE_ABI_MINOR,
+    vs_in_play, vs_seat, vs_player_vehicle, vs_is_aircraft, vs_cinematic, vs_read,
+};
+static const g6_vehicle_state_api* G6_CALL host_vehicle_state(void) { vs_ready(); return &g_vehicle_api; }
+
+static g6_status G6_CALL dt_read(int32_t vehicle, g6_dt_reading* out) {
+    const g6vs_car* c = &g_vs.car;
+    uint32_t size, i;
+    int st;
+    vs_ready();
+    if (!out || out->size < sizeof(g6_dt_reading)) return G6_E_INVALID_ARG;
+    size = out->size;
+    memset(out, 0, sizeof(g6_dt_reading));
+    out->size = size;
+    st = g6vs_resolve(&g_vs, vehicle);
+    if (st != 0) return (g6_status)st;
+    out->valid = 1;
+    out->uncertain = G6_DT_UNC_REDLINE | G6_DT_UNC_IDLE | G6_DT_UNC_FINAL_DRIVE | G6_DT_UNC_CLUTCH_MODE | G6_DT_UNC_CLUTCH_POS |
+                     G6_DT_UNC_GEAR_MAP | G6_DT_UNC_THROTTLE;
+    out->gear_index = c->c4;
+    out->target_gear_index = c->cc;
+    out->gear_count = G6VS_GEARS;
+    out->reverse_index = G6VS_REVERSE_INDEX;
+    out->first_forward_index = G6VS_FIRST_FORWARD;
+    out->min_gear_index = c->min_gear;
+    out->max_gear_index = c->max_gear;
+    out->forward_gears = G6VS_GEARS - G6VS_FIRST_FORWARD;
+    out->gear = g6vs_index_to_gear(G6VS_GEARS, G6VS_REVERSE_INDEX, G6VS_FIRST_FORWARD, c->c4, G6VS_MAX_GEARS);
+    out->target_gear = g6vs_index_to_gear(G6VS_GEARS, G6VS_REVERSE_INDEX, G6VS_FIRST_FORWARD, c->cc, G6VS_MAX_GEARS);
+    out->ratio_count = G6VS_GEARS;
+    for (i = 0; i < G6VS_GEARS; ++i) out->ratios[i] = (float)g6vs_ratios[i];
+    out->final_drive = (float)G6VS_FINAL_DRIVE;
+    out->overall_ratio = (float)(g6vs_ratios[c->c4] * G6VS_FINAL_DRIVE);
+    out->engine_rad_s = (float)c->omega;
+    out->engine_rpm = (float)(c->omega * G6VS_RAD_TO_RPM);
+    out->redline_rad_s = (float)G6VS_REDLINE;
+    out->idle_rad_s = (float)G6VS_IDLE;
+    out->rev_limit_rad_s = (float)(G6VS_LIMIT_FACTOR * G6VS_REDLINE);
+    out->clutch_mode = c->clutch_mode;
+    out->clutch_engagement = (float)c->clutch_engage;
+    out->clutch_position = (float)c->clutch_pos;
+    out->clutch_target = (float)c->clutch_target;
+    out->throttle = (float)c->throttle_mag;
+    out->shift_timer_s = (float)c->shift_timer;
+    out->continuous_ratio = 0;
+    out->shifting = (uint8_t)(c->c4 != c->cc);
+    out->engine_count = 1;
+    out->live_targets = g6vs_live_bits(c, g_clock_ms);
+    return G6_OK;
+}
+static g6_status G6_CALL dt_set_targets(int32_t vehicle, const g6_dt_targets* t) {
+    g6vs_request q;
+    vs_ready();
+    if (!t || t->size < sizeof(g6_dt_targets)) return G6_E_INVALID_ARG;
+    memset(&q, 0, sizeof q);
+    q.set = t->set; q.clear = t->clear; q.lapse_ms = t->lapse_ms;
+    q.gear = t->gear;
+    q.clutch = t->clutch;
+    q.throttle_mode = t->throttle_mode;
+    q.throttle_value = t->throttle_value; q.throttle_min = t->throttle_min; q.throttle_max = t->throttle_max;
+    q.reverse_clamp = t->reverse_clamp;
+    q.limiter = t->limiter_rad_s; q.limiter_band = t->limiter_band_rad_s;
+    q.engine_mode = t->engine_mode;
+    q.engine_rad_s = t->engine_rad_s;
+    q.engine_match_gear = t->engine_match_gear;
+    q.engine_offset = t->engine_offset_rad_s;
+    q.shift_time = t->shift_time_s;
+    return (g6_status)g6vs_set_targets(&g_vs, vehicle, &q, g_clock_ms);
+}
+static g6_status G6_CALL dt_clear(int32_t vehicle) { vs_ready(); return (g6_status)g6vs_clear(&g_vs, vehicle); }
+static g6_status G6_CALL dt_status(g6_dt_status* out) {
+    uint32_t size;
+    vs_ready();
+    if (!out || out->size < sizeof(g6_dt_status)) return G6_E_INVALID_ARG;
+    size = out->size;
+    memset(out, 0, sizeof(g6_dt_status));
+    out->size = size;
+    out->available = g_vs.dt_enabled ? 1u : 0u;
+    out->hooks = g_vs.dt_enabled ? g_vs.hooks : G6_DT_HOOKS_OFF;
+    out->live_vehicles = g_vs.car.slot ? 1u : 0u;
+    out->lost_restores = g_vs.n.lost;
+    out->applied_gear = g_vs.n.gear;
+    out->applied_clutch = g_vs.n.clutch;
+    out->applied_throttle = g_vs.n.throttle;
+    out->applied_engine = g_vs.n.engine;
+    out->applied_shift = g_vs.n.shift;
+    out->upshift_blocked = g_vs.n.blocked;
+    out->prestep_calls = g_vs.n.prestep;
+    out->throttle_calls = g_vs.n.throttle_calls;
+    out->clutch_calls = g_vs.n.clutch_calls;
+    out->upshift_calls = g_vs.n.upshift_calls;
+    if (!g_vs.dt_enabled)
+        snprintf(out->reason, sizeof out->reason, "%s",
+                 "disabled: [drivetrain] enable=0 in gta6mod_runtime.ini (mock: g6_mock_drivetrain_enable(0))");
+    return G6_OK;
+}
+static const g6_drivetrain_api g_drivetrain_api = {
+    sizeof(g6_drivetrain_api), G6_DRIVETRAIN_ABI_MAJOR, G6_DRIVETRAIN_ABI_MINOR,
+    dt_read, dt_set_targets, dt_clear, dt_status,
+};
+static const g6_drivetrain_api* G6_CALL host_drivetrain(void) { vs_ready(); return &g_drivetrain_api; }
+
+G6_EXPORT g6_status G6_CALL g6_mock_vehicle_seat(int32_t seat, uint64_t vehicle, int32_t aircraft) {
+    vs_ready();
+    return g6vs_seat(&g_vs, seat, vehicle, aircraft != 0) ? G6_OK : G6_E_INVALID_ARG;
+}
+G6_EXPORT void G6_CALL g6_mock_vehicle_pause(int32_t paused) { vs_ready(); g_vs.paused = paused != 0; }
+G6_EXPORT void G6_CALL g6_mock_vehicle_pedal(float drive) {
+    vs_ready();
+    g_vs.pedal = drive != drive ? 0.0 : (drive < -1.f ? -1.0 : (drive > 1.f ? 1.0 : (double)drive));
+}
+G6_EXPORT void G6_CALL g6_mock_drivetrain_enable(int32_t on) { vs_ready(); g_vs.dt_enabled = on != 0; }
+G6_EXPORT void G6_CALL g6_mock_vehicle_clutch_mode(int32_t mode) {
+    vs_ready();
+    if (mode >= 0 && mode <= 4 && g_vs.car.id) g6vs_set_clutch_mode(&g_vs, mode);
+}
+G6_EXPORT double G6_CALL g6_mock_vehicle_speed(void) { vs_ready(); return g_vs.car.speed; }
+G6_EXPORT void G6_CALL g6_mock_vehicle_reset(void) { g6vs_reset(&g_vs); g_vs_ready = 1; }
+
+/* ------------------------------------------------------------ mock draw
+ * The shared engine (g6_draw_engine.h) with real text rasterisation (GDI) over a recording backend: every entry the
+ * game would get becomes one transcript line, in canvas units:
+ *   rect X Y W H #RRGGBBAA
+ *   text "Hello" X Y W H            (a cached text image; its colour is in the pixels)
+ *   image N X Y W H #RRGGBBAA [uv U0 V0 U1 V1] [rot DEG]
+ * The transcript is cleared when a step (frame) begins. Textures are ids; image pixels are kept for checks. */
+#define MOCK_DRAW_TR      65536u
+#define MOCK_DRAW_TEXTS   1024u
+
+typedef struct mock_tex {
+    uint32_t used, w, h;
+    char     text[96];        /* the text an image was made from, "" for plugin images */
+    uint8_t* px;              /* a copy of the pixels (R, G, B, A rows), for g6_mock_draw_save_bmp */
+} mock_tex;
+
+#define MOCK_DRAW_ITEMS 512u
+typedef struct mock_item { uint32_t tex; g6de_quad q; } mock_item;   /* tex 0 = a flat rectangle */
+static mock_item g_draw_items[MOCK_DRAW_ITEMS];                      /* this frame's entries, in order */
+static uint32_t  g_draw_nitems;
+
+static g6de_engine g_draw;
+static int         g_draw_ready;
+static char        g_draw_tr[MOCK_DRAW_TR];
+static size_t      g_draw_trlen;
+static uint64_t    g_draw_frame;
+static mock_tex    g_draw_tex[MOCK_DRAW_TEXTS];
+static char        g_draw_pending_text[96];   /* set by raster, taken by the next create */
+static uint32_t    g_draw_live;               /* textures created and not released */
+
+static void draw_line(const char* fmt, ...) {
+    va_list ap;
+    int n;
+    if (g_draw_trlen + 2 >= sizeof g_draw_tr) return;
+    va_start(ap, fmt);
+    n = vsnprintf(g_draw_tr + g_draw_trlen, sizeof g_draw_tr - g_draw_trlen - 1, fmt, ap);
+    va_end(ap);
+    if (n < 0) return;
+    g_draw_trlen += (size_t)n < sizeof g_draw_tr - g_draw_trlen - 1 ? (size_t)n : sizeof g_draw_tr - g_draw_trlen - 2;
+    g_draw_tr[g_draw_trlen++] = '\n';
+    g_draw_tr[g_draw_trlen] = 0;
+}
+
+static int mdraw_create(void* u, uint32_t w, uint32_t h, const uint8_t* rgba, uint32_t pitch, void** tex) {
+    (void)u;
+    for (uint32_t i = 0; i < MOCK_DRAW_TEXTS; ++i) {
+        if (g_draw_tex[i].used) continue;
+        g_draw_tex[i].px = (uint8_t*)malloc((size_t)w * h * 4);
+        if (!g_draw_tex[i].px) return 0;
+        for (uint32_t y = 0; y < h; ++y) memcpy(g_draw_tex[i].px + (size_t)y * w * 4, rgba + (size_t)y * pitch, (size_t)w * 4);
+        g_draw_tex[i].used = 1;
+        g_draw_tex[i].w = w;
+        g_draw_tex[i].h = h;
+        ui_copy(g_draw_tex[i].text, sizeof g_draw_tex[i].text, g_draw_pending_text);
+        g_draw_pending_text[0] = 0;
+        *tex = (void*)(uintptr_t)(i + 1);
+        ++g_draw_live;
+        return 1;
+    }
+    return 0;
+}
+static void mdraw_release(void* u, void* tex) {
+    const uintptr_t i = (uintptr_t)tex;
+    (void)u;
+    if (i >= 1 && i <= MOCK_DRAW_TEXTS && g_draw_tex[i - 1].used) {
+        g_draw_tex[i - 1].used = 0;
+        free(g_draw_tex[i - 1].px);
+        g_draw_tex[i - 1].px = NULL;
+        --g_draw_live;
+    }
+}
+static int mdraw_queue(void* u, void* tex, const g6de_quad* q) {
+    const double w = (double)q->w * 1920.0, h = (double)q->h * 1080.0;
+    const double x = (double)q->cx * 1920.0 - w * 0.5, y = (double)q->cy * 1080.0 - h * 0.5;
+    const uintptr_t i = (uintptr_t)tex;
+    (void)u;
+    if (g_draw_nitems < MOCK_DRAW_ITEMS) { g_draw_items[g_draw_nitems].tex = (uint32_t)i; g_draw_items[g_draw_nitems].q = *q; ++g_draw_nitems; }
+    if (!tex) {
+        draw_line("rect %.1f %.1f %.1f %.1f #%02X%02X%02X%02X", x, y, w, h, q->color.r, q->color.g, q->color.b, q->color.a);
+    } else if (i <= MOCK_DRAW_TEXTS && g_draw_tex[i - 1].text[0]) {
+        draw_line("text \"%s\" %.1f %.1f %.1f %.1f", g_draw_tex[i - 1].text, x, y, w, h);
+    } else {
+        char extra[96] = "";
+        if (q->u0 != 0.0f || q->v0 != 0.0f || q->u1 != 1.0f || q->v1 != 1.0f)
+            snprintf(extra, sizeof extra, " uv %.3f %.3f %.3f %.3f", (double)q->u0, (double)q->v0, (double)q->u1, (double)q->v1);
+        if (q->heading_rad != 0.0f) {
+            const size_t k = strlen(extra);
+            snprintf(extra + k, sizeof extra - k, " rot %.1f", (double)q->heading_rad * 57.29577951308232);
+        }
+        draw_line("image %u %.1f %.1f %.1f %.1f #%02X%02X%02X%02X%s", (unsigned)i, x, y, w, h, q->color.r, q->color.g,
+                  q->color.b, q->color.a, extra);
+    }
+    return 1;
+}
+static int mdraw_layer(void* u, int32_t layer) { (void)u; draw_line("layer %d", layer); return 1; }
+static int mdraw_raster(void* u, const char* utf8, const g6de_font* f, g6de_rgba c, int measure_only, g6de_bitmap* out) {
+    if (!measure_only) ui_copy(g_draw_pending_text, sizeof g_draw_pending_text, utf8);
+    return g6tr_raster(u, utf8, f, c, measure_only, out);
+}
+
+static void draw_ready(void) {
+    g6de_backend be;
+    if (g_draw_ready) return;
+    g_draw_ready = 1;
+    memset(&be, 0, sizeof be);
+    be.create = mdraw_create;
+    be.release = mdraw_release;
+    be.queue = mdraw_queue;
+    be.set_layer = mdraw_layer;
+    be.raster = mdraw_raster;
+    be.raster_free = g6tr_free;
+    g6de_init(&g_draw, &be, 0);
+    g6de_frame_begin(&g_draw, ++g_draw_frame);
+}
+
+/* A new draw frame: at the start of every g6_mock_step. */
+static void draw_frame_begin(void) {
+    draw_ready();
+    g_draw_nitems = 0;
+    g_draw_trlen = 0;
+    g_draw_tr[0] = 0;
+    g6de_frame_begin(&g_draw, ++g_draw_frame);
+}
+
+static g6_status draw_gate(void) {
+    draw_ready();
+    return g_ui_in_frame ? G6_E_NOT_ON_SCRIPT_THREAD : G6_OK;   /* as natives: not from a UI frame callback */
+}
+
+static uint32_t G6_CALL d_caps(void) { return G6_DRAW_CAP_RECT | G6_DRAW_CAP_IMAGE | G6_DRAW_CAP_TEXT; }
+static g6_status G6_CALL d_screen(g6_draw_screen* out) {
+    uint32_t sz;
+    if (!out || out->size < sizeof(g6_draw_screen)) return G6_E_INVALID_ARG;
+    draw_ready();
+    sz = out->size;
+    memset(out, 0, sizeof *out);
+    out->size = sz;
+    out->canvas_w = G6_DRAW_CANVAS_W;
+    out->canvas_h = G6_DRAW_CANVAS_H;
+    out->pixel_w = g_draw.pixel_w;
+    out->pixel_h = g_draw.pixel_h;
+    out->items_left = g6de_items_left(&g_draw);
+    out->frame = g_draw_frame;
+    return G6_OK;
+}
+static g6_status G6_CALL d_rect(float x, float y, float w, float h, uint32_t rgba) {
+    const g6_status s = draw_gate();
+    return s != G6_OK ? s : g6de_rect(&g_draw, x, y, w, h, rgba);
+}
+static g6_status G6_CALL d_text(const char* utf8, float x, float y, uint32_t rgba, const g6_draw_text_style* style) {
+    const g6_status s = draw_gate();
+    return s != G6_OK ? s : g6de_text(&g_draw, utf8, x, y, rgba, style);
+}
+static g6_status G6_CALL d_text_size(const char* utf8, const g6_draw_text_style* style, float* w, float* h) {
+    draw_ready();
+    return g6de_text_size(&g_draw, utf8, style, w, h);
+}
+static g6_status G6_CALL d_image_create(uint32_t w, uint32_t h, const void* rgba, uint32_t stride, g6_draw_image* out) {
+    const g6_status s = draw_gate();
+    if (out) *out = 0;
+    return s != G6_OK ? s : g6de_image_create(&g_draw, NULL, w, h, rgba, stride, 0, out);
+}
+static g6_status G6_CALL d_image_destroy(g6_draw_image image) { draw_ready(); return g6de_image_destroy(&g_draw, image); }
+static g6_status G6_CALL d_image(g6_draw_image image, float x, float y, float w, float h, uint32_t tint) {
+    const g6_status s = draw_gate();
+    return s != G6_OK ? s : g6de_image(&g_draw, image, x, y, w, h, tint);
+}
+static g6_status G6_CALL d_image_ex(g6_draw_image image, const g6_draw_sprite* sprite) {
+    const g6_status s = draw_gate();
+    return s != G6_OK ? s : g6de_sprite(&g_draw, image, sprite);
+}
+static g6_status G6_CALL d_set_layer(int32_t layer) {
+    const g6_status s = draw_gate();
+    if (s != G6_OK) return s;
+    if (layer < -1 || layer > 11) return G6_E_INVALID_ARG;
+    if (layer >= 0) mdraw_layer(NULL, layer);
+    return G6_OK;
+}
+
+static const g6_draw_api g_draw_api = {
+    sizeof(g6_draw_api), G6_DRAW_ABI_MAJOR, G6_DRAW_ABI_MINOR,
+    d_caps, d_screen, d_rect, d_text, d_text_size,
+    d_image_create, d_image_destroy, d_image, d_image_ex,
+    d_set_layer,
+};
+static const g6_draw_api* G6_CALL host_draw(void) { draw_ready(); return &g_draw_api; }
+
+G6_EXPORT const char* G6_CALL g6_mock_draw_transcript(void) { return g_draw_tr; }
+G6_EXPORT void G6_CALL g6_mock_draw_screen(uint32_t pixel_w, uint32_t pixel_h) { draw_ready(); g6de_set_screen(&g_draw, pixel_w, pixel_h); }
+G6_EXPORT uint32_t G6_CALL g6_mock_draw_live_images(void) { return g_draw_live; }
+/* A picture of what the draw layer would show for the last frame: the entries composited in order onto a
+   1920 x 1080 canvas filled with `background` (0xRRGGBBAA; alpha ignored), straight-alpha blending, images sampled
+   nearest; rotation is ignored. Written as a 32-bit top-down BMP. Pass a non-NULL `under` (1920*1080*4 bytes,
+   R, G, B, A) to composite over a picture instead (e.g. a game screenshot). */
+G6_EXPORT g6_status G6_CALL g6_mock_draw_save_bmp(const char* path, uint32_t background, const uint8_t* under) {
+    enum { W = 1920, H = 1080 };
+    uint8_t* img;
+    FILE* f;
+    uint32_t i;
+    if (!path) return G6_E_INVALID_ARG;
+    img = (uint8_t*)malloc((size_t)W * H * 4);
+    if (!img) return G6_E_INTERNAL;
+    for (i = 0; i < (uint32_t)(W * H); ++i) {
+        if (under) { memcpy(img + i * 4, under + i * 4, 4); continue; }
+        img[i * 4 + 0] = (uint8_t)(background >> 24); img[i * 4 + 1] = (uint8_t)(background >> 16);
+        img[i * 4 + 2] = (uint8_t)(background >> 8); img[i * 4 + 3] = 255;
+    }
+    for (i = 0; i < g_draw_nitems; ++i) {
+        const mock_item* it = &g_draw_items[i];
+        const g6de_quad* q = &it->q;
+        const mock_tex* t = (it->tex >= 1 && it->tex <= MOCK_DRAW_TEXTS && g_draw_tex[it->tex - 1].used) ? &g_draw_tex[it->tex - 1] : NULL;
+        const double fx0 = ((double)q->cx - (double)q->w * 0.5) * W, fy0 = ((double)q->cy - (double)q->h * 0.5) * H;
+        const double fw = (double)q->w * W, fh = (double)q->h * H;
+        int x0 = (int)(fx0 + 0.5), y0 = (int)(fy0 + 0.5), x1 = (int)(fx0 + fw + 0.5), y1 = (int)(fy0 + fh + 0.5), x, y;
+        if (it->tex && !t) continue;
+        if (x1 <= x0 && fw > 0) x1 = x0 + 1;
+        if (y1 <= y0 && fh > 0) y1 = y0 + 1;
+        for (y = y0 < 0 ? 0 : y0; y < y1 && y < H; ++y) {
+            for (x = x0 < 0 ? 0 : x0; x < x1 && x < W; ++x) {
+                double r = q->color.r, g = q->color.g, b = q->color.b, a = q->color.a / 255.0;
+                uint8_t* d = img + ((size_t)y * W + x) * 4;
+                if (t) {
+                    const double u = q->u0 + (q->u1 - q->u0) * ((x + 0.5 - fx0) / fw);
+                    const double v = q->v0 + (q->v1 - q->v0) * ((y + 0.5 - fy0) / fh);
+                    int tx = (int)(u * t->w), ty = (int)(v * t->h);
+                    const uint8_t* s;
+                    if (tx < 0) tx = 0;
+                    if (ty < 0) ty = 0;
+                    if (tx >= (int)t->w) tx = (int)t->w - 1;
+                    if (ty >= (int)t->h) ty = (int)t->h - 1;
+                    s = t->px + ((size_t)ty * t->w + tx) * 4;
+                    r = s[0] * r / 255.0; g = s[1] * g / 255.0; b = s[2] * b / 255.0; a = s[3] / 255.0 * a;
+                }
+                d[0] = (uint8_t)(r * a + d[0] * (1.0 - a) + 0.5);
+                d[1] = (uint8_t)(g * a + d[1] * (1.0 - a) + 0.5);
+                d[2] = (uint8_t)(b * a + d[2] * (1.0 - a) + 0.5);
+            }
+        }
+    }
+    f = mock_fopen(path, "wb");
+    if (!f) { free(img); return G6_E_INTERNAL; }
+    {
+        uint8_t hdr[54];
+        const uint32_t data = (uint32_t)W * H * 4, file = 54 + data;
+        memset(hdr, 0, sizeof hdr);
+        hdr[0] = 'B'; hdr[1] = 'M';
+        memcpy(hdr + 2, &file, 4);
+        hdr[10] = 54;
+        hdr[14] = 40;
+        { const int32_t w = W, h = -H; memcpy(hdr + 18, &w, 4); memcpy(hdr + 22, &h, 4); }
+        hdr[26] = 1; hdr[28] = 32;
+        memcpy(hdr + 34, &data, 4);
+        fwrite(hdr, 1, sizeof hdr, f);
+        for (i = 0; i < (uint32_t)(W * H); ++i) {   /* BMP rows are B, G, R, X */
+            const uint8_t px[4] = { img[i * 4 + 2], img[i * 4 + 1], img[i * 4 + 0], 255 };
+            fwrite(px, 1, 4, f);
+        }
+    }
+    fclose(f);
+    free(img);
+    return G6_OK;
+}
+
+G6_EXPORT void G6_CALL g6_mock_draw_reset(void) {
+    draw_ready();
+    g6de_shutdown(&g_draw);
+    memset(g_draw_tex, 0, sizeof g_draw_tex);
+    g_draw_live = 0;
+    g_draw_ready = 0;
+    g_draw_trlen = 0;
+    g_draw_tr[0] = 0;
+    draw_ready();
+}
+
+/* API 0.8 settings. The implementation is C++ (runtime/src/settings_core.cpp): a mock built with G6_MOCK_SETTINGS
+   links it through runtime/src/mock_settings.cpp and serves real settings.json files; change events run at the
+   start of g6_mock_step. Built without it (this file alone, as plain C), g6_settings_get() is NULL and plugins
+   must treat settings as optional. */
+#if defined(G6_MOCK_SETTINGS)
+const g6_settings_api* g6_mock_settings_table(void);
+unsigned g6_mock_settings_dispatch(void);
+void g6_mock_settings_log(int level, const char* message) {
+    host_log(level <= 0 ? G6_LOG_DEBUG : level == 1 ? G6_LOG_INFO : level == 2 ? G6_LOG_WARN : G6_LOG_ERROR, "settings",
+             message ? message : "");
+}
+static const g6_settings_api* G6_CALL host_settings(void) { return g6_mock_settings_table(); }
+#else
+static const g6_settings_api* G6_CALL host_settings(void) { return NULL; }
+#endif
 
 static const g6_host_api g_api = {
     sizeof(g6_host_api), G6_API_VERSION_MAJOR, G6_API_VERSION_MINOR,
@@ -493,6 +1375,11 @@ static const g6_host_api g_api = {
     host_anchor_address, host_vfs_add_overlay,
     host_game_time_ms,
     host_ui,
+    host_input,
+    host_vehicle_state,
+    host_drivetrain,
+    host_draw,
+    host_settings,
 };
 
 G6_EXPORT int32_t G6_CALL g6_mock_ui_frame(void) {
@@ -513,10 +1400,20 @@ G6_EXPORT int32_t G6_CALL g6_mock_ui_frame(void) {
         if (!g_ui[i].used || (!g_ui_menu_open && !(g_ui[i].desc.flags & G6_UI_FRAME_ALWAYS))) continue;
         const g6_ui_frame_desc d = g_ui[i].desc;   /* the callback may unregister itself */
         g_ui_depth = g_ui_windows = g_ui_trees = g_ui_bars = g_ui_tabs = 0;
+        g_ui_clips = 0;
         ui_line("frame %s", d.name);
         ++g_ui_depth;
         d.draw(&fr, d.user);
         ++ran;
+        if (g_ui_clips) {
+            char msg[160];
+            snprintf(msg, sizeof msg, "ui frame '%s' left %d clip rect(s) pushed", d.name, g_ui_clips);
+            g_ui_depth = 1;
+            ui_line("error: %s", msg);
+            ++g_ui_errors;
+            host_log(G6_LOG_ERROR, "mock-ui", msg);
+            g_ui_clips = 0;
+        }
         if (g_ui_windows || g_ui_trees || g_ui_bars || g_ui_tabs) {
             char msg[200];
             snprintf(msg, sizeof msg, "ui frame '%s' left %d window(s), %d tree node(s), %d tab bar(s), %d tab item(s) open",
@@ -571,6 +1468,9 @@ G6_EXPORT const char* G6_CALL g6_status_str(g6_status s) {
     case G6_E_ONLINE_SESSION: return "online session (refused)";
     case G6_E_NOT_IMPLEMENTED: return "not implemented";
     case G6_E_NO_SUCH_ANCHOR: return "no such anchor";
+    case G6_E_NOT_FOUND: return "not found";
+    case G6_E_BAD_DATA: return "bad data";
+    case G6_E_IO: return "file read or write failed";
     default: return "internal error";
     }
 }
@@ -588,8 +1488,15 @@ G6_EXPORT g6_status G6_CALL g6_mock_register_native(uint64_t hash, g6_mock_nativ
 G6_EXPORT g6_status G6_CALL g6_mock_step(uint32_t elapsed_ms) {
     if (g_in_tick) return G6_E_INVALID_ARG;
     g_in_tick = 1;
+    draw_frame_begin();   /* a new draw frame: transcript cleared, budget reset, unused images released */
+#if defined(G6_MOCK_SETTINGS)
+    g6_mock_settings_dispatch();   /* settings change events, before the tick's scripts */
+#endif
     for (uint32_t i = 0; i < MOCK_MAX_SCRIPTS; ++i)
         if (g_scripts[i].used) g_scripts[i].desc.tick(g_scripts[i].desc.user);
+    input_end_tick();
+    vs_ready();
+    g6vs_step(&g_vs, g_clock_ms, elapsed_ms);   /* the mock car's physics after the tick's scripts */
     g_clock_ms += elapsed_ms;
     g_in_tick = 0;
     return G6_OK;

@@ -1,0 +1,24 @@
+Kenney Input Prompts 1.1 (Kenney, www.kenney.nl), CC0 1.0 Universal (public domain): see LICENSE.txt.
+A small set is vendored, unchanged, from the 'Double' (128 x 128) PNG set: the eight hint glyphs of
+gta6mod/menu.hpp (Menu::load_glyphs) and four more for open-key hints (RB, D-pad right, left stick, F5).
+
+Source: https://github.com/tanuki-billie/kenney-input-prompts at commit 49f37cc4e74fa661382f9752567924a8109b6568
+        (a Godot packaging of https://kenney.nl/assets/input-prompts; files under addons/kenney_input_prompts/)
+        xbox/*.png     <- Xbox Series/Double/
+        keyboard/*.png <- Keyboard & Mouse/Double/
+Fetched: 2026-12-08
+
+SHA-256:
+  6637042fcee1abc84a22c739cbc04037cbdf428a4719c6b34d098eb289b3f9fb  xbox/xbox_button_color_a.png
+  9e42201886eaf8007baaca7cfd1eabe092db613fb1f79d7b4847e3bca32f883c  xbox/xbox_button_color_b.png
+  21011f6f2ae82e2c066e8278fa786cfaf9bbee4f5d013a0413ef49b8fb703bd0  xbox/xbox_dpad_right.png
+  0e094cbe600d2c5e7f46eb12d91cb283451a9eb49279f8c3c9886add188dfa87  xbox/xbox_dpad_round_horizontal.png
+  a7f27df7f076ec4294874386612075a81e63cd770fc7e2249fffd417ac311221  xbox/xbox_dpad_round_vertical.png
+  d6de22162db8ad7b15af800f43589da6513bcb9a51ecef444c00e3613fbacdaf  xbox/xbox_rb.png
+  1610c5a75463b68d2a7af546dc44d6f136f9760ea81ccc4730005172f6fcdf91  xbox/xbox_stick_l.png
+  262cc5c5a438955732b36efc830df6178792fa1984c661af7a6095be0df2a90c  keyboard/keyboard_arrows_horizontal.png
+  0287dc87e33e72f47e8f7f353d524bfa51157cd5f8599f4961bd7dd47dfa71e7  keyboard/keyboard_arrows_vertical.png
+  517fb8ffe71c390a84c647e77e2a9811ee84bd6ee21e422b4d86a1724124224d  keyboard/keyboard_backspace.png
+  6d5d98a81ecdb38a3115e5bef1dff7f211a47ee759f23bdd10a10a01b910406f  keyboard/keyboard_enter.png
+  50589c81bf09dceef89e2eb30c6882902a4400b1058bcd27daf9120fa9ace6f3  keyboard/keyboard_f5.png
+  d3d8c8632ec44a594ffb8210a669bfb27214fc52ce354bf07eb32c22ed68c1b6  LICENSE.txt

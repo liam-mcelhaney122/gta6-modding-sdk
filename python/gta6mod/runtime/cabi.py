@@ -9,6 +9,9 @@ import ctypes
 import os
 
 from .backend import Backend, BuildInfo, NativeError
+from ..draw import DRAW_ABI_MAJOR, CDraw, G6DrawApi
+from ..input import G6InputApi, G6PadState, INPUT_ABI_MAJOR, INPUT_API_SIZE_1_0, CInput, Scripted
+from ..vehicle import CVehicle, G6DrivetrainApi, G6VehicleStateApi
 from .ui_backend import UI_ABI_MAJOR, Color, Frame, FrameFn, UiBackend
 
 G6_MAX_NATIVE_ARGS = 32
@@ -54,6 +57,44 @@ class G6UiFrameDesc(ctypes.Structure):
 
 _i32, _u32, _f, _s = ctypes.c_int32, ctypes.c_uint32, ctypes.c_float, ctypes.c_char_p
 _FN = ctypes.CFUNCTYPE
+
+
+# --- HUD drawing (gta6mod.h "HUD drawing", g6_ui_draw_api, UI ABI 1.1) ---------------------------------------------
+class G6UiVec2(ctypes.Structure):
+    _fields_ = [("x", ctypes.c_float), ("y", ctypes.c_float)]
+
+
+class G6UiViewport(ctypes.Structure):
+    _fields_ = [("size", ctypes.c_uint32), ("display_w", ctypes.c_float), ("display_h", ctypes.c_float),
+                ("dpi_scale", ctypes.c_float), ("font_size", ctypes.c_float), ("_pad", ctypes.c_uint32),
+                ("frame", ctypes.c_uint64)]
+
+
+_PF = ctypes.POINTER(ctypes.c_float)
+G6UiDrawApi_fields = [
+    ("size", ctypes.c_uint32), ("abi_major", ctypes.c_uint16), ("abi_minor", ctypes.c_uint16),
+    ("viewport", _FN(ctypes.c_int, ctypes.POINTER(G6UiViewport))),
+    ("text_size", _FN(ctypes.c_int, _f, _s, _PF, _PF)),
+    ("set_layer", _FN(_i32, _u32)),
+    ("push_clip_rect", _FN(_i32, _f, _f, _f, _f)),
+    ("pop_clip_rect", _FN(_i32)),
+    ("line", _FN(_i32, _f, _f, _f, _f, _u32, _f)),
+    ("polyline", _FN(_i32, ctypes.POINTER(G6UiVec2), _i32, _u32, _f, _u32)),
+    ("convex_poly_filled", _FN(_i32, ctypes.POINTER(G6UiVec2), _i32, _u32)),
+    ("circle", _FN(_i32, _f, _f, _f, _u32, _i32, _f)),
+    ("circle_filled", _FN(_i32, _f, _f, _f, _u32, _i32)),
+    ("arc", _FN(_i32, _f, _f, _f, _f, _f, _u32, _i32, _f)),
+    ("ring_filled", _FN(_i32, _f, _f, _f, _f, _f, _f, _u32, _i32)),
+    ("rect", _FN(_i32, _f, _f, _f, _f, _u32, _f, _f)),
+    ("rect_filled", _FN(_i32, _f, _f, _f, _f, _u32, _f)),
+    ("text", _FN(_i32, _f, _f, _f, _u32, _u32, _s)),
+]
+
+
+class G6UiDrawApi(ctypes.Structure):
+    _fields_ = G6UiDrawApi_fields
+
+
 G6UiApi_fields = [
     ("size", ctypes.c_uint32), ("abi_major", ctypes.c_uint16), ("abi_minor", ctypes.c_uint16),
     ("frame_register", _FN(ctypes.c_int, ctypes.POINTER(G6UiFrameDesc), ctypes.POINTER(ctypes.c_uint32))),
@@ -81,11 +122,25 @@ G6UiApi_fields = [
     ("end_tab_item", _FN(None)),
     ("color_edit", _FN(_i32, _s, ctypes.POINTER(_f), _u32)),
     ("plot_lines", _FN(None, _s, ctypes.POINTER(_f), _i32, _s, _f, _f, _f, _f)),
+    ("draw", _FN(ctypes.POINTER(G6UiDrawApi))),   # UI ABI 1.1: read only when `size` covers it
 ]
 
 
 class G6UiApi(ctypes.Structure):
     _fields_ = G6UiApi_fields
+
+
+UI_API_SIZE_1_0 = G6UiApi.draw.offset   # G6_UI_API_SIZE_1_0: what a UI table must have (g6_ui_get)
+
+
+def ui_draw_table(table: "G6UiApi"):
+    """g6_ui_draw_get: the drawing table of a UI table, or None (UI ABI 1.0 runtime, or none)."""
+    if table.size < G6UiApi.draw.offset + ctypes.sizeof(ctypes.c_void_p) or not table.draw:
+        return None
+    d = table.draw()
+    if not d or d.contents.abi_major != UI_ABI_MAJOR or d.contents.size < ctypes.sizeof(G6UiDrawApi):
+        return None
+    return d.contents
 
 
 G6_UI_COND_ALWAYS, G6_UI_COND_FIRST_USE = 0, 1
@@ -104,6 +159,8 @@ class CAbiUi(UiBackend):
     def __init__(self, backend: "CAbiBackend", api: "G6UiApi"):
         self.backend = backend
         self.api = api
+        self.dapi = ui_draw_table(api)       # g6_ui_draw_api, or None on a UI ABI 1.0 runtime
+        self.draw_available = self.dapi is not None
         self._callbacks: dict[int, object] = {}  # frame id -> CFUNCTYPE object (must outlive the registration)
         dll = backend.dll
         self.is_mock = hasattr(dll, "g6_mock_ui_frame")
@@ -258,6 +315,40 @@ class CAbiUi(UiBackend):
         self.api.plot_lines(_b(label), arr, len(values), _b(overlay) if overlay is not None else None,
                             scale_min, scale_max, width, height)
 
+    # -- HUD drawing ----------------------------------------------------------------------------------------
+    def draw(self, op: str, args: tuple) -> bool:
+        d = self.dapi
+        if d is None:
+            return False
+        if op in ("polyline", "convex_poly_filled"):
+            pts = args[0]
+            arr = (G6UiVec2 * len(pts))(*[G6UiVec2(x, y) for x, y in pts])
+            if op == "polyline":
+                return bool(d.polyline(arr, len(pts), args[1], args[2], args[3]))
+            return bool(d.convex_poly_filled(arr, len(pts), args[1]))
+        if op == "text":
+            x, y, size, c, align, text = args
+            return bool(d.text(x, y, size, c, align, _b(text)))
+        return bool(getattr(d, op)(*args))
+
+    def text_size(self, size: float, text: str) -> tuple[float, float]:
+        if self.dapi is None:
+            return 0.0, 0.0
+        w, h = ctypes.c_float(0), ctypes.c_float(0)
+        if self.dapi.text_size(size, _b(text), ctypes.byref(w), ctypes.byref(h)) != 0:
+            return 0.0, 0.0
+        return float(w.value), float(h.value)
+
+    def viewport(self):
+        from ..ui_draw import Viewport
+        if self.dapi is None:
+            return None
+        v = G6UiViewport()
+        v.size = ctypes.sizeof(v)
+        if self.dapi.viewport(ctypes.byref(v)) != 0:
+            return None
+        return Viewport(float(v.display_w), float(v.display_h), float(v.dpi_scale), float(v.font_size), int(v.frame))
+
 
 _st = ctypes.c_int
 G6HostApi_fields = [
@@ -274,6 +365,11 @@ G6HostApi_fields = [
     ("vfs_add_overlay", ctypes.CFUNCTYPE(_st, ctypes.c_char_p, ctypes.c_int32)),
     ("game_time_ms", ctypes.CFUNCTYPE(ctypes.c_uint64)),
     ("ui", ctypes.CFUNCTYPE(ctypes.POINTER(G6UiApi))),  # API 0.3
+    ("input", ctypes.CFUNCTYPE(ctypes.POINTER(G6InputApi))),  # API 0.5
+    ("vehicle_state", ctypes.CFUNCTYPE(ctypes.POINTER(G6VehicleStateApi))),  # API 0.6
+    ("drivetrain", ctypes.CFUNCTYPE(ctypes.POINTER(G6DrivetrainApi))),  # API 0.6
+    ("draw", ctypes.CFUNCTYPE(ctypes.POINTER(G6DrawApi))),  # API 0.7
+    ("settings", ctypes.c_void_p),  # API 0.8: g6_settings_api getter (no Python binding yet; gap G-125)
 ]
 
 
@@ -301,10 +397,44 @@ class CAbiBackend(Backend):
         self.is_mock = hasattr(self.dll, "g6_mock_step")
         self.accepts_unverified = self.is_mock
         self.ui = None  # API 0.3 runtimes: the g6_ui_api table (gta6mod.ui uses it)
-        if self.api.size >= ctypes.sizeof(G6HostApi) and self.api.ui:
+        ptr = ctypes.sizeof(ctypes.c_void_p)
+        if self.api.size >= G6HostApi.ui.offset + ptr and self.api.ui:
             table = self.api.ui()
-            if table and table.contents.abi_major == UI_ABI_MAJOR and table.contents.size >= ctypes.sizeof(G6UiApi):
+            if table and table.contents.abi_major == UI_ABI_MAJOR and table.contents.size >= UI_API_SIZE_1_0:
                 self.ui = CAbiUi(self, table.contents)
+        self.input = None  # API 0.5 runtimes: the g6_input_api table (gta6mod.input.CInput)
+        if self.api.size >= G6HostApi.input.offset + ptr and self.api.input:
+            table = self.api.input()
+            if table and table.contents.abi_major == INPUT_ABI_MAJOR and table.contents.size >= INPUT_API_SIZE_1_0:
+                self.input = CInput(table.contents)
+        self.vehicle = None  # API 0.6 runtimes: g6_vehicle_state_api + g6_drivetrain_api (gta6mod.vehicle.CVehicle)
+        if self.api.size >= G6HostApi.drivetrain.offset + ptr and self.api.vehicle_state and self.api.drivetrain:
+            vs, dt = self.api.vehicle_state(), self.api.drivetrain()
+            vs, dt = CVehicle.check(vs.contents if vs else None, dt.contents if dt else None)
+            if vs is not None:
+                self.vehicle = CVehicle(vs, dt)
+        self.draw = None  # API 0.7 runtimes: the g6_draw_api table (gta6mod.draw.CDraw); the mock adds its transcript
+        if self.api.size >= G6HostApi.draw.offset + ptr and self.api.draw:
+            table = self.api.draw()
+            if table and table.contents.abi_major == DRAW_ABI_MAJOR and table.contents.size >= ctypes.sizeof(G6DrawApi):
+                mock = self.dll if hasattr(self.dll, "g6_mock_draw_transcript") else None
+                self.draw = CDraw(table.contents, mock)
+        self.scripted = Scripted()  # mock: scenario input events, pushed through g6_mock_input_*
+        if self.is_mock:
+            self.dll.g6_mock_input_set_pad.argtypes = [ctypes.c_uint32, ctypes.POINTER(G6PadState)]
+            self.dll.g6_mock_input_set_key.argtypes = [ctypes.c_uint32, ctypes.c_int32]
+            self.dll.g6_mock_input_set_gate.argtypes = [ctypes.c_uint32]
+            self.dll.g6_mock_input_config.argtypes = [ctypes.c_char_p]
+            self.dll.g6_mock_input_page.argtypes = [ctypes.c_int32]
+            self.dll.g6_mock_input_page_ptr.restype = ctypes.c_void_p
+            self.dll.g6_mock_input_disables.restype = ctypes.c_uint32
+            if hasattr(self.dll, "g6_mock_vehicle_seat"):
+                self.dll.g6_mock_vehicle_seat.argtypes = [ctypes.c_int32, ctypes.c_uint64, ctypes.c_int32]
+                self.dll.g6_mock_vehicle_pause.argtypes = [ctypes.c_int32]
+                self.dll.g6_mock_vehicle_pedal.argtypes = [ctypes.c_float]
+                self.dll.g6_mock_drivetrain_enable.argtypes = [ctypes.c_int32]
+                self.dll.g6_mock_vehicle_clutch_mode.argtypes = [ctypes.c_int32]
+                self.dll.g6_mock_vehicle_speed.restype = ctypes.c_double
 
     def _status(self, s: int) -> str:
         return self.dll.g6_status_str(s).decode()
@@ -371,4 +501,71 @@ class CAbiBackend(Backend):
     def step(self, elapsed_ms: int) -> None:
         if not self.is_mock:
             raise RuntimeError("step() is only available on the mock runtime")
+        if self.draw is not None and self.draw.is_mock:   # g6_mock_step starts a new draw frame (clears the transcript)
+            self.draw.last_frame = self.draw.transcript
         self.dll.g6_mock_step(ctypes.c_uint32(elapsed_ms))
+        n = len(self.scripted.held) + len(self.scripted.ramps)
+        self.scripted.after_step(self.now_ms())
+        if n:
+            self._push_input()
+
+    # -- mock input (sdk/docs/input.md, "Offline") ---------------------------------
+    def _push_input(self) -> None:
+        for s, p in enumerate(self.scripted.pads()):
+            if p is None:
+                self.dll.g6_mock_input_set_pad(s, None)
+            else:
+                st = G6PadState(ctypes.sizeof(G6PadState), 1, p.buttons, 0, p.lt, p.rt, p.lx, p.ly, p.rx, p.ry)
+                self.dll.g6_mock_input_set_pad(s, ctypes.byref(st))
+        keys = self.scripted.keys()
+        for vk in range(256):
+            self.dll.g6_mock_input_set_key(vk, 1 if vk in keys else 0)
+        self.dll.g6_mock_input_set_gate(self.scripted.gate)
+
+    def press_input(self, token: str, hold_ms: int = 0) -> None:
+        self.scripted.press(token, max(0, int(hold_ms)), self.now_ms())
+        self._push_input()
+
+    def set_axis(self, token: str, start: float, end: float, ramp_ms: int = 0) -> None:
+        self.scripted.set_axis(token, start, end, ramp_ms, self.now_ms())
+        self._push_input()
+
+    def input_event(self, kind: str, on: bool) -> None:
+        """kind: "focus" (the game window has the foreground), "input_menu" (the overlay menu has the input),
+        "larp_page" (the simulated LarpCity page is mapped)."""
+        if kind == "larp_page":
+            self.dll.g6_mock_input_page(1 if on else 0)
+            return
+        bit = 0x1 if kind == "focus" else 0x2
+        on_bit = (not on) if kind == "focus" else on
+        self.scripted.gate = (self.scripted.gate | bit) if on_bit else (self.scripted.gate & ~bit)
+        self._push_input()
+
+    def input_config(self, ini_path: str | None) -> None:
+        self.dll.g6_mock_input_config(ini_path.encode() if ini_path else None)
+
+    def page_ptr(self) -> int:
+        return int(self.dll.g6_mock_input_page_ptr() or 0)
+
+    def input_reset(self) -> None:
+        self.dll.g6_mock_input_reset()
+        self.scripted = Scripted()
+
+    # -- mock vehicle (sdk/docs/vehicle.md, "Mock car"): the C mock car, no world natives -----------------------------
+    # The scenario's car is vehicle number 0x2001 and its helicopter 0x3001 (the C mock world uses entity handles).
+    def vehicle_event(self, seat: str) -> None:
+        if seat == "exit":
+            self.dll.g6_mock_vehicle_seat(0, 0, 0)
+        elif seat == "pilot":
+            self.dll.g6_mock_vehicle_seat(2, 0x3001, 1)
+        else:
+            self.dll.g6_mock_vehicle_seat(1 if seat == "driver" else 3, 0x2001, 0)
+
+    def pause_event(self, on: bool) -> None:
+        self.dll.g6_mock_vehicle_pause(1 if on else 0)
+
+    def set_pedal(self, value: float) -> None:
+        self.dll.g6_mock_vehicle_pedal(float(value))
+
+    def vehicle_reset(self) -> None:
+        self.dll.g6_mock_vehicle_reset()

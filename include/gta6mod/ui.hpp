@@ -27,6 +27,8 @@ public:
     explicit Ui(const g6_host_api* host) : api_(g6_ui_get(host)) {}
     explicit Ui(const g6_ui_api* api) : api_(api) {}
     const g6_ui_api* api() const noexcept { return api_; }
+    // The HUD drawing table (UI ABI 1.1, sdk/docs/ui_draw.md), or nullptr on a 1.0 runtime or without a UI table.
+    const g6_ui_draw_api* draw() const noexcept { return g6_ui_draw_get(api_); }
     explicit operator bool() const noexcept { return api_ != nullptr; }
 
     // Scoped begin/end pairs: the destructor calls the matching end only when ImGui requires it.

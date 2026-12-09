@@ -92,13 +92,13 @@ Python: `from gta6mod import natives as N`. Luau: `local N = require("@gta6/nati
 
 ### DECOR_SET_STRING
 
-`0x0671C1A3FF7AFDFC` · sig `eus>b` · params 3, argc_inferred 4, arg slots 4 · returns `BOOL` · name: nativedb hash match (rdr3) · confidence **high** · status observed · handler RVA `0x3CDA300`
+`0x0671C1A3FF7AFDFC` · sig `euu>b` · params 3, argc_inferred 4, arg slots 4 · returns `BOOL` · name: nativedb hash match (rdr3) · confidence **high** · status observed · handler RVA `0x3CDA300`
 
-- nativedb form: `BOOL DECOR_SET_STRING(Entity entity, Hash propertyName, const char* value)`
-- C: `int G6_DECORATOR_DECOR_SET_STRING(const g6_host_api* api, g6_entity entity, uint32_t propertyName, const char* value)`
-- Python: `N.DECORATOR.DECOR_SET_STRING(entity: int, propertyName: int | str, value: str | None) -> bool`
-- Luau: `N.DECORATOR.DECOR_SET_STRING(entity: buffer | number, propertyName: number | string, value: string?): boolean`
-- provenance: nativedb hash match (rdr3); param 1 typed Hash (nativedb const char*) from handler evidence: slot 2 read as 32 bits (0x143cda32e), compared as a 32-bit key (0x14198c9ec); script-vm.param_types.observed.json (G-114)
+- nativedb form: `BOOL DECOR_SET_STRING(Entity entity, Hash propertyName, Hash value)`
+- C: `int G6_DECORATOR_DECOR_SET_STRING(const g6_host_api* api, g6_entity entity, uint32_t propertyName, uint32_t value)`
+- Python: `N.DECORATOR.DECOR_SET_STRING(entity: int, propertyName: int | str, value: int | str) -> bool`
+- Luau: `N.DECORATOR.DECOR_SET_STRING(entity: buffer | number, propertyName: number | string, value: number | string): boolean`
+- provenance: nativedb hash match (rdr3); param 1 typed Hash (nativedb const char*) from handler evidence: slot 2 read as 32 bits (0x143cda32e), compared as a 32-bit key (0x14198c9ec); param 2 typed Hash (nativedb const char*) from script evidence: slot 3 read as 32 bits (0x143cda32a); 39 call sites pass the scripts' hashed-name wrapper (a one-slot value holding a 32-bit constant); script-vm.param_types.observed.json (G-114/G-117)
 
 ### N_037CB6694927D148
 

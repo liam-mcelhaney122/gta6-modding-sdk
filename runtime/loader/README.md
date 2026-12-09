@@ -25,6 +25,10 @@ src/scheduler.*              fiber-per-script scheduler, script_wait
 src/guard.*                  single-player guard: address classifier, gate, GetExtendedTcpTable worker
 src/game_clock.*             game_time_ms: clock block from the GET_GAME_TIMER handler, validator/mixer
 src/vfs.*                    mods/ overlay: ABI checks, mount-table dump, Relative device + MountAs on the script thread
+src/ui_content.*             UI content overrides (G-119): RBF0 validator, path -> name32, MetaDataStore::Load detour
+src/vehicle_state.*          player seat / vehicle / aircraft / pause / cinematic readers (no natives, any thread); not
+                             bound by runtime.cpp yet (sdk/docs/vehicle_state_abi.md, findings/vehicle/05)
+tests/vehicle_state_test.cpp its offline test on a fake 1.0.2.1 image arena (vehicle_state_test.exe)
 tools/disasm_fn.py           read-only capstone listing of exe VAs (the evidence for the two items above)
 src/log.*                    gta6mod_runtime.log next to the DLL (previous run kept as .log.prev)
 src/g6rt_test_api.h          offline test surface (g6rt_get_test_api export)
@@ -34,6 +38,8 @@ build.cmd / build.ps1        clang-cl build, x64, C++20, /W4 /WX, static CRT (al
 tools/inject/g6inject.cpp    g6inject.exe: waits for the DexNom title process, LoadLibraryW's one DLL into it
 tools/inject/inject_core.hpp g6inject argument parsing, name matching, exit codes (pure, tested offline)
 build_inject.cmd             builds g6inject.exe and the injector test binaries into build\ and build\inject_test\
+tools/g6loader/              g6loader.exe: desktop mod loader with a window (Rust, egui); mods on/off, settings, log,
+                             install, Play. Built with cargo, not by build.cmd; see tools/g6loader/README.md
 tests/inject/*.cpp           injector test: stand-in target, image-named dummy DLL, marker DLL, driver
 plugins/g6probe/             g6probe.dll: live probe plugin (mode=full) writing JSONL; see tools/live/stages/README.md
 build_probe.cmd              builds build\probe\g6probe.dll and its tests into build\probe_test
@@ -41,6 +47,12 @@ tests/probe/*.cpp            g6probe unit test, mock-world test (gta6mod_mock.dl
 ui/g6ui.cpp, ui/g6ui.h       g6ui.dll: Dear ImGui overlay on the host's D3D12 swap chain ("UI overlay" below)
 ui/ui_logic.hpp              its pure decisions: queue match, window-message handling, mouse scale (tested offline)
 plugins/g6trainer/           g6trainer.dll: C++ example plugin with a menu (gta6mod/ui.hpp)
+plugins/g6nativemenu/        g6nativemenu.dll: C++ example plugin with a menu drawn by the game (gta6mod/menu.hpp)
+plugins/g6modmenu/           g6modmenu.dll: the in-game Mods menu (F5 / RB + D-pad right) over each mod's settings.json
+plugins/g6settingsdemo/      g6settingsdemo.dll: test mod that writes its settings.json and draws a panel following it
+plugins/common/              g6_module_path.hpp: where a plugin DLL lives (the examples; settings go through the SDK)
+plugins/g6drawprobe/         g6drawprobe.dll: live probe of the game's _DRAW_RECT path (test card; docs/draw.md)
+src/draw.*                   draw layer: the game backend of runtime/src/g6_draw_engine.h ([draw], docs/draw.md)
 build_ui.cmd                 builds build\g6ui.dll, build\trainer\g6trainer.dll and the UI tests into build\ui_test
 tests/ui/ui_test.cpp         overlay test on its own D3D12 device + swap chain (hidden window); ui_test_plugin.cpp
                              draws with its own ImGui copy on the shared context; trainer_mock_test.cpp
@@ -49,6 +61,11 @@ tests/ui/ui_test.cpp         overlay test on its own D3D12 device + swap chain (
                              is called by build.cmd and writes build\python\ and build\python_test\
 ../src/ui_retained.{h,cpp}   retained UI for hosts that must not run on the render thread (g6_ui_retained_* exports;
                              docs/python_host.md "Python UI"); compiled into gta6mod_runtime.dll
+../src/settings_core.{hpp,cpp} mod settings, host API 0.8 (g6_settings_api; sdk/docs/mod_package.md sections 4 and 6):
+                             JSON reader, settings.json checks, settings.user.json, change events; compiled into the
+                             runtime. At start (mode=full) the runtime opens packages\* and each plugin's package and
+                             registers the runtime.settings script that delivers change events
+tests/settings_test.cpp      settings_test.exe: the settings core on its own (192 checks; run by build.cmd test)
 ```
 
 ## Build
@@ -80,8 +97,11 @@ The output in `build\` has these imports only: `KERNEL32.dll`, `bcrypt.dll` and 
 `build\g6ui.dll` (the optional overlay) also imports `d3d12`, `dxgi`, `d3dcompiler_47`, `user32`, `gdi32`, `dwmapi`;
 it is loaded only with `[ui] overlay=1` and `mode=full`.
 
-Self-test (late-load round, offline): **344 passed** without `G6_DUMP`, **355 passed** with it
-(round 3 was 308 / 319; the 36 new checks are the late-load patch-safety tests below). The
+Self-test (UI content round, 2026-11-26, offline): **450 passed** without `G6_DUMP`, **472 passed** with it
+(before G-119: 416 with it; the new checks are the RBF0 rules, the path -> name32 mapping, the mock MetaDataStore::Load
+substitution test and the Load/store/bit-array resolution on the file and the simulated-host image, see "UI content
+overrides"). Late-load round: 344 / 355 (round 3 was 308 / 319; the 36 checks added then are the late-load
+patch-safety tests below). The
 non-dump part includes the guard tests: v4/v6 address classes, the trip decision, the gate latch,
 and a live `GetExtendedTcpTable` pass on the test process (must succeed with 0 own rows). The
 dump run checks identity, all 469 anchors, 6,829 handlers, the three clock handlers decoded from the
@@ -254,6 +274,79 @@ for a host folder. While `[vfs] path_map` is empty, every request logs
 While the guard is closed (default: `offline_attested=0`), a configured overlay logs
 `vfs overlay deferred: single-player guard closed (see the guard lines)` and is not mounted.
 
+## UI content overrides (`[ui] content_overrides=1`, G-119)
+
+`data/ui/ui_content` rows (the `.zmt` fwui prefabs, screens, flows, animations) are MetaDataStore entries registered
+from the archive index at mount time, so the mods/ overlay above cannot shadow them. This feature replaces them at
+load time instead. Evidence, the load path and why this hook point: `findings/phase5/39_ui_content_override.md`.
+**Nothing of it has run in game.**
+
+```ini
+[runtime]
+mode=full                 ; refused in readonly and observe (logged, nothing hooked)
+[ui]
+content_overrides=1       ; default 0
+content_root=             ; mods folder; empty = [vfs] root, else <runtime folder>\mods
+```
+Files: `<content_root>\data\ui\ui_content\<prefab id>.zmt`, e.g. `...\hud\controls\ammo\ammo_counter.zmt`
+(name32 `0x03c297dd` = joaat of the lower-case id with `/`); `0x<8 hex>.zmt` addresses a row by name32. Prepare them
+with `python -m gta6mod ui-content get/put/check` (`sdk/docs/ui_content.md`).
+
+What the runtime does (`src/ui_content.cpp`):
+1. **Engine checks (every mode, read-only, init step 4d).** Anchors `streaming.metadata.load` (Load = vtable slot 3),
+   `streaming.metadata.vtable` (slot 2 must be `streaming.metadata.find_slot`, slot 3 Load),
+   `streaming.metadata.store`, `streaming.info.is_resource`, `streaming.info.resource_bits`,
+   `parser.load_object_memory`. Every pinned byte sequence of `build_consts.hpp` must match: Load's prologue
+   (`esi` = index, `r14` = info), the streaming-index helper it calls, its call to `is_resource`, the raw-file branch
+   (map, chunk count, sizes, data) and its call to `parser.load_object_memory`, `is_resource`'s read of the bit-array
+   pointer, and the whole FindSlot body (the name map layout). Live, the store must already hold its vtable.
+2. **Files (mode=full, before the plugins load).** Recursive walk (no reparse points, depth <= 16), sorted; each
+   `.zmt` path -> name32 (`name32_of_path`), duplicates of a name32 skipped (first path wins), read (8 bytes ..
+   16 MiB each, 64 MiB and 512 files in all) and validated with the RBF0 rules of `gta6mod.formats.rbf.parse`
+   (one root, exact consumption, defined descriptors, ASCII names, attribute counts, depth <= 256). Each file gets
+   one log line; nothing is hooked if no file is valid.
+3. **Hook.** The relocating inline detour of `hook.cpp` on Load (5-byte rel32 on 1.0.2.1, 6 bytes relocated:
+   `push r15; push r14; push r13`), all other threads suspended and outside the patch, original bytes saved. The
+   table is published only after the trampoline exists; the patch is the last step. A failed step undoes the
+   earlier ones (`failed: ... nothing written`). Teardown and a failed start share `ui_content::stop`, which
+   restores the bytes. The trampoline and the replacement buffers are never freed (a thread may still be inside).
+4. **Per Load call.** Only for the MetaDataStore object (AnimSceneDictionaryStore shares the same Load function and
+   always passes through). For `index & 0x3fffff`, the runtime looks each replacement's name32 up in the store's own
+   map, as FindSlot does (no lock, as there). On a match it substitutes only if: the single-player guard is open;
+   the slot's resource bit is clear (the raw branch; the game's own test, read from the same bit array); the original
+   map is plausible (1..4 chunks, 8 bytes .. 16 MiB) and starts with `RBF0`; and the original's root element equals
+   the replacement's. Then Load gets a copy of its LoadInfo whose map is a one-chunk map over the replacement; the
+   caller's info, map and buffer are untouched (the streaming loader frees its own buffer as usual). Any other case
+   calls the original with the original arguments and logs the reason once per file. A fault while deciding turns
+   the feature into a pass-through (`exception ... overrides off`).
+
+Log lines (source `ui_content`):
+```
+ui_content: engine checks passed (Load rva 0x2221460, store rva 0xabcc4b8, resource bits rva 0xabcc5b0, FindSlot map
+            layout pinned, store constructed); [ui] content_overrides=1
+'hud/controls/ammo/ammo_counter.zmt' -> name32 0x03C297DD: 5951 bytes, root rage__fwuiPrefab, ... elements, version 1
+ui_content: active: 1 replacement(s), 0 skipped, 5951 bytes; Load hook at ... (5-byte rel32, 6 bytes relocated, ...)
+1 MetaDataStore Load call(s) seen while active (thread ...): 0 replaced, 0 kept the original   (then 2, 4, 8, ...)
+'hud/controls/ammo/ammo_counter.zmt' (name32 0x03C297DD): replacement loaded (5951 bytes instead of 5951, root
+            rage__fwuiPrefab, slot 0x..., thread ...)
+stopping (teardown): N Load call(s) seen, M replaced, K kept the original, 0 fault(s)
+```
+Refusals: `[ui] content_overrides=1 refused in mode=...`, `engine not established: <which check>`,
+`no folder '...'; nothing to override`, `'<file>' skipped: invalid RBF0: <rule>`, `original kept: single-player guard
+closed`, `original kept: streaming index ... is a resource entry`, `original kept: root element differs (...)`.
+
+Offline evidence (`build.ps1 -Test -Dump ...`): the self-test resolves the engine on the exe file image and on the
+simulated-host image (Load `0x2221460`, store `0xabcc4b8`, bits `0xabcc5b0`), and runs the real detour on a fake Load
+with the same 24-byte prologue: replacement served for a named and a `0x...` row and with module bits set; original
+kept for no replacement, another store, a root mismatch, a resource bit, a PSIN original, a closed gate and an
+invalid index; bytes restored by stop; refusals for an incomplete engine, an unhookable target and an empty folder.
+`sdk/tests/python/test_ui_content.py` (with `G6_DUMP` and a built runtime) runs the C++ validator and name mapping
+on all 1,168 ui_content rows of the dump and compares them with `gta6mod.ui_content`.
+
+**Verify live** (unknown until a session; findings/phase5/39 has the full checklist): that Load is reached for
+ui_content rows after the runtime is injected (a prefab loaded before the hook keeps the original until the game
+loads it again), on which thread, that the replacement line appears, and that the edited prefab is visible.
+
 ## Identity check (why it is not `sha256(image)`)
 
 A full-image SHA cannot work on the live image, for three reasons:
@@ -293,6 +386,12 @@ corroborates instead.
 | `[vfs] path_map` | *(empty)* | `<host prefix>\|<game prefix>`. **Unknown until verified live**: empty means refuse. |
 | `[vfs] mount_points` | `platform:/,common:/` | Only existing entries are overlaid, at most 4. |
 | `[vfs] root` | *(empty)* | Host folder the runtime queues itself at start. |
+| `[ui] content_overrides` | `0`, `1` | UI content overrides (G-119); needs `mode=full`. |
+| `[ui] content_root` | *(empty)* | Mods folder for them; empty = `[vfs] root`, else `<runtime folder>\mods`. |
+| `[input] xinput` | `1`, `0` | Mod input layer (`g6_host_api.input`, `sdk/docs/input.md`): read XInput pads. Started with `mode=full`. |
+| `[drivetrain] enable` | `0`, `1` | Drivetrain reads and targets (`g6_host_api.drivetrain`, `sdk/docs/vehicle.md`); needs `mode=full`. `0` (default until live check 1): the API answers unavailable with a reason. Hooks install on the first accepted target, teardown restores and removes them. |
+| `[drivetrain] hook_*`, `player_only`, `lapse_ms` | `1`, `1`, `250` | Per-hook switches (`hook_upshift` is required with `hook_prestep`), targets only on the player's vehicle, default lapse (50..2000 ms). |
+| `[input] page` | `auto`, `off` | Use LarpCity's shared input page v2 (`docs/larp_input_page_v2.md`) when it is mapped: pads and keys from it, claims and injection written to it. `off` never touches it. Bindings: `gta6mod_input.ini` next to the runtime. |
 
 Expected refusal lines, each naming its cause:
 - `vfs_add_overlay: [vfs] mode=off (the default); nothing is mounted`
