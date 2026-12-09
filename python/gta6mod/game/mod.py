@@ -192,7 +192,9 @@ class Mod:
         self._claims: list[Claim] = []
         self._injecting = False
         self._modal = False
+        self._keymap = False
         self._holds: list = []
+        self._observed_granted = False
         self.stopped = False
         self._sched.on_stop(self.stop)  # the host's stop event (unload) stops the mod
 
@@ -279,6 +281,50 @@ class Mod:
         self._stop.append(fn)
         return fn
 
+    # -- status opt-in (sdk/docs/race.md, "Status opt-in"; G-085) ---------------------------------------------
+    def allow_observed(self, *natives) -> int:
+        """Opt this mod in to calling the listed natives while their re-db status is ``observed`` (located
+        statically, not verified live), on a runtime started without ``allow_unverified``.
+
+        Each argument is a native name ``"NAMESPACE.NAME"`` as in ``natives.BY_HASH`` (e.g.
+        ``"TASK.REQUEST_WAYPOINT_RECORDING"``), a 64-bit native hash, or an iterable of those (the helper
+        modules' ``NATIVES`` tuples). A name that is not in the generated table, or a native whose status is not
+        ``observed`` (an ``unverified`` GTA V seed guess), is refused with ``ValueError``: nothing is granted then.
+        The grant lasts until the mod stops (after its ``on_stop`` cleanup ran). It is the mod's explicit choice;
+        the global policy is unchanged. Returns how many natives the mod's grant now holds.
+        """
+        from ..natives import BY_HASH
+        by_name = {f"{ns}.{nm}": h for h, (ns, nm, _sig, _st) in BY_HASH.items()}
+        hashes: set[int] = set()
+
+        def take(item) -> None:
+            if isinstance(item, str):
+                h = by_name.get(item)
+                if h is None:
+                    raise ValueError(f"allow_observed: unknown native {item!r} (expected 'NAMESPACE.NAME')")
+            elif isinstance(item, int) and not isinstance(item, bool):
+                h = item & 0xFFFFFFFFFFFFFFFF
+                if h not in BY_HASH:
+                    raise ValueError(f"allow_observed: unknown native hash 0x{h:016X}")
+            else:
+                for sub in item:
+                    take(sub)
+                return
+            ns, nm, _sig, status = BY_HASH[h]
+            if status != "observed":
+                raise ValueError(f"allow_observed: {ns}.{nm} is {status!r}, not 'observed'")
+            hashes.add(h)
+
+        for item in natives:
+            take(item)
+        rt = _rt.current()
+        before = len(rt.observed_grants.get(self.name, ()))
+        total = rt.grant_observed(self.name, hashes)
+        self._observed_granted = True
+        if len(total) != before:
+            self.log(f"observed natives allowed for this mod: {len(total)}")
+        return len(total)
+
     # -- mod input (sdk/docs/input.md) ------------------------------------------------------------------------
     def action(self, name: str, default=None, key=None, bindings: str | None = None, analog: bool = False,
                label: str | None = None) -> Action:
@@ -344,6 +390,19 @@ class Mod:
         ok = inp.modal(self.name, bool(active))
         if ok:
             self._modal = bool(active)
+        return ok
+
+    def host_keymap(self, active: bool = True) -> bool:
+        """Ask the host to stop (True) or resume (False) turning keys into pad input itself, for a mod that does it
+        with ``inject`` (sdk/docs/input.md, "Host keymap"). Given back when the mod stops. False when the runtime has no
+        such call (input ABI before 1.2) or refuses it; check ``input.caps() & CAP_HOST_KEYMAP`` before injecting
+        keys, or the host maps them a second time."""
+        inp = _input()
+        if not getattr(inp, "has_host_keymap", False):
+            return False
+        ok = inp.host_keymap(self.name, bool(active))
+        if ok:
+            self._keymap = bool(active)
         return ok
 
     # -- drivetrain (sdk/docs/vehicle.md) ------------------------------------------------------------------------
@@ -462,6 +521,9 @@ class Mod:
         if self._modal:
             self._modal = False
             guarded(lambda: _input().modal(self.name, False))
+        if self._keymap:
+            self._keymap = False
+            guarded(lambda: _input().host_keymap(self.name, False))
         for h in self._holds:
             if h.active:
                 guarded(h.release)
@@ -474,5 +536,8 @@ class Mod:
                     guarded(fn)
         for fn in self._stop:
             guarded(fn)
+        if self._observed_granted:  # after the cleanup, which may still need the granted natives
+            self._observed_granted = False
+            guarded(lambda: _rt.current().revoke_observed(self.name))
         return errors
 

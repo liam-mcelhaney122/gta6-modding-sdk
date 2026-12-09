@@ -36,7 +36,9 @@ namespace g6mock {
 // --input-menu 0|1@MS; Page = --larp-page 0|1@MS (the simulated LarpCity page).
 // Vehicle (sdk/docs/vehicle.md, "Mock car"): Vehicle = --vehicle driver|passenger|pilot|exit@MS (n = the seat:
 // 1 driver, 3 passenger, 2 pilot of a helicopter, 0 exit); Pause = --pause 0|1@MS; Pedal = --pedal V@MS (x = -1..1).
-enum class Ev { Press, Damage, Wanted, Waypoint, Input, Axis, Focus, Menu, Page, Vehicle, Pause, Pedal };
+// Phone (sdk/docs/ui_apps.md, "Offline"): Phone = --phone open|close|SCREEN@MS (n = 1 open, 0 close, 2 screen with
+// in_code = the state hash: a name hashed with joaat or 0x hex).
+enum class Ev { Press, Damage, Wanted, Waypoint, Input, Axis, Focus, Menu, Page, Vehicle, Pause, Pedal, Phone };
 struct Event {
     std::uint64_t at;     // mock game ms; fires on the tick whose time equals it
     Ev            kind;
@@ -52,7 +54,7 @@ struct Event {
 bool install(const g6_host_api* mock);
 
 // Parse one scenario option: kind is "press" | "damage" | "wanted" | "waypoint" | "axis" | "focus" | "input-menu" |
-// "larp-page" | "vehicle" | "pause" | "pedal", spec the value after the flag ("INPUT_CONTEXT@1008+200", "PAD_RB@1000",
+// "larp-page" | "vehicle" | "pause" | "pedal" | "phone", spec the value after the flag ("INPUT_CONTEXT@1008+200", "PAD_RB@1000",
 // "50@496", "250,-400,0@1008", "PAD_LT=0:1@1000+480", "driver@500", "1@2000", "0.6@600"). The rules are the runner's and gta6mod/scenario.py's. On failure
 // `err` says why.
 bool parse_event(const char* kind, const char* spec, Event& out, std::string& err);

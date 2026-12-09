@@ -14,8 +14,8 @@ from gta6mod.game import Control, Mod, Vehicle, player
 
 # Config: a GTA VI input action (sdk/docs/api/controls.md). Default GTA VI bindings are not known yet.
 KEY_SPAWN = Control.CONTEXT_SECONDARY  # GTA V default key Q
-MODEL = "adder"  # a GTA V model name, kept as a placeholder: no GTA VI vehicle model hash has call-site evidence
-# (findings/phase5/30_script_layer_evidence.md, G-081: no story-script model native takes a constant model hash).
+MODEL = "enduro"  # a GTA VI vehicle model with script evidence (tier A, findings/phase5/42_spawning.md §7): the
+# `native` script library compares GET_ENTITY_MODEL with its 64-bit key 0xC63881012176A9D4 (G-131).
 SPAWN_AHEAD = 5.0  # metres in front of the player
 REPAIR_CHECK_MS = 1000
 

@@ -1,0 +1,832 @@
+{
+  "format": 1,
+  "groups": [
+    {
+      "id": "general",
+      "label": "General"
+    },
+    {
+      "id": "buttons",
+      "label": "Buttons (key presses Xbox button)"
+    },
+    {
+      "id": "movement",
+      "label": "Movement and camera"
+    },
+    {
+      "id": "driving",
+      "label": "At the wheel"
+    },
+    {
+      "id": "flight",
+      "label": "Pilot seat"
+    }
+  ],
+  "settings": [
+    {
+      "key": "enabled",
+      "type": "bool",
+      "label": "Keyboard mod on",
+      "group": "general",
+      "default": true,
+      "description": "Off: LarpCity maps the keyboard itself again (within a second)."
+    },
+    {
+      "key": "pad_priority",
+      "type": "bool",
+      "label": "Controller wins while in use",
+      "group": "general",
+      "default": true,
+      "description": "While a controller pressed anything in the last 300 ms the keys press nothing, as LarpCity's auto mode does."
+    },
+    {
+      "key": "keyboard_driving",
+      "type": "bool",
+      "label": "Keyboard driving",
+      "group": "general",
+      "default": true,
+      "description": "In the driver's seat W/S are gas/brake (RT/LT), Shift/Ctrl lean, and the handbrake, horn, radio and headlights keys apply (LarpCity's keyboard_driving)."
+    },
+    {
+      "key": "flight_keys",
+      "type": "bool",
+      "label": "Pilot-seat keys",
+      "group": "general",
+      "default": true,
+      "description": "In the pilot's seat of a plane or helicopter the flight keys fly it."
+    },
+    {
+      "key": "walk_scale",
+      "type": "float",
+      "label": "Walk speed (stick length)",
+      "group": "general",
+      "default": 0.4,
+      "min": 0.1,
+      "max": 0.95,
+      "step": 0.05,
+      "decimals": 2,
+      "description": "While the walk key is held on foot, the left stick keeps its direction and is shortened to this length (LarpCity walk_scale)."
+    },
+    {
+      "key": "force_on_foot",
+      "type": "key",
+      "label": "Toggle on-foot keys in a vehicle",
+      "group": "general",
+      "default": "F5",
+      "allow_none": true,
+      "description": "Press to use the on-foot keys in any seat until pressed again (LarpCity's F5)."
+    },
+    {
+      "key": "steer_ramp_ms",
+      "type": "int",
+      "label": "Steering ramp",
+      "group": "general",
+      "default": 0,
+      "min": 0,
+      "max": 1000,
+      "step": 10,
+      "unit": "ms",
+      "description": "At the wheel, the time A/D take to turn the wheel fully. 0 = at once, as LarpCity. Uncalibrated."
+    },
+    {
+      "key": "pedal_ramp_ms",
+      "type": "int",
+      "label": "Pedal ramp",
+      "group": "general",
+      "default": 0,
+      "min": 0,
+      "max": 1000,
+      "step": 10,
+      "unit": "ms",
+      "description": "At the wheel, the time W/S take to press the pedal fully. 0 = at once, as LarpCity. Uncalibrated."
+    },
+    {
+      "key": "btn_menu",
+      "type": "keybind",
+      "label": "Pause menu",
+      "group": "buttons",
+      "default": {
+        "key": "ESCAPE",
+        "button": "START"
+      },
+      "allow_none": true,
+      "description": "The key presses this Xbox button (the button half is what the game gets, not a second input). Shift, Ctrl and Alt count either side."
+    },
+    {
+      "key": "btn_pause",
+      "type": "keybind",
+      "label": "Pause menu (second key)",
+      "group": "buttons",
+      "default": {
+        "key": "P",
+        "button": "START"
+      },
+      "allow_none": true,
+      "description": "The key presses this Xbox button (the button half is what the game gets, not a second input). Shift, Ctrl and Alt count either side."
+    },
+    {
+      "key": "btn_view",
+      "type": "keybind",
+      "label": "Camera view",
+      "group": "buttons",
+      "default": {
+        "key": "V",
+        "button": "BACK"
+      },
+      "allow_none": true,
+      "description": "The key presses this Xbox button (the button half is what the game gets, not a second input). Shift, Ctrl and Alt count either side."
+    },
+    {
+      "key": "btn_view_2",
+      "type": "keybind",
+      "label": "Camera view (second key)",
+      "group": "buttons",
+      "default": {
+        "key": "M",
+        "button": "BACK"
+      },
+      "allow_none": true,
+      "description": "The key presses this Xbox button (the button half is what the game gets, not a second input). Shift, Ctrl and Alt count either side."
+    },
+    {
+      "key": "btn_jump",
+      "type": "keybind",
+      "label": "Jump / confirm",
+      "group": "buttons",
+      "default": {
+        "key": "SPACE",
+        "button": "A"
+      },
+      "allow_none": true,
+      "description": "The key presses this Xbox button (the button half is what the game gets, not a second input). Shift, Ctrl and Alt count either side."
+    },
+    {
+      "key": "btn_confirm",
+      "type": "keybind",
+      "label": "Confirm",
+      "group": "buttons",
+      "default": {
+        "key": "ENTER",
+        "button": "A"
+      },
+      "allow_none": true,
+      "description": "The key presses this Xbox button (the button half is what the game gets, not a second input). Shift, Ctrl and Alt count either side."
+    },
+    {
+      "key": "btn_melee",
+      "type": "keybind",
+      "label": "Melee",
+      "group": "buttons",
+      "default": {
+        "key": "B",
+        "button": "X"
+      },
+      "allow_none": true,
+      "description": "The key presses this Xbox button (the button half is what the game gets, not a second input). Shift, Ctrl and Alt count either side."
+    },
+    {
+      "key": "btn_crouch",
+      "type": "keybind",
+      "label": "Crouch / back",
+      "group": "buttons",
+      "default": {
+        "key": "LCTRL",
+        "button": "B"
+      },
+      "allow_none": true,
+      "description": "The key presses this Xbox button (the button half is what the game gets, not a second input). Shift, Ctrl and Alt count either side."
+    },
+    {
+      "key": "btn_cancel",
+      "type": "keybind",
+      "label": "Back",
+      "group": "buttons",
+      "default": {
+        "key": "BACKSPACE",
+        "button": "B"
+      },
+      "allow_none": true,
+      "description": "The key presses this Xbox button (the button half is what the game gets, not a second input). Shift, Ctrl and Alt count either side."
+    },
+    {
+      "key": "btn_enter",
+      "type": "keybind",
+      "label": "Interact / enter vehicle",
+      "group": "buttons",
+      "default": {
+        "key": "F",
+        "button": "Y"
+      },
+      "allow_none": true,
+      "description": "The key presses this Xbox button (the button half is what the game gets, not a second input). Shift, Ctrl and Alt count either side."
+    },
+    {
+      "key": "btn_enter_2",
+      "type": "keybind",
+      "label": "Interact / enter (second key)",
+      "group": "buttons",
+      "default": {
+        "key": "E",
+        "button": "Y"
+      },
+      "allow_none": true,
+      "description": "The key presses this Xbox button (the button half is what the game gets, not a second input). Shift, Ctrl and Alt count either side."
+    },
+    {
+      "key": "btn_weapon_wheel",
+      "type": "keybind",
+      "label": "Weapon wheel",
+      "group": "buttons",
+      "default": {
+        "key": "TAB",
+        "button": "LB"
+      },
+      "allow_none": true,
+      "description": "The key presses this Xbox button (the button half is what the game gets, not a second input). Shift, Ctrl and Alt count either side."
+    },
+    {
+      "key": "btn_cover",
+      "type": "keybind",
+      "label": "Cover",
+      "group": "buttons",
+      "default": {
+        "key": "Q",
+        "button": "RB"
+      },
+      "allow_none": true,
+      "description": "The key presses this Xbox button (the button half is what the game gets, not a second input). Shift, Ctrl and Alt count either side."
+    },
+    {
+      "key": "btn_sprint",
+      "type": "keybind",
+      "label": "Sprint",
+      "group": "buttons",
+      "default": {
+        "key": "LSHIFT",
+        "button": "LS"
+      },
+      "allow_none": true,
+      "description": "The key presses this Xbox button (the button half is what the game gets, not a second input). Shift, Ctrl and Alt count either side."
+    },
+    {
+      "key": "btn_look_behind",
+      "type": "keybind",
+      "label": "Look behind",
+      "group": "buttons",
+      "default": {
+        "key": "C",
+        "button": "RS"
+      },
+      "allow_none": true,
+      "description": "The key presses this Xbox button (the button half is what the game gets, not a second input). Shift, Ctrl and Alt count either side."
+    },
+    {
+      "key": "btn_dpad_up",
+      "type": "keybind",
+      "label": "D-pad up (phone)",
+      "group": "buttons",
+      "default": {
+        "key": "UP",
+        "button": "DPAD_UP"
+      },
+      "allow_none": true,
+      "description": "The key presses this Xbox button (the button half is what the game gets, not a second input). Shift, Ctrl and Alt count either side."
+    },
+    {
+      "key": "btn_dpad_up_2",
+      "type": "keybind",
+      "label": "D-pad up (second key)",
+      "group": "buttons",
+      "default": {
+        "key": "T",
+        "button": "DPAD_UP"
+      },
+      "allow_none": true,
+      "description": "The key presses this Xbox button (the button half is what the game gets, not a second input). Shift, Ctrl and Alt count either side."
+    },
+    {
+      "key": "btn_dpad_down",
+      "type": "keybind",
+      "label": "D-pad down",
+      "group": "buttons",
+      "default": {
+        "key": "DOWN",
+        "button": "DPAD_DOWN"
+      },
+      "allow_none": true,
+      "description": "The key presses this Xbox button (the button half is what the game gets, not a second input). Shift, Ctrl and Alt count either side."
+    },
+    {
+      "key": "btn_dpad_left",
+      "type": "keybind",
+      "label": "D-pad left",
+      "group": "buttons",
+      "default": {
+        "key": "LEFT",
+        "button": "DPAD_LEFT"
+      },
+      "allow_none": true,
+      "description": "The key presses this Xbox button (the button half is what the game gets, not a second input). Shift, Ctrl and Alt count either side."
+    },
+    {
+      "key": "btn_dpad_right",
+      "type": "keybind",
+      "label": "D-pad right",
+      "group": "buttons",
+      "default": {
+        "key": "RIGHT",
+        "button": "DPAD_RIGHT"
+      },
+      "allow_none": true,
+      "description": "The key presses this Xbox button (the button half is what the game gets, not a second input). Shift, Ctrl and Alt count either side."
+    },
+    {
+      "key": "btn_aim",
+      "type": "keybind",
+      "label": "Aim",
+      "group": "buttons",
+      "default": {
+        "key": "Z",
+        "button": "LT"
+      },
+      "allow_none": true,
+      "description": "The key presses this Xbox button (the button half is what the game gets, not a second input). Shift, Ctrl and Alt count either side."
+    },
+    {
+      "key": "btn_shoot",
+      "type": "keybind",
+      "label": "Shoot",
+      "group": "buttons",
+      "default": {
+        "key": "X",
+        "button": "RT"
+      },
+      "allow_none": true,
+      "description": "The key presses this Xbox button (the button half is what the game gets, not a second input). Shift, Ctrl and Alt count either side."
+    },
+    {
+      "key": "btn_digit_1",
+      "type": "keybind",
+      "label": "Key 1",
+      "group": "buttons",
+      "default": {
+        "key": "1",
+        "button": "DPAD_UP"
+      },
+      "allow_none": true,
+      "description": "The key presses this Xbox button (the button half is what the game gets, not a second input). Shift, Ctrl and Alt count either side."
+    },
+    {
+      "key": "btn_digit_2",
+      "type": "keybind",
+      "label": "Key 2",
+      "group": "buttons",
+      "default": {
+        "key": "2",
+        "button": "DPAD_DOWN"
+      },
+      "allow_none": true,
+      "description": "The key presses this Xbox button (the button half is what the game gets, not a second input). Shift, Ctrl and Alt count either side."
+    },
+    {
+      "key": "btn_digit_3",
+      "type": "keybind",
+      "label": "Key 3",
+      "group": "buttons",
+      "default": {
+        "key": "3",
+        "button": "DPAD_LEFT"
+      },
+      "allow_none": true,
+      "description": "The key presses this Xbox button (the button half is what the game gets, not a second input). Shift, Ctrl and Alt count either side."
+    },
+    {
+      "key": "btn_digit_4",
+      "type": "keybind",
+      "label": "Key 4",
+      "group": "buttons",
+      "default": {
+        "key": "4",
+        "button": "DPAD_RIGHT"
+      },
+      "allow_none": true,
+      "description": "The key presses this Xbox button (the button half is what the game gets, not a second input). Shift, Ctrl and Alt count either side."
+    },
+    {
+      "key": "btn_extra_1",
+      "type": "keybind",
+      "label": "Extra row 1",
+      "group": "buttons",
+      "default": {
+        "key": "NONE",
+        "button": "NONE"
+      },
+      "allow_none": true,
+      "description": "The key presses this Xbox button (the button half is what the game gets, not a second input). Shift, Ctrl and Alt count either side."
+    },
+    {
+      "key": "btn_extra_2",
+      "type": "keybind",
+      "label": "Extra row 2",
+      "group": "buttons",
+      "default": {
+        "key": "NONE",
+        "button": "NONE"
+      },
+      "allow_none": true,
+      "description": "The key presses this Xbox button (the button half is what the game gets, not a second input). Shift, Ctrl and Alt count either side."
+    },
+    {
+      "key": "btn_extra_3",
+      "type": "keybind",
+      "label": "Extra row 3",
+      "group": "buttons",
+      "default": {
+        "key": "NONE",
+        "button": "NONE"
+      },
+      "allow_none": true,
+      "description": "The key presses this Xbox button (the button half is what the game gets, not a second input). Shift, Ctrl and Alt count either side."
+    },
+    {
+      "key": "move_forward",
+      "type": "key",
+      "label": "Forward (gas at the wheel)",
+      "group": "movement",
+      "default": "W",
+      "allow_none": true
+    },
+    {
+      "key": "move_back",
+      "type": "key",
+      "label": "Back (brake at the wheel)",
+      "group": "movement",
+      "default": "S",
+      "allow_none": true
+    },
+    {
+      "key": "move_left",
+      "type": "key",
+      "label": "Left / steer left",
+      "group": "movement",
+      "default": "A",
+      "allow_none": true
+    },
+    {
+      "key": "move_right",
+      "type": "key",
+      "label": "Right / steer right",
+      "group": "movement",
+      "default": "D",
+      "allow_none": true
+    },
+    {
+      "key": "walk",
+      "type": "key",
+      "label": "Walk (hold, on foot)",
+      "group": "movement",
+      "default": "G",
+      "allow_none": true
+    },
+    {
+      "key": "focus",
+      "type": "key",
+      "label": "Focus (LS + RS)",
+      "group": "movement",
+      "default": "CAPSLOCK",
+      "allow_none": true
+    },
+    {
+      "key": "look_up",
+      "type": "key",
+      "label": "Look up (right stick)",
+      "group": "movement",
+      "default": "I",
+      "allow_none": true
+    },
+    {
+      "key": "look_down",
+      "type": "key",
+      "label": "Look down (right stick)",
+      "group": "movement",
+      "default": "K",
+      "allow_none": true
+    },
+    {
+      "key": "look_left",
+      "type": "key",
+      "label": "Look left (right stick)",
+      "group": "movement",
+      "default": "J",
+      "allow_none": true
+    },
+    {
+      "key": "look_right",
+      "type": "key",
+      "label": "Look right (right stick)",
+      "group": "movement",
+      "default": "L",
+      "allow_none": true
+    },
+    {
+      "key": "handbrake",
+      "type": "key",
+      "label": "Handbrake (A)",
+      "group": "driving",
+      "default": "SPACE",
+      "allow_none": true,
+      "visible_if": {
+        "key": "keyboard_driving",
+        "equals": true
+      }
+    },
+    {
+      "key": "horn",
+      "type": "key",
+      "label": "Horn (LS)",
+      "group": "driving",
+      "default": "G",
+      "allow_none": true,
+      "visible_if": {
+        "key": "keyboard_driving",
+        "equals": true
+      }
+    },
+    {
+      "key": "radio",
+      "type": "key",
+      "label": "Radio / vehicle menu (D-pad left)",
+      "group": "driving",
+      "default": "Q",
+      "allow_none": true,
+      "visible_if": {
+        "key": "keyboard_driving",
+        "equals": true
+      }
+    },
+    {
+      "key": "headlights",
+      "type": "key",
+      "label": "Headlights (X)",
+      "group": "driving",
+      "default": "H",
+      "allow_none": true,
+      "visible_if": {
+        "key": "keyboard_driving",
+        "equals": true
+      }
+    },
+    {
+      "key": "lean_forward",
+      "type": "key",
+      "label": "Lean forward (bikes)",
+      "group": "driving",
+      "default": "LSHIFT",
+      "allow_none": true,
+      "visible_if": {
+        "key": "keyboard_driving",
+        "equals": true
+      }
+    },
+    {
+      "key": "lean_back",
+      "type": "key",
+      "label": "Lean back (bikes)",
+      "group": "driving",
+      "default": "LCTRL",
+      "allow_none": true,
+      "visible_if": {
+        "key": "keyboard_driving",
+        "equals": true
+      }
+    },
+    {
+      "key": "flight_throttle_up",
+      "type": "key",
+      "label": "Throttle up / climb (RT)",
+      "group": "flight",
+      "default": "W",
+      "allow_none": true,
+      "visible_if": {
+        "key": "flight_keys",
+        "equals": true
+      }
+    },
+    {
+      "key": "flight_throttle_up_2",
+      "type": "key",
+      "label": "Throttle up / climb (RT) (2nd)",
+      "group": "flight",
+      "default": "ADD",
+      "allow_none": true,
+      "visible_if": {
+        "key": "flight_keys",
+        "equals": true
+      }
+    },
+    {
+      "key": "flight_throttle_down",
+      "type": "key",
+      "label": "Throttle down / descend (LT)",
+      "group": "flight",
+      "default": "S",
+      "allow_none": true,
+      "visible_if": {
+        "key": "flight_keys",
+        "equals": true
+      }
+    },
+    {
+      "key": "flight_throttle_down_2",
+      "type": "key",
+      "label": "Throttle down / descend (LT) (2nd)",
+      "group": "flight",
+      "default": "SUBTRACT",
+      "allow_none": true,
+      "visible_if": {
+        "key": "flight_keys",
+        "equals": true
+      }
+    },
+    {
+      "key": "flight_yaw_left",
+      "type": "key",
+      "label": "Yaw left (X)",
+      "group": "flight",
+      "default": "A",
+      "allow_none": true,
+      "visible_if": {
+        "key": "flight_keys",
+        "equals": true
+      }
+    },
+    {
+      "key": "flight_yaw_left_2",
+      "type": "key",
+      "label": "Yaw left (X) (2nd)",
+      "group": "flight",
+      "default": "NUMPAD7",
+      "allow_none": true,
+      "visible_if": {
+        "key": "flight_keys",
+        "equals": true
+      }
+    },
+    {
+      "key": "flight_yaw_right",
+      "type": "key",
+      "label": "Yaw right (B)",
+      "group": "flight",
+      "default": "D",
+      "allow_none": true,
+      "visible_if": {
+        "key": "flight_keys",
+        "equals": true
+      }
+    },
+    {
+      "key": "flight_yaw_right_2",
+      "type": "key",
+      "label": "Yaw right (B) (2nd)",
+      "group": "flight",
+      "default": "NUMPAD9",
+      "allow_none": true,
+      "visible_if": {
+        "key": "flight_keys",
+        "equals": true
+      }
+    },
+    {
+      "key": "flight_pitch_down",
+      "type": "key",
+      "label": "Nose down",
+      "group": "flight",
+      "default": "NUMPAD8",
+      "allow_none": true,
+      "visible_if": {
+        "key": "flight_keys",
+        "equals": true
+      }
+    },
+    {
+      "key": "flight_pitch_down_2",
+      "type": "key",
+      "label": "Nose down (2nd)",
+      "group": "flight",
+      "default": "I",
+      "allow_none": true,
+      "visible_if": {
+        "key": "flight_keys",
+        "equals": true
+      }
+    },
+    {
+      "key": "flight_pitch_up",
+      "type": "key",
+      "label": "Nose up",
+      "group": "flight",
+      "default": "NUMPAD5",
+      "allow_none": true,
+      "visible_if": {
+        "key": "flight_keys",
+        "equals": true
+      }
+    },
+    {
+      "key": "flight_pitch_up_2",
+      "type": "key",
+      "label": "Nose up (2nd)",
+      "group": "flight",
+      "default": "K",
+      "allow_none": true,
+      "visible_if": {
+        "key": "flight_keys",
+        "equals": true
+      }
+    },
+    {
+      "key": "flight_roll_left",
+      "type": "key",
+      "label": "Roll left",
+      "group": "flight",
+      "default": "NUMPAD4",
+      "allow_none": true,
+      "visible_if": {
+        "key": "flight_keys",
+        "equals": true
+      }
+    },
+    {
+      "key": "flight_roll_left_2",
+      "type": "key",
+      "label": "Roll left (2nd)",
+      "group": "flight",
+      "default": "J",
+      "allow_none": true,
+      "visible_if": {
+        "key": "flight_keys",
+        "equals": true
+      }
+    },
+    {
+      "key": "flight_roll_right",
+      "type": "key",
+      "label": "Roll right",
+      "group": "flight",
+      "default": "NUMPAD6",
+      "allow_none": true,
+      "visible_if": {
+        "key": "flight_keys",
+        "equals": true
+      }
+    },
+    {
+      "key": "flight_roll_right_2",
+      "type": "key",
+      "label": "Roll right (2nd)",
+      "group": "flight",
+      "default": "L",
+      "allow_none": true,
+      "visible_if": {
+        "key": "flight_keys",
+        "equals": true
+      }
+    },
+    {
+      "key": "flight_fire",
+      "type": "key",
+      "label": "Fire (RB)",
+      "group": "flight",
+      "default": "SPACE",
+      "allow_none": true,
+      "visible_if": {
+        "key": "flight_keys",
+        "equals": true
+      }
+    },
+    {
+      "key": "flight_fire_2",
+      "type": "key",
+      "label": "Fire (RB) (2nd)",
+      "group": "flight",
+      "default": "NUMPAD0",
+      "allow_none": true,
+      "visible_if": {
+        "key": "flight_keys",
+        "equals": true
+      }
+    },
+    {
+      "key": "flight_gear",
+      "type": "key",
+      "label": "Landing gear (LS)",
+      "group": "flight",
+      "default": "G",
+      "allow_none": true,
+      "visible_if": {
+        "key": "flight_keys",
+        "equals": true
+      }
+    }
+  ]
+}

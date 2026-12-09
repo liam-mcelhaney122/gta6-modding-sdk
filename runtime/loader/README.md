@@ -53,6 +53,8 @@ plugins/g6settingsdemo/      g6settingsdemo.dll: test mod that writes its settin
 plugins/common/              g6_module_path.hpp: where a plugin DLL lives (the examples; settings go through the SDK)
 plugins/g6drawprobe/         g6drawprobe.dll: live probe of the game's _DRAW_RECT path (test card; docs/draw.md)
 src/draw.*                   draw layer: the game backend of runtime/src/g6_draw_engine.h ([draw], docs/draw.md)
+src/ui_apps*                 the game's UI apps (API 0.10): registry reads, launch/close, pins ([ui_apps], docs/ui_apps.md)
+tests/ui_apps_test.cpp       ui_apps.cpp over a fake image holding the pinned code (calls run it with stand-ins)
 build_ui.cmd                 builds build\g6ui.dll, build\trainer\g6trainer.dll and the UI tests into build\ui_test
 tests/ui/ui_test.cpp         overlay test on its own D3D12 device + swap chain (hidden window); ui_test_plugin.cpp
                              draws with its own ImGui copy on the shared context; trainer_mock_test.cpp
@@ -391,6 +393,7 @@ corroborates instead.
 | `[input] xinput` | `1`, `0` | Mod input layer (`g6_host_api.input`, `sdk/docs/input.md`): read XInput pads. Started with `mode=full`. |
 | `[drivetrain] enable` | `0`, `1` | Drivetrain reads and targets (`g6_host_api.drivetrain`, `sdk/docs/vehicle.md`); needs `mode=full`. `0` (default until live check 1): the API answers unavailable with a reason. Hooks install on the first accepted target, teardown restores and removes them. |
 | `[drivetrain] hook_*`, `player_only`, `lapse_ms` | `1`, `1`, `250` | Per-hook switches (`hook_upshift` is required with `hook_prestep`), targets only on the player's vehicle, default lapse (50..2000 ms). |
+| `[ui_apps] calls` | `0`, `1` | Launch / close of the game's UI apps (`g6_host_api.ui_apps`, `sdk/docs/ui_apps.md`); needs `mode=full`. `0` (default until live checks A-4..A-6): both return `G6_E_NOT_IMPLEMENTED`. The reads (phone open, screen) are always on. |
 | `[input] page` | `auto`, `off` | Use LarpCity's shared input page v2 (`docs/larp_input_page_v2.md`) when it is mapped: pads and keys from it, claims and injection written to it. `off` never touches it. Bindings: `gta6mod_input.ini` next to the runtime. |
 
 Expected refusal lines, each naming its cause:

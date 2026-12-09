@@ -18,11 +18,13 @@ evidence is in `findings/phase5/23_handle_abi.md`.
 | `S` | `ScriptString`: the handler reads a script **String object**, not a C string (typed from handler evidence, G-120) | 1 (the caller's UTF-8 pointer and its bit in `string_slots`; the runtime hands the native a String built from it) | `const char*` | `str` / `None` | `string` / `nil` |
 | `T` | `ScriptText`: the handler reads a script **text object** (`_UILOG_SET_CACHED_OBJECTIVE`; typed from handler evidence, G-120) | 1 (UTF-8 pointer and its bit in `text_slots`; the runtime hands the native a text object built from it) | `const char*` | `str` / `None` | `string` / `nil` |
 | `q` | `uint64_t`, an `argc_inferred` filler slot | 1 (raw u64) | `uint64_t` | `int` (defaults to 0) | `number?` |
+| `m` | a **64-bit model key**: nativedb `Hash` where the handler passes the full qword to the model-info lookup (evidence per native, G-131) | 1 (raw u64) | `uint64_t` (`g6_model_key(name)`) | `int` (or `str` -> `model_key`) | `string` (`"0x"` + 16 hex digits, or a name -> model key) or an exact integer `number` <= 2^53 |
 | `w` | a vector parameter the handler reads as **one packed 16-byte block** (nativedb `float x, y, z`, or `Vector3`) | **2** (x and y in the first slot, z in the low half of the second) | `g6_vec3` | `Vector3` | `vector` |
 | `v` | a `Vector3` parameter with no handler evidence (legacy GTA V form) | 3 (x, y, z floats) | `g6_vec3` | `Vector3` | `vector` |
 | `I` `F` `B` `E` | `int*`, `float*`, `BOOL*`, `Entity*`-family out-params | 1 (pointer to scratch) | pointer | appended to the returned tuple | extra return values |
 | `V` | `Vector3*` out-param | 1 (pointer to a **16-byte-aligned** `{x, y, z, w}`) | `g6_vec3_packed*` | appended to the returned tuple | extra return value |
 | `X` | `Entity*`-family **in/out** param: the handler reads the handle at the pointer and writes it back (evidence per native) | 1 (pointer to a 16-byte buffer filled from the argument) | `g6_entity*` (fill it before the call) | `int` argument; the value read back is appended to the returned tuple | `buffer \| number` argument; `buffer` extra return value |
+| `J` | `int*`-family (`int*`, `Blip*`, …) **in/out** param: the handler reads the int at the pointer before it writes it (evidence per native) | 1 (pointer to 8-byte scratch holding the sign-extended int32 argument) | `int64_t*` (fill it before the call; the game reads and writes the low 32 bits) | `int` argument; the int32 read back is appended to the returned tuple | `number` argument; `number` extra return value |
 | `n` | `void` (return only) | 0 | `void` | `None` | nothing |
 
 **Script objects (`S`, `T`) are decided per native from evidence** (`tools/phase5/natives_string_params.py`,
@@ -35,6 +37,8 @@ the session, and refuses the call with `G6_E_NO_SUCH_ANCHOR` when the anchors be
 C++ direct invoker (`natives.hpp`) takes an already built object (`const void*`) and builds nothing.
 
 Return codes follow `>`:
+- `m`: a 64-bit model key in `ret[0]` (`GET_ENTITY_MODEL`): `uint64_t` in C, `int` in Python, the string `"0x"` + 16
+  lower-case hex digits in Luau (so `==` compares keys).
 - `w`: a returned Vector3 is **one packed 16-byte vector** `{x, y, z, w}`. `x` and `y` are in `ret[0]`, and `z` is in the low half of `ret[1]`.
 - `e`: a returned entity is the 16-byte handle in `ret[0..1]`.
 - `h`: a returned scenario point is the 16-byte handle in `ret[0..1]` (16 zero bytes when there is none).
@@ -120,6 +124,25 @@ _GET_VOLUME_BOUNDS, WAYPOINT_RECORDING_GET_COORD, GET_CLOSEST_FIRE_POS and GET_C
 was seen writing the GTA V 8-byte-stride layout. C callers pass a `g6_vec3_packed` (declared 16-byte aligned); the
 Python marshaller and the Luau host allocate aligned scratch. `g6_vec3_slots` is kept only for source compatibility.
 
+**Model keys (`m`, G-131) are decided per native, from evidence.** A GTA VI model key is the first 64-bit word of
+MurmurHash3_x64_128 (seed 0) over the model name after the game's normalisation (A-Z lower-cased, backslash -> `/`;
+exe `0x144f66de0`), the archive name64 (`findings/phase5/42_spawning.md` §7; e.g. `enduro` -> `0xC63881012176A9D4`).
+It is not GTA V's 32-bit joaat. The model-info lookup `0x1400bf810` divides the full `rcx` by its bucket count and
+compares full qwords. `tools/phase5/natives_model_keys.py` walks every handler (seven calls deep) and types a parameter
+`m` when its slot's full qword reaches that call in `rcx` (23 parameters in 24 named natives, among them
+`REQUEST_MODEL` `FA28FE3A6246FC30`, `HAS_MODEL_LOADED` `1283B8B89DD5D1B6`, `IS_MODEL_VALID`, `IS_MODEL_IN_CDIMAGE`,
+`IS_MODEL_A_VEHICLE`, `SET_MODEL_AS_NO_LONGER_NEEDED` `4AD96EF928BD4F9A`, `IS_VEHICLE_MODEL`, `IS_PED_MODEL`,
+`GET_MODEL_DIMENSIONS`, `REQUEST_VEHICLE_ASSET`); `GET_ENTITY_MODEL` returns `m` (hand-traced: the handler stores the
+impl's full `rax`, which is the qword at model info `+0x60`). The result is
+`re-db/builds/1.0.2.1/natives/script-vm.model_keys.json`; its `_meta` lists the slots of unnamed natives that also reach
+the lookup, model-named parameters the walk does not reach (they stay `Hash`, e.g. `SET_PLAYER_MODEL`,
+`CREATE_MODEL_SWAP`, the GTA V seed `REQUEST_MODEL` / `CREATE_VEHICLE` without a handler) and the three
+`*_MODEL_NAME*` getters whose 64-bit return is stored but not traced. `gen_bindings.py` refuses stale records.
+C has `g6_model_key(name)` (`gta6mod.h`), Python `gta6mod.model_key(name)`, Luau `native.modelKey(name)`. In Luau a
+key is the string `"0x"` and exactly 16 hex digits; any other string passed to an `m` slot is a name and is hashed
+by the host; a number is accepted only as an exact integer up to 2^53. `joaat` stays for 32-bit `Hash` slots
+(GET_HASH_KEY-style names).
+
 **Hashes in Luau:** Luau numbers are doubles, so a 64-bit native hash cannot be passed exactly. The generated
 Luau code passes each hash to `native.resolve` as a 16-digit hex string, once per native at module load. It then
 calls through the resolved handle. Entity handles travel as 16-byte `buffer`s for the same reason.
@@ -131,7 +154,27 @@ released. `re-db/builds/1.0.2.1/natives/script-vm.inout_params.json` lists the e
 the handler (DELETE_ENTITY/PED/VEHICLE/OBJECT, SET_ENTITY/PED/VEHICLE/OBJECT_AS_NO_LONGER_NEEDED; addresses in
 `findings/phase5/30_script_layer_evidence.md`). `gen_bindings.py` turns exactly those `E` params into `X` and
 refuses stale evidence. Every other `Entity*` stays `E` (out-only). Example: `DELETE_ENTITY` is `"X>n"`; in Python
-`(handle,) = N.ENTITY.DELETE_ENTITY(handle)` returns `0` once the game cleared it.
+`(handle,) = N.ENTITY.DELETE_ENTITY(handle)` returns `0` once the game cleared it. Three more natives with the same
+loads and 16-byte zero store were found by the scan below and read by hand (2026-12-09): `_DELETE_CARRIABLE` (which
+stores the zeros only when it removed the entity), `DELETE_MISSION_TRAIN` and `SET_MISSION_TRAIN_AS_NO_LONGER_NEEDED`;
+11 natives in all.
+
+**In/out int pointers (`J`) are decided per native, from evidence.** nativedb types `int*`, `Blip*`, `Hash*` and the
+like as out-params (`I`: the native gets a pointer to zeroed scratch). `tools/phase5/natives_inout_params.py` walks
+every typed handler with a pointer parameter and its direct callees (up to seven calls deep) and records, along each
+path, the first access through the pointer at each offset. A parameter is `J` when on some path the first access at
+offset 0 is a 4-byte read, nothing is read at another offset first (that would be a struct, not one int) and no
+callee wrote through the pointer before that read. Capstone's operand access flags are not used (it reports some AVX
+stores as reads); the access kind comes from the mnemonic and operand position. Reads that are counted but do not
+consume the caller's value are overridden by hand. The result is `re-db/builds/1.0.2.1/natives/script-vm.inout_int_params.json`
+(its `_meta.doubtful` lists the rest with the reason, `_meta.entity_check` cross-checks the `X` file); `gen_bindings.py`
+turns exactly those `I` params into `J` and refuses stale evidence. Two natives: `REMOVE_BLIP` (`J>n`: the core
+`0x145e53300` reads the id with `mov r8d, dword [rsi]` at `0x145e53335` and stores 0 at `0x145e53355` once its remove
+call succeeds) and `CLEAR_SEQUENCE_TASK` (`J>n`: `0x1444f72c0` reads the id at `0x1444f72cd` and stores 0 at
+`0x1444f7304`). `GET_STREET_NAME_AT_COORD`'s `streetName` is read first but the value is dead (it is compared only after
+being overwritten), so it stays `I`. In Python `(blip_id,) = N.MAP.REMOVE_BLIP(blip_id)` returns 0 once the blip is gone;
+in Luau `local left = N.MAP.REMOVE_BLIP(id)`. The scratch is 8 bytes (like `I`) filled with the sign-extended int32; the
+value read back is its low 32 bits, sign-extended.
 
 **Untyped natives:** a native with no usable types gets a generic `u64` wrapper instead of a typed one. It takes
 raw slots in and returns the first return slot (`G6_N_<hash>` / `N.RAW` / `N.raw(native, ...)`). When
@@ -142,5 +185,6 @@ that default to 0: `f` where the handler loads a 32-bit float from that slot, `q
 **Verification status:** every wrapper carries its native's status in re-db (`verified` / `observed` /
 `unverified`). `observed` means the handler was located statically, not that its argument types are proven. Real
 backends refuse anything except `verified`, returning `G6_E_UNVERIFIED_NATIVE`, unless the runtime was started
-with `allow_unverified`. The offline mock backend accepts everything. When GTA VI has two hashes under one name,
+with `allow_unverified`, or the call is to an `observed` native a mod opted in to (`Mod.allow_observed` /
+`m.allowObserved`, never an `unverified` one; docs/race.md "Status opt-in"). The offline mock backend accepts everything. When GTA VI has two hashes under one name,
 the lower-status (seed) hash keeps the base identifier, and the other gets a hash-fragment suffix.

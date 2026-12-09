@@ -87,6 +87,10 @@ if errorlevel 1 (echo BUILD FAILED: plugin_check.exe & exit /b 1)
 if errorlevel 1 (echo BUILD FAILED: input_check.exe & exit /b 1)
 "%CXX%" /nologo /O2 /W4 /WX /std:c11 /MT /I"%SDK%\include" "%SDK%\tests\c\vehicle_check.c" "%OUT%\gta6mod_mock.lib" /Fo"%OBJ%\host\\" /Fe"%OUT%\vehicle_check.exe" -fuse-ld=lld
 if errorlevel 1 (echo BUILD FAILED: vehicle_check.exe & exit /b 1)
+"%CXX%" /nologo /O2 /W4 /WX /std:c11 /MT /I"%SDK%\include" "%SDK%\tests\c\inventory_check.c" "%OUT%\gta6mod_mock.lib" /Fo"%OBJ%\host\\" /Fe"%OUT%\inventory_check.exe" -fuse-ld=lld
+if errorlevel 1 (echo BUILD FAILED: inventory_check.exe & exit /b 1)
+"%CXX%" /nologo /O2 /W4 /WX /std:c11 /MT /I"%SDK%\include" "%SDK%\tests\c\ui_apps_check.c" "%OUT%\gta6mod_mock.lib" /Fo"%OBJ%\host\\" /Fe"%OUT%\ui_apps_check.exe" -fuse-ld=lld
+if errorlevel 1 (echo BUILD FAILED: ui_apps_check.exe & exit /b 1)
 
 rem gta6mod/menu.hpp needs C++20: the C++ menu's checks and the native_menu example's C++ twin (sdk\tests\draw).
 "%CXX%" /nologo /std:c++20 /O2 /W4 /WX /EHsc /MT /D_CRT_SECURE_NO_WARNINGS /I"%SDK%\include" "%SDK%\tests\c\menu_mock_test.cpp" "%OUT%\gta6mod_mock.lib" /Fo"%OBJ%\host\\" /Fe"%OUT%\menu_mock_test.exe" -fuse-ld=lld
@@ -103,6 +107,17 @@ if errorlevel 1 (echo FAILED: input_check & exit /b 1)
 echo --- vehicle state and drivetrain of the C ABI against the mock (sdk\docs\vehicle.md)
 "%OUT%\vehicle_check.exe"
 if errorlevel 1 (echo FAILED: vehicle_check & exit /b 1)
+echo --- read-only inventory, money and owned cars of the C ABI against the mock (sdk\docs\inventory.md)
+"%OUT%\inventory_check.exe"
+if errorlevel 1 (echo FAILED: inventory_check & exit /b 1)
+echo --- the game's UI apps of the C ABI against the mock registry (sdk\docs\ui_apps.md)
+"%OUT%\ui_apps_check.exe"
+if errorlevel 1 (echo FAILED: ui_apps_check & exit /b 1)
+echo --- example: phone_log (the mock phone app; sdk\docs\ui_apps.md)
+"%OUT%\g6_luau_runner.exe" "%HERE%lib" "%HERE%examples\phone_log\init.luau" 2500 --phone open@496 --phone contacts_main@1008 --phone phone_app_camera@1504 --phone close@2000 --expect-clean --expect-log "ui apps: read yes, launch yes, close yes; phone registered (why ok)" --expect-log "phone opened on cellphone" --expect-log "phone screen cellphone -> contacts_main" --expect-log "phone screen contacts_main -> phone_app_camera" --expect-log "phone closed (last screen phone_app_camera)"
+if errorlevel 1 (echo FAILED: phone_log example & exit /b 1)
+"%OUT%\g6_luau_runner.exe" "%HERE%lib" "%HERE%tests\scenarios\phone.luau" 1200 --phone open@96 --phone contacts_main@208 --phone 0x4AA67983@304 --phone close@400 --expect-clean --expect-log "PASS phone"
+if errorlevel 1 (echo FAILED: phone scenario & exit /b 1)
 echo --- example: manual_shift_input (host pads and keys, sdk\docs\input.md)
 "%OUT%\g6_luau_runner.exe" "%HERE%lib" "%HERE%examples\manual_shift_input\init.luau" 3500 --press PAD_RB@496 --press KEY_2@1008 --press PAD_LB@1504 --press KEY_1@2000 --press PAD_A@2496+300 --focus 0@3008 --press PAD_RB@3104 --focus 1@3200 --expect-clean --expect-log "input: claiming unavailable (no LarpCity input page)" --expect-log "gear up: N -> 1" --expect-log "gear up: 1 -> 2" --expect-log "gear down: 2 -> 1" --expect-log "gear down: 1 -> N" --expect-log "clutch in (1.00)" --expect-log "clutch out after 304 ms" --expect-log-count "gear up:" 2
 if errorlevel 1 (echo FAILED: manual_shift_input example & exit /b 1)
@@ -110,6 +125,11 @@ if errorlevel 1 (echo FAILED: manual_shift_input example & exit /b 1)
 if errorlevel 1 (echo FAILED: input_page scenario & exit /b 1)
 "%OUT%\g6_luau_runner.exe" "%HERE%lib" "%HERE%tests\scenarios\input_modal.luau" 1400 --press PAD_RB@496+200 --press PAD_RB@1008+100 --expect-clean --expect-log "PASS input_modal"
 if errorlevel 1 (echo FAILED: input_modal scenario & exit /b 1)
+"%OUT%\g6_luau_runner.exe" "%HERE%lib" "%HERE%tests\scenarios\input_keymap.luau" 1000 --larp-page 2@0 --press KEY_G@496 --expect-clean --expect-log "PASS input_keymap"
+if errorlevel 1 (echo FAILED: input_keymap scenario & exit /b 1)
+echo --- example: balances (the mock inventory; sdk\docs\inventory.md); the lines of the Python twin's test
+"%OUT%\g6_luau_runner.exe" "%HERE%lib" "%HERE%examples\balances\init.luau" 1000 --vehicle driver@0 --expect-clean --expect-log "inventory 0xC0000001: cash 1500, stash 250, 545AA73A 10000, 3CC9BCDC 0, 060676CB 0, total 11750" --expect-log "owned cars: 2" --expect-log "  vehicle id 101, item 0x4D4F434C, not in an estate" --expect-log "  vehicle id 102, item 0x4D4F434D, estate 0x1001, car slot 0x2001" --expect-log "this car: not an owned car; can store: yes"
+if errorlevel 1 (echo FAILED: balances example & exit /b 1)
 echo --- example: drivetrain_probe (the mock car; sdk\docs\vehicle.md)
 "%OUT%\g6_luau_runner.exe" "%HERE%lib" "%HERE%examples\drivetrain_probe\init.luau" 7000 --vehicle passenger@496 --vehicle driver@1008 --pedal 0.5@1008 --vehicle exit@6496 --expect-clean --expect-log "waiting: on foot" --expect-log "waiting: passenger" --expect-log "driving: gear 1, 802 rpm (idle 802, limit 6494), 6 forward gears" --expect-log "control shake 0 120 ms frequency 128" --expect-log "holding gear 2 for 3000 ms" --expect-log "gear 2 released: in gear 2," --expect-log "clutch open" --expect-log "revved to " --expect-log "probe done" --expect-log-count "waiting: on foot" 2
 if errorlevel 1 (echo FAILED: drivetrain_probe example & exit /b 1)
@@ -125,12 +145,21 @@ if errorlevel 1 (echo FAILED: god_mode example & exit /b 1)
 if errorlevel 1 (echo FAILED: never_wanted example & exit /b 1)
 "%OUT%\g6_luau_runner.exe" "%HERE%lib" "%HERE%examples\waypoint_teleport\init.luau" 3000 --press INPUT_VEH_DUCK@496 --waypoint 250,-400,0@1008 --press INPUT_VEH_DUCK@1504 --expect-clean --expect-log "no waypoint set" --expect-log "teleported to 250.0 -400.0 13.0"
 if errorlevel 1 (echo FAILED: waypoint_teleport example & exit /b 1)
-"%OUT%\g6_luau_runner.exe" "%HERE%lib" "%HERE%examples\vehicle_spawner\init.luau" 3000 --press INPUT_CONTEXT_SECONDARY@496 --damage 150@2000 --expect-clean --expect-log "spawned adder and seated the player" --expect-log "repaired vehicle (850 -> 1000)"
+"%OUT%\g6_luau_runner.exe" "%HERE%lib" "%HERE%examples\vehicle_spawner\init.luau" 3000 --press INPUT_CONTEXT_SECONDARY@496 --damage 150@2000 --expect-clean --expect-log "spawned enduro and seated the player" --expect-log "repaired vehicle (850 -> 1000)"
 if errorlevel 1 (echo FAILED: vehicle_spawner example & exit /b 1)
 "%OUT%\g6_luau_runner.exe" "%HERE%lib" "%HERE%examples\time_control\init.luau" 3000 --press INPUT_MULTIPLAYER_INFO@496 --press INPUT_MULTIPLAYER_INFO@1008 --press INPUT_SPECIAL_ABILITY@1504 --press INPUT_MULTIPLAYER_INFO@1600+1200 --expect-clean --expect-log "time scale 0.50" --expect-log "time scale 0.20" --expect-log "clock 13:00" --expect-log "time scale reset to 1.00"
 if errorlevel 1 (echo FAILED: time_control example & exit /b 1)
 "%OUT%\g6_luau_runner.exe" "%HERE%lib" "%HERE%examples\objective_overlay\init.luau" 2000 --press INPUT_CONTEXT@496 --expect-clean --expect-log "objective set" --expect-log "objective displayed" --expect-log "objective gone" --expect-log "objective shown: Reach the marker (1000 ms)" --expect-log "draw rect 0.500 0.080 0.320 0.050 heading 0.0 rgba 0 0 0 160 p0 -1" --expect-log "objective cleared"
 if errorlevel 1 (echo FAILED: objective_overlay example & exit /b 1)
+echo --- example: street_race (race building blocks, sdk\docs\race.md): mock, as in game (--strict-status), stop event
+"%OUT%\g6_luau_runner.exe" "%HERE%lib" "%HERE%examples\street_race\init.luau" 40000 --press INPUT_CONTEXT@496 --expect-clean --expect-log "route 31 points, 300 m" --expect-log "ai3 lap 1 in 12960 ms" --expect-log "ai3 finished 1 at 24960 ms" --expect-log "ai1 finished 3 at 30416 ms" --expect-log "you did not finish" --expect-log "standings: ai3, ai2, ai1, you" --expect-log-count "checkpoint " 18 --expect-log "blip 1 removed"
+if errorlevel 1 (echo FAILED: street_race example & exit /b 1)
+"%OUT%\g6_luau_runner.exe" "%HERE%lib" "%HERE%examples\street_race\init.luau" 40000 --strict-status --press INPUT_CONTEXT@496 --expect-clean --expect-log "route 31 points, 300 m" --expect-log "ai3 lap 1 in 12960 ms" --expect-log "ai3 finished 1 at 24960 ms" --expect-log "ai1 finished 3 at 30416 ms" --expect-log "you did not finish" --expect-log "standings: ai3, ai2, ai1, you" --expect-log-count "checkpoint " 18 --expect-log "blip 1 removed"
+if errorlevel 1 (echo FAILED: street_race example, strict status & exit /b 1)
+"%OUT%\g6_luau_runner.exe" "%HERE%lib" "%HERE%examples\street_race\init.luau" 12000 --press INPUT_CONTEXT@496 --strict-status --unload-at 8000 --expect-clean --expect-live 0 --expect-log "drive tasks cleared 0x2113" --expect-log "blip 1 removed"
+if errorlevel 1 (echo FAILED: street_race stop event & exit /b 1)
+"%OUT%\g6_luau_runner.exe" "%HERE%lib" "%HERE%tests\scenarios\race_optin.luau" 500 --strict-status --expect-clean --expect-log "PASS race_optin"
+if errorlevel 1 (echo FAILED: race_optin scenario & exit /b 1)
 echo --- UI example: trainer_menu (mock UI: clicks drive the menu)
 "%OUT%\g6_luau_runner.exe" "%HERE%lib" "%HERE%examples\trainer_menu\init.luau" 3000 --damage 30@240 --ui-click "God mode@496" --damage 50@1008 --ui-click "Never wanted@1504" --wanted 3@2000 --ui-click Heal@2496 --expect-clean --expect-log "god mode ON" --expect-log "never wanted ON (max wanted level was 5)" --expect-log "cleared wanted level 3" --expect-log "healed" --expect-ui "text Player: -1000.0 -2000.0 15.0" --expect-ui "checkbox God mode = 1" --expect-ui-log "%SDK%\tests\ui\trainer_menu.ui.txt"
 if errorlevel 1 (echo FAILED: trainer_menu example & exit /b 1)

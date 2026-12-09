@@ -20,6 +20,10 @@ functions call the runtime's ``g6_host_api`` table directly: no ctypes on the na
                                                          (gta6mod.vehicle.CVehicle binds them)
     draw_api() -> int                                    address of the runtime's g6_draw_api table (API 0.7), or 0
                                                          (gta6mod.draw.CDraw binds it)
+    inventory_api() -> int                               address of the runtime's g6_inventory_api table (API 0.9), or
+                                                         0 (gta6mod.inventory.CInventory binds it)
+    ui_apps_api() -> int                                 address of the runtime's g6_ui_apps_api table (API 0.10),
+                                                         or 0 (gta6mod.ui_apps.CUiApps binds it)
     on_script_thread() -> bool                           True inside a plugin tick / stop / unload call
     watch(on[, budget_ms])                               arm/disarm the tick-budget watchdog (host.py uses it)
     set_budget_exception(cls)                            exception type the watchdog raises
@@ -74,6 +78,14 @@ class EmbeddedBackend(Backend):
         from ..draw import CDraw
         addr = g6.draw_api() if hasattr(g6, "draw_api") else 0
         self.draw = CDraw.from_address(int(addr)) if addr else None
+        # gta6mod.inventory: the runtime's g6_inventory_api table (API 0.9), or None on an older runtime / _g6.
+        from ..inventory import CInventory
+        addr = g6.inventory_api() if hasattr(g6, "inventory_api") else 0
+        self.inventory = CInventory.from_address(int(addr)) if addr else None
+        # gta6mod.ui_apps: the runtime's g6_ui_apps_api table (API 0.10), or None on an older runtime / _g6.
+        from ..ui_apps import CUiApps
+        addr = g6.ui_apps_api() if hasattr(g6, "ui_apps_api") else 0
+        self.ui_apps = CUiApps.from_address(int(addr)) if addr else None
 
     def invoke(self, native_hash: int, slots: list[int], string_slots: int = 0, text_slots: int = 0) -> list[int]:
         if self.ui is not None and self.ui.in_frame:  # same rule as the render-thread hosts (gta6mod.ui)

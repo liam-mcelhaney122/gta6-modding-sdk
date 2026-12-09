@@ -78,6 +78,16 @@ int main(void) {
         puts("FAIL ground probe out-params");
         return 1;
     }
+    /* G-131: 64-bit model keys (findings/phase5/42_spawning.md section 7), normalised like the game. */
+    if (g6_model_key("enduro") != 0xC63881012176A9D4ull || g6_model_key("ENDURO") != 0xC63881012176A9D4ull ||
+        g6_model_key("transgressor") != 0x72439F02BA1A9AC3ull || g6_model_key("apc") != 0x3E44C05A19E2EBBDull ||
+        g6_model_key("a\\b") != g6_model_key("a/b") || g6_model_key_n("ragno", 5) != 0x5CC62112F58B4E42ull ||
+        g6_model_key("0123456789abcdef") != 0x4BE06D94CF4AD1A7ull ||
+        g6_model_key("vehiclecover_transgressor") != 0xD39F2D09A2572E16ull ||
+        g6_model_key("Levels\\GTA6\\Vehicles\\enduro_hi.zft") != 0xF3C4B1F316E3F086ull) {
+        puts("FAIL model key");
+        return 1;
+    }
     puts("OK");
     return 0;
 }

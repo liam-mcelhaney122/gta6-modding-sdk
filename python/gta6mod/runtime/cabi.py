@@ -11,7 +11,9 @@ import os
 from .backend import Backend, BuildInfo, NativeError
 from ..draw import DRAW_ABI_MAJOR, CDraw, G6DrawApi
 from ..input import G6InputApi, G6PadState, INPUT_ABI_MAJOR, INPUT_API_SIZE_1_0, CInput, Scripted
+from ..inventory import CInventory, G6InventoryApi
 from ..vehicle import CVehicle, G6DrivetrainApi, G6VehicleStateApi
+from ..ui_apps import CUiApps, G6UiAppsApi
 from .ui_backend import UI_ABI_MAJOR, Color, Frame, FrameFn, UiBackend
 
 G6_MAX_NATIVE_ARGS = 32
@@ -350,6 +352,33 @@ class CAbiUi(UiBackend):
         return Viewport(float(v.display_w), float(v.display_h), float(v.dpi_scale), float(v.font_size), int(v.frame))
 
 
+class CMockUiApps(CUiApps):
+    """CUiApps over gta6mod_mock.dll plus its fake-registry controls (the PyUiApps test controls, same rules)."""
+
+    def __init__(self, table, dll) -> None:
+        super().__init__(table)
+        self.dll = dll
+        dll.g6_mock_ui_app_set.argtypes = [ctypes.c_uint32, ctypes.c_int32, ctypes.c_int32, ctypes.c_uint32]
+        dll.g6_mock_ui_app_remove.argtypes = [ctypes.c_uint32]
+        dll.g6_mock_ui_apps_calls.argtypes = [ctypes.c_int32]
+
+    def set_app(self, app, active: bool, running: bool | None = None, state=0) -> None:
+        from ..ui_apps import hash_of
+        run = active if running is None else running
+        if self.dll.g6_mock_ui_app_set(hash_of(app), int(bool(active)), int(bool(run)), hash_of(state)) != 0:
+            raise ValueError("g6_mock_ui_app_set refused")
+
+    def remove_app(self, app) -> bool:
+        from ..ui_apps import hash_of
+        return self.dll.g6_mock_ui_app_remove(hash_of(app)) == 0
+
+    def set_calls(self, on: bool) -> None:
+        self.dll.g6_mock_ui_apps_calls(int(bool(on)))
+
+    def reset(self) -> None:
+        self.dll.g6_mock_ui_apps_reset()
+
+
 _st = ctypes.c_int
 G6HostApi_fields = [
     ("size", ctypes.c_uint32), ("version_major", ctypes.c_uint16), ("version_minor", ctypes.c_uint16),
@@ -370,6 +399,8 @@ G6HostApi_fields = [
     ("drivetrain", ctypes.CFUNCTYPE(ctypes.POINTER(G6DrivetrainApi))),  # API 0.6
     ("draw", ctypes.CFUNCTYPE(ctypes.POINTER(G6DrawApi))),  # API 0.7
     ("settings", ctypes.c_void_p),  # API 0.8: g6_settings_api getter (no Python binding yet; gap G-125)
+    ("inventory", ctypes.CFUNCTYPE(ctypes.POINTER(G6InventoryApi))),  # API 0.9
+    ("ui_apps", ctypes.CFUNCTYPE(ctypes.POINTER(G6UiAppsApi))),  # API 0.10
 ]
 
 
@@ -419,6 +450,18 @@ class CAbiBackend(Backend):
             if table and table.contents.abi_major == DRAW_ABI_MAJOR and table.contents.size >= ctypes.sizeof(G6DrawApi):
                 mock = self.dll if hasattr(self.dll, "g6_mock_draw_transcript") else None
                 self.draw = CDraw(table.contents, mock)
+        self.inventory = None  # API 0.9 runtimes: the g6_inventory_api table (gta6mod.inventory.CInventory)
+        if self.api.size >= G6HostApi.inventory.offset + ptr and self.api.inventory:
+            table = self.api.inventory()
+            table = CInventory.check(table.contents if table else None)
+            if table is not None:
+                self.inventory = CInventory(table, self.dll if hasattr(self.dll, "g6_mock_inventory_reset") else None)
+        self.ui_apps = None  # API 0.10 runtimes: the g6_ui_apps_api table (gta6mod.ui_apps.CUiApps; the mock adds controls)
+        if self.api.size >= G6HostApi.ui_apps.offset + ptr and self.api.ui_apps:
+            table = self.api.ui_apps()
+            t = CUiApps.check(table.contents if table else None)
+            if t is not None:
+                self.ui_apps = CMockUiApps(t, self.dll) if hasattr(self.dll, "g6_mock_ui_app_set") else CUiApps(t)
         self.scripted = Scripted()  # mock: scenario input events, pushed through g6_mock_input_*
         if self.is_mock:
             self.dll.g6_mock_input_set_pad.argtypes = [ctypes.c_uint32, ctypes.POINTER(G6PadState)]
@@ -427,6 +470,9 @@ class CAbiBackend(Backend):
             self.dll.g6_mock_input_config.argtypes = [ctypes.c_char_p]
             self.dll.g6_mock_input_page.argtypes = [ctypes.c_int32]
             self.dll.g6_mock_input_page_ptr.restype = ctypes.c_void_p
+            if hasattr(self.dll, "g6_mock_input_page_version"):   # input ABI 1.2 mocks
+                self.dll.g6_mock_input_page_version.argtypes = [ctypes.c_uint32]
+                self.dll.g6_mock_input_page_tap.argtypes = [ctypes.c_uint32]
             self.dll.g6_mock_input_disables.restype = ctypes.c_uint32
             if hasattr(self.dll, "g6_mock_vehicle_seat"):
                 self.dll.g6_mock_vehicle_seat.argtypes = [ctypes.c_int32, ctypes.c_uint64, ctypes.c_int32]
@@ -547,12 +593,31 @@ class CAbiBackend(Backend):
     def page_ptr(self) -> int:
         return int(self.dll.g6_mock_input_page_ptr() or 0)
 
+    def page_version(self, ext_version: int) -> None:
+        """The simulated page's extension version (2: host keymap and taps, input ABI 1.2)."""
+        self.dll.g6_mock_input_page_version(int(ext_version))
+
+    def page_tap(self, vk: int) -> None:
+        """LarpCity's poll saw `vk` go down (extension 2 keys_pressed)."""
+        self.dll.g6_mock_input_page_tap(int(vk))
+
     def input_reset(self) -> None:
         self.dll.g6_mock_input_reset()
         self.scripted = Scripted()
 
     # -- mock vehicle (sdk/docs/vehicle.md, "Mock car"): the C mock car, no world natives -----------------------------
     # The scenario's car is vehicle number 0x2001 and its helicopter 0x3001 (the C mock world uses entity handles).
+    # -- phone scenario (sdk/docs/ui_apps.md, "Offline"; the rules of runtime/src/mock_world.cpp) ------------------
+    def phone_event(self, value) -> None:
+        """"open": the phone app active on its own id; "close": inactive; a hash: active on that state."""
+        from ..ui_apps import APP_CELLPHONE
+        if value == "close":
+            self.ui_apps.set_app(APP_CELLPHONE, False)
+        elif value == "open":
+            self.ui_apps.set_app(APP_CELLPHONE, True, True, 0)
+        else:
+            self.ui_apps.set_app(APP_CELLPHONE, True, True, int(value))
+
     def vehicle_event(self, seat: str) -> None:
         if seat == "exit":
             self.dll.g6_mock_vehicle_seat(0, 0, 0)

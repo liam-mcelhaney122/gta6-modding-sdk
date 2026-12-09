@@ -10,7 +10,7 @@ A single-player modding SDK for **GTA VI build 1.0.2.1** (Xbox Series dump): a s
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/assets/overview-dark.svg">
-  <img alt="Pipeline: a private research pipeline produces the generated data in this repository, which feeds the C ABI, C++, Python and Luau bindings and the runtime DLL. Tiles: 6,829 native handlers, 421 engine anchors, 896 struct fields, 19,662 PSO structures, 542/542 runtime self-tests passed offline, 56 native namespace pages." src="docs/assets/overview-light.svg">
+  <img alt="Pipeline: a private research pipeline produces the generated data in this repository, which feeds the C ABI, C++, Python and Luau bindings and the runtime DLL. Tiles: 6,829 native handlers, 421 engine anchors, 896 struct fields, 19,662 PSO structures, 571/571 runtime self-tests passed offline, 56 native namespace pages." src="docs/assets/overview-light.svg">
 </picture>
 
 > [!IMPORTANT]
@@ -29,7 +29,7 @@ A single-player modding SDK for **GTA VI build 1.0.2.1** (Xbox Series dump): a s
 | Luau host (`luau/`) | Plugin DLL, embedding API and an offline runner; the example mods run against the mock world |
 | Script layer (`gta6mod.game`, `@gta6/game`) | Clean native names, helpers (player, entities, vehicles, world, clock, input) and a `Mod` structure with loops, timers, toggles and hotkeys; six example mods in Python and Luau with identical log lines, tested on the mocks only ([design](docs/script_layer.md)) |
 | Input actions (`gta6mod.controls`, `@gta6/controls`, `controls.h`) | The build's **858 input actions** as script keys (`joaat("INPUT_<NAME>")`, the RDR2 scheme), 629 of them named, and the three control groups ([reference](docs/api/controls.md)). Which button triggers each action is not known yet |
-| Runtime DLL (`runtime/loader`) | Builds with clang-cl (`/W4 /WX`); self-test **542/542** offline against the exe file; loaded in game under DexNom (read-only stages: identity, anchors, tick hook, plugin tick, read natives); `g6inject` loads it into a running host |
+| Runtime DLL (`runtime/loader`) | Builds with clang-cl (`/W4 /WX`); self-test **571/571** offline against the exe file; loaded in game under DexNom (read-only stages: identity, anchors, tick hook, plugin tick, read natives); `g6inject` loads it into a running host |
 | UI overlay (`runtime/loader/ui`, `gta6mod.ui`, `@gta6/ui`) | Dear ImGui 1.91.9b drawn on the host's D3D12 swap chain through the `g6_ui_api` C ABI, with Python and Luau bindings and trainer-menu examples; tested offline on a D3D12 test window and the mocks; **not yet run in game** |
 | Embedded Python host (`g6_python`) | Optional plugin that embeds CPython 3.12 (isolated) and runs Python mods on the script thread with per-mod isolation, a watchdog and hot reload ([design](docs/python_host.md)); tested against the mock runtime; **not yet run in game** |
 | API reference (`docs/api`) | One page per native namespace, plus types, anchors, the native ABI and the PSO type table |

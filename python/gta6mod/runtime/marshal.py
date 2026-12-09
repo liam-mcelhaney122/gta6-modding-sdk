@@ -6,6 +6,7 @@ import struct
 from dataclasses import dataclass, field
 
 from ..joaat import joaat
+from ..model_key import as_model_key
 from ..types import Vector3
 
 MAX_ARGS = 32
@@ -27,8 +28,9 @@ OUT_CODES = "IFBVE"
 # the backend to hand the native a script object built from them (None: a null object).
 OBJECT_CODES = "ST"
 # In/out: the caller passes a value, the native gets a pointer to scratch holding it, and the value read back
-# after the call is returned like an out-param. X = 16-byte entity handle (docs/native-signatures.md).
-INOUT_CODES = "X"
+# after the call is returned like an out-param. X = 16-byte entity handle, J = int32 (sign-extended into 8-byte
+# scratch, read back as the low 32 bits) (docs/native-signatures.md).
+INOUT_CODES = "XJ"
 
 
 def entity_slots(handle: int) -> list[int]:
@@ -118,6 +120,8 @@ def pack(sig: str, values) -> PackedCall:
             call.slots.append((joaat(v) if isinstance(v, str) else int(v)) & 0xFFFFFFFF)
         elif code == "q":
             call.slots.append(int(next(it)) & 0xFFFFFFFFFFFFFFFF)
+        elif code == "m":  # 64-bit model key: a name (model_key) or the key itself (G-131)
+            call.slots.append(as_model_key(next(it)))
         elif code == "e":
             call.slots += entity_slots(next(it))
         elif code == "h":
@@ -129,6 +133,13 @@ def pack(sig: str, values) -> PackedCall:
         elif code == "X":
             lo, hi = entity_slots(next(it))
             buf = EntitySlot(lo, hi)
+            call.out_params.append((code, buf))
+            call.slots.append(ctypes.addressof(buf))
+        elif code == "J":
+            v = next(it)
+            if isinstance(v, bool) or not isinstance(v, int):
+                raise TypeError(f"in/out int argument must be int, got {type(v).__name__}")
+            buf = ctypes.c_int64(slot_int(v))
             call.out_params.append((code, buf))
             call.slots.append(ctypes.addressof(buf))
         elif code == "f":
@@ -190,7 +201,7 @@ def unpack(sig: str, ret_slots: list[int], packed: PackedCall):
         result = r - 0x100000000 if r & 0x80000000 else r
     elif ret_code == "u":
         result = ret_slots[0] & 0xFFFFFFFF
-    elif ret_code == "q":
+    elif ret_code in ("q", "m"):
         result = ret_slots[0] & 0xFFFFFFFFFFFFFFFF
     elif ret_code == "f":
         result = _u2f(ret_slots[0])
@@ -210,7 +221,7 @@ def unpack(sig: str, ret_slots: list[int], packed: PackedCall):
         return result
     outs = []
     for code, buf in packed.out_params:
-        if code == "I":
+        if code in "IJ":
             v = buf.value & 0xFFFFFFFF
             outs.append(v - 0x100000000 if v & 0x80000000 else v)
         elif code == "F":
@@ -253,6 +264,16 @@ def read_entity_ptr(address: int) -> int:
 def write_entity_ptr(address: int, handle: int) -> None:
     e = EntitySlot.from_address(address)
     e.lo, e.hi = entity_slots(handle)
+
+
+def read_int_ptr(address: int) -> int:
+    """The int32 an int* ('I'/'J') argument points at, read 32 bits wide like the game (mock handlers)."""
+    return ctypes.c_int32.from_address(address).value
+
+
+def write_int_ptr(address: int, value: int) -> None:
+    """Store an int32 through an int* argument, 32 bits wide like the game (mock handlers)."""
+    ctypes.c_int32.from_address(address).value = slot_int(value)
 
 
 def slot_str(s: int) -> str | None:

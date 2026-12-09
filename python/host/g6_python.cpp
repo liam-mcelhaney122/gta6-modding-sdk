@@ -420,6 +420,18 @@ PyObject* m_draw_api(PyObject*, PyObject*) {
     return PyLong_FromUnsignedLongLong(reinterpret_cast<std::uintptr_t>(d));
 }
 
+// Address of the runtime's g6_inventory_api table (API 0.9, g6_inventory_get), or 0. gta6mod.inventory binds it with
+// ctypes; every call but status() is for the script thread (the runtime checks that itself).
+PyObject* m_inventory_api(PyObject*, PyObject*) {
+    return PyLong_FromUnsignedLongLong(reinterpret_cast<std::uintptr_t>(g6_inventory_get(g_api)));
+}
+
+// Address of the runtime's g6_ui_apps_api table (API 0.10, g6_ui_apps_get), or 0. gta6mod.ui_apps binds it with
+// ctypes; its reads are safe on any thread, launch/close are checked by the runtime (script thread, gates).
+PyObject* m_ui_apps_api(PyObject*, PyObject*) {
+    return PyLong_FromUnsignedLongLong(reinterpret_cast<std::uintptr_t>(g6_ui_apps_get(g_api)));
+}
+
 PyObject* m_watch(PyObject*, PyObject* args) {
     int on = 0;
     unsigned int budget = 0;
@@ -448,6 +460,8 @@ PyMethodDef g_methods[] = {
     { "vehicle_state_api", m_vehicle_state_api, METH_NOARGS, "address of the runtime's g6_vehicle_state_api table (API 0.6), or 0" },
     { "drivetrain_api", m_drivetrain_api, METH_NOARGS, "address of the runtime's g6_drivetrain_api table (API 0.6), or 0" },
     { "draw_api", m_draw_api, METH_NOARGS, "address of the runtime's g6_draw_api table (API 0.7), or 0" },
+    { "inventory_api", m_inventory_api, METH_NOARGS, "address of the runtime's g6_inventory_api table (API 0.9), or 0" },
+    { "ui_apps_api", m_ui_apps_api, METH_NOARGS, "address of the runtime's g6_ui_apps_api table (API 0.10), or 0" },
     { "watch", m_watch, METH_VARARGS, "watch(on[, budget_ms]): arm or disarm the tick-budget watchdog" },
     { "set_budget_exception", m_set_budget_exception, METH_VARARGS, "exception type the watchdog raises" },
     { nullptr, nullptr, 0, nullptr },

@@ -123,6 +123,79 @@ class TestMarshal(unittest.TestCase):
         with self.assertRaises(TypeError):
             marshal.pack("X>n", [])  # the caller passes the handle in
 
+    def test_model_key(self):
+        """G-131: the 64-bit model key is MurmurHash3_x64_128 h1 of the normalised name; the eight names whose keys
+        the `native` script library compares with GET_ENTITY_MODEL (findings/phase5/42_spawning.md §7)."""
+        from gta6mod import model_key
+        from gta6mod.model_key import as_model_key, model_key_raw
+        tier_a = {"apc": 0x3E44C05A19E2EBBD, "brigade": 0x813B4B530E463889, "rhino": 0x833F7939ECB6A4E3,
+                  "ridgway": 0x4F0A932DE35A0E73, "enduro": 0xC63881012176A9D4, "transgressor": 0x72439F02BA1A9AC3,
+                  "nimbe": 0xA4E829B7E368EF47, "ragno": 0x5CC62112F58B4E42}
+        for name, key in tier_a.items():
+            self.assertEqual(model_key(name), key, name)
+            self.assertEqual(model_key(name.upper()), key, name)
+        self.assertEqual(model_key_raw(b"a\\b"), model_key_raw(b"a/b"))  # backslash -> '/'
+        self.assertEqual(model_key("adder"), 0xB2106F480E0DA5D6)  # not a GTA VI model (no archive row), still a key
+        self.assertNotEqual(model_key("adder") & 0xFFFFFFFF, joaat("adder"))
+        evidence = os.path.join(SDK, "..", "re-db", "builds", "1.0.2.1", "natives", "script-vm.spawn.observed.json")
+        if os.path.isfile(evidence):  # private tree: the evidence file's keys
+            with open(evidence, encoding="utf-8") as fh:
+                doc = json.load(fh)
+            rows = doc["models"]
+            self.assertGreaterEqual(sum(1 for m in rows if m.get("tier") == "A"), 8)
+            for m in rows:  # tier A (script) and tier B (archive) names alike
+                self.assertEqual(model_key(m["name"]), int(str(m["key"]), 16), m["name"])
+        names_lib = os.path.join(SDK, "..", "tools", "phase3", "names_lib.py")
+        if os.path.isfile(names_lib):  # the archive tooling's name64, bit for bit, every tail length
+            import importlib.util
+            import random
+            spec = importlib.util.spec_from_file_location("g6_names_lib", names_lib)
+            nl = importlib.util.module_from_spec(spec)
+            spec.loader.exec_module(nl)
+            rnd = random.Random(7)
+            for n in range(0, 49):
+                data = bytes(rnd.randrange(256) for _ in range(n))
+                self.assertEqual(model_key_raw(data), nl.murmur64(data), n)
+        self.assertEqual(as_model_key(-2), 0xFFFFFFFFFFFFFFFE)
+        for bad in (True, 1.0, None, b"enduro"):
+            with self.assertRaises(TypeError):
+                as_model_key(bad)
+        for bad in (1 << 64, -(1 << 63) - 1):
+            with self.assertRaises(ValueError):
+                as_model_key(bad)
+
+    def test_model_key_slot(self):
+        """'m': one raw slot holding the 64-bit key; a name is hashed, a returned key is not cut."""
+        p = marshal.pack("m>m", ["enduro"])
+        self.assertEqual(p.slots, [0xC63881012176A9D4])
+        self.assertEqual(marshal.pack("m>n", [0xFFFFFFFFFFFFFFFF]).slots, [0xFFFFFFFFFFFFFFFF])
+        self.assertEqual(marshal.pack("m>n", [-1]).slots, [0xFFFFFFFFFFFFFFFF])
+        self.assertEqual(marshal.unpack("m>m", [0xC63881012176A9D4, 0, 0, 0], p), 0xC63881012176A9D4)
+        with self.assertRaises(ValueError):
+            marshal.pack("m>n", [1 << 64])
+        with self.assertRaises(TypeError):
+            marshal.pack("m>n", [None])
+
+    def test_int_inout_param(self):
+        """'J': one pointer slot to 8-byte scratch holding the sign-extended int32; the int32 read back is returned."""
+        p = marshal.pack("J>n", [7])
+        self.assertEqual(len(p.slots), 1)
+        self.assertEqual(marshal.read_int_ptr(p.slots[0]), 7)
+        marshal.write_int_ptr(p.slots[0], 0)  # what REMOVE_BLIP does once the blip is gone (a 32-bit store)
+        self.assertEqual(marshal.unpack("J>n", [0, 0, 0, 0], p), (0,))
+        p = marshal.pack("J>b", [-1])
+        self.assertEqual(ctypes.c_int64.from_address(p.slots[0]).value, -1)  # sign-extended into the scratch
+        self.assertEqual(marshal.unpack("J>b", [1, 0, 0, 0], p), (True, -1))  # left alone: the value comes back
+        p = marshal.pack("J>n", [0xFFFFFFFE])
+        self.assertEqual(marshal.read_int_ptr(p.slots[0]), -2)  # an unsigned 32-bit id is the same int32
+        marshal.write_int_ptr(p.slots[0], 0)
+        self.assertEqual(ctypes.c_int64.from_address(p.slots[0]).value & 0xFFFFFFFF, 0)
+        self.assertEqual(marshal.unpack("J>n", [0, 0, 0, 0], p), (0,))  # low 32 bits only, like the game
+        with self.assertRaises(TypeError):
+            marshal.pack("J>n", [])  # the caller passes the value in
+        with self.assertRaises(TypeError):
+            marshal.pack("J>n", [1.5])
+
     def test_arg_count_checked(self):
         with self.assertRaises(TypeError):
             marshal.pack("ii>n", [1])
@@ -260,7 +333,10 @@ class TestCAbiBackend(unittest.TestCase):
         self.assertEqual(seen["tail"], [0, 1, 0, 1, 1.5])
         self.assertEqual(N.ENTITY.GET_ENTITY_COORDS(0x100, True), Vector3(-5.5, 6.25, 7.125))
         ticks = []
-        b.register_tick("py_tick", lambda: ticks.append(1))
+        sid = b.register_tick("py_tick", lambda: ticks.append(1))
+        # the DLL outlives this backend object: a tick left registered would call a freed ctypes thunk in a later
+        # test's g6_mock_step (0xc000001d)
+        self.addCleanup(lambda: b.api.script_unregister(sid))
         before = b.now_ms()
         b.step(16)
         b.step(16)

@@ -37,14 +37,18 @@ extern "C" {
 #endif
 
 #define G6_API_VERSION_MAJOR 0
-#define G6_API_VERSION_MINOR 8  /* 0.2: optional g6_plugin_stop export; 0.3: g6_host_api.ui (UI layer);
+#define G6_API_VERSION_MINOR 10 /* 0.2: optional g6_plugin_stop export; 0.3: g6_host_api.ui (UI layer);
                                    0.4: g6_native_call.string_slots / text_slots (script objects);
                                    0.5: g6_host_api.input (mod input: raw pads/keys, named actions, claims);
                                    0.6: g6_host_api.vehicle_state and .drivetrain (player vehicle state,
                                         drivetrain reads and targets);
                                    0.7: g6_host_api.draw (boxes, text and images drawn by the game);
                                    0.8: g6_host_api.settings (mod settings, sdk/docs/mod_package.md) and
-                                        status codes 10-12 */
+                                        status codes 10-12;
+                                   0.9: g6_host_api.inventory (read-only money and owned cars,
+                                        sdk/docs/inventory.md);
+                                   0.10: g6_host_api.ui_apps (the game's UI apps: phone open, screen, launch,
+                                        close; sdk/docs/ui_apps.md) */
 
 #if defined(_WIN32)
 #  define G6_CALL __cdecl
@@ -452,9 +456,10 @@ static inline const g6_ui_draw_api* g6_ui_draw_get(const g6_ui_api* ui) {
  * each of its actions is unknown (gap G-096).
  */
 #define G6_INPUT_ABI_MAJOR 1
-#define G6_INPUT_ABI_MINOR 1   /* 1.1: modal_set / modal_held (input modal for menus) */
+#define G6_INPUT_ABI_MINOR 2   /* 1.1: modal_set / modal_held (input modal for menus); 1.2: host_keymap_set / _held */
 #define G6_INPUT_MAX_PADS  4
 #define G6_INPUT_MAX_MODALS 8   /* owners holding the input modal at once */
+#define G6_INPUT_MAX_KEYMAP_HOLDS 8   /* ABI 1.2: owners holding the host keymap off at once */
 
 /* Pad buttons (g6_pad_state.buttons): XInput's wButtons bit values. */
 #define G6_PAD_UP     0x0001u
@@ -535,6 +540,10 @@ typedef struct g6_input_frame {
 #define G6_INPUT_CAP_CLAIM_PAGE    0x1u  /* the host page holds claimed pad buttons, triggers and keys back from the game */
 #define G6_INPUT_CAP_CLAIM_DISABLE 0x2u  /* [claim_actions] lists game actions to DISABLE_CONTROL_ACTION (empty by default) */
 #define G6_INPUT_CAP_INJECT        0x4u  /* inject_set reaches the game (host page) */
+#define G6_INPUT_CAP_HOST_KEYMAP   0x8u  /* ABI 1.2: host_keymap_set reaches the host (page extension 2): its own key-to-pad
+                                           mapping steps aside while held */
+#define G6_INPUT_CAP_KEY_TAPS      0x10u /* a key pressed and released between two snapshots reads down for one input frame
+                                           (page extension 2 keys_pressed); without it such a tap is lost */
 
 typedef struct g6_input_api {
     uint32_t size;          /* = sizeof(g6_input_api) */
@@ -590,13 +599,36 @@ typedef struct g6_input_api {
     g6_status (G6_CALL *modal_set)(const char* owner, int32_t active);
     /* owner NULL: how many owners hold the modal (0 = none); otherwise 1 when that owner holds it, else 0 */
     int32_t   (G6_CALL *modal_held)(const char* owner);
+
+    /* ABI 1.2: the host keymap (sdk/docs/input.md, "Host keymap"). A mod that turns keys into pad input itself (the
+       keyboard mod) asks the host to stop doing the same: while at least one owner ([a-z0-9_.-]{1,63}) holds it, the
+       runtime sets HOST_KEYMAP_OFF on the host page (docs/larp_input_page_v2.md, extension 2) under the claim
+       heartbeat, and LarpCity builds its keyboard stand-in pad without keyboard keys (the mouse, its hotkeys, its
+       overlay and the title's own keyboard device stay as they are). The hold is not an action claim: the input modal
+       does not suspend it, and it stays while the overlay menu has the input (the title then gets no keyboard pad);
+       it is not written while the window is unfocused or the runtime stops (the host maps keys again within 1 s of
+       the last heartbeat). active 1 takes it for `owner` (again: no change), 0 gives it back. Any thread. A plugin's
+       holds end when it unloads, all of them at runtime stop. G6_E_INVALID_ARG for a bad owner, G6_E_INTERNAL when
+       G6_INPUT_MAX_KEYMAP_HOLDS other owners hold it. Works without the page too (nothing is written then): check
+       caps() & G6_INPUT_CAP_HOST_KEYMAP before injecting keys, or the host maps them a second time. Read the fields
+       through g6_input_has_host_keymap. */
+    g6_status (G6_CALL *host_keymap_set)(const char* owner, int32_t active);
+    /* owner NULL: how many owners hold it (0 = none); otherwise 1 when that owner holds it, else 0 */
+    int32_t   (G6_CALL *host_keymap_held)(const char* owner);
 } g6_input_api;
 
 /* The size of an input ABI 1.0 table: what g6_input_get requires. */
 #define G6_INPUT_API_SIZE_1_0 offsetof(g6_input_api, modal_set)
+/* The size of an input ABI 1.1 table. */
+#define G6_INPUT_API_SIZE_1_1 offsetof(g6_input_api, host_keymap_set)
 /* 1 when the table has the modal calls (input ABI 1.1). */
 static inline int g6_input_has_modal(const g6_input_api* in) {
     return in && in->size >= offsetof(g6_input_api, modal_held) + sizeof(void*) && in->modal_set && in->modal_held;
+}
+/* 1 when the table has the host keymap calls (input ABI 1.2). */
+static inline int g6_input_has_host_keymap(const g6_input_api* in) {
+    return in && in->size >= offsetof(g6_input_api, host_keymap_held) + sizeof(void*) && in->host_keymap_set &&
+           in->host_keymap_held;
 }
 
 /* ------------------------------------------------------------------------- */
@@ -1018,6 +1050,221 @@ typedef struct g6_settings_api {
 } g6_settings_api;
 
 /* ------------------------------------------------------------------------- */
+/* Inventory, money and owned cars (API 0.9): READ ONLY                      */
+/* ------------------------------------------------------------------------- */
+/*
+ * Get the table with g6_inventory_get(host_api). Reference: sdk/docs/inventory.md; evidence:
+ * findings/economy/00_player_balance_re_report.md and findings/garage/00_car_inventory_re_report.md.
+ * Model:
+ *   - Money is not one integer. A balance is the quantity of the item CURRENCY_CASH in one inventory SLOT (cash on
+ *     the character, stash, two account parts, ...); quantities are signed 64-bit. Every protagonist has an
+ *     inventory, named by a 32-bit inventory id (top byte = class; 0xB0, 0xC0, 0xD0 seen).
+ *   - The runtime answers by calling the title's own read functions (GetItemCountInSlot, the balance total, the
+ *     owned-vehicle iterator) and three natives (_INVENTORY_GET_INVENTORY_ID_FROM_PED, DECOR_GET_INT and the unnamed
+ *     "can store vehicle" FA8911FD693DB08B). Nothing here writes: there is no add/take/grant (the transaction layout
+ *     is not known yet).
+ *   - THREAD: every call except status() must run on the game script thread inside a script tick (like a native):
+ *     otherwise G6_E_NOT_ON_SCRIPT_THREAD. status() runs on any thread.
+ *   - The runtime pins the code of every function it calls (bytes compared at start-up). If any differs, or
+ *     [inventory] enable=0, the table answers G6_E_NOT_IMPLEMENTED and status() says why.
+ *   - Not checked in the game yet (sdk/docs/inventory.md, "Live checks"): slot names, that a balance read here is the
+ *     HUD number, and which inventory id belongs to which character are static readings only.
+ */
+#define G6_INVENTORY_ABI_MAJOR 1
+#define G6_INVENTORY_ABI_MINOR 0
+
+/* Inventory id 0 = the local player ped's inventory, found as the title's own local getters do (ped+0x9c -> ped
+   component -> inventory). Real ids are never 0. */
+#define G6_INV_LOCAL_PLAYER 0u
+
+#define G6_ITEM_CURRENCY_CASH 0x7C407083u   /* joaat("currency_cash") */
+
+/* Currency slots (each holds CURRENCY_CASH). CASH and STASH are named after the telemetry fields CashBal and
+   StashBal they feed; the game's own names of these hashes are unknown. UNNAMED_* are hashes whose meaning is not
+   known; they are listed because the game's balance total reads them. */
+#define G6_SLOT_CASH             0x96F2DE61u  /* CashBal; the only slot counted for a special (0xD0) inventory */
+#define G6_SLOT_STASH            0xA1768710u  /* StashBal */
+#define G6_SLOT_UNNAMED_545AA73A 0x545AA73Au  /* a parent slot; with 060676CB the telemetry AccBal */
+#define G6_SLOT_UNNAMED_060676CB 0x060676CBu
+#define G6_SLOT_UNNAMED_3CC9BCDC 0x3CC9BCDCu
+#define G6_SLOT_UNNAMED_54A4FBDB 0x54A4FBDBu  /* not in the total (read beside 545AA73A by one metric) */
+#define G6_SLOT_CURRENCY         0xCE548CF5u  /* joaat("slotid_currency"); not in the total */
+
+typedef struct g6_money {
+    uint32_t size;                 /* caller sets sizeof(g6_money) */
+    uint32_t inventory_id;         /* the inventory read (the resolved id for G6_INV_LOCAL_PLAYER) */
+    uint8_t  special;              /* 1 = id class 0xD0: the game's total is the CASH slot only */
+    uint8_t  pad[7];
+    int64_t  cash;                 /* slot G6_SLOT_CASH */
+    int64_t  stash;                /* slot G6_SLOT_STASH */
+    int64_t  unnamed_545aa73a;
+    int64_t  unnamed_3cc9bcdc;
+    int64_t  unnamed_060676cb;
+    int64_t  total;                /* the title's total (+0xb7caa0): special ? cash : the five slots above, summed
+                                      with 64-bit wrap-around as the game adds them */
+} g6_money;
+
+/* One owned car: an inventory item under the local player's vehicle storage (slotid_vehicle_storage 0x54952067,
+   child 0x6b5ed08c) whose extra data is the 0x40-byte "vehicle" component. Fields the reports do not establish
+   (plate, colours, mods, model) are not here. */
+typedef struct g6_owned_vehicle {
+    uint64_t guid_lo, guid_hi;     /* item GUID (item +0x20 / +0x28; derived from the native E063E08E's output) */
+    uint32_t item_id;              /* item definition hash ([item+0x38]+0x28); 0 when flags lacks G6_OWNED_ITEM_ID */
+    uint32_t slot;                 /* the item's slot hash (item +0x40) */
+    /* the next three are 0 when flags lacks G6_OWNED_COMPONENT */
+    uint32_t vehicle_id;           /* component +0x14; equals decorator 0x45eebd7d on the live car */
+    uint32_t estate_id;            /* component +0x28; 0 = not stored in an estate */
+    uint32_t car_slot;             /* component +0x0c; car-slot component id where it is parked, 0 = none */
+    uint32_t flags;                /* G6_OWNED_* */
+} g6_owned_vehicle;
+
+#define G6_OWNED_ITEM_ID   0x01u   /* item_id was read (the item is of the vehicle item class, vtable 0x6396980) */
+#define G6_OWNED_COMPONENT 0x02u   /* vehicle_id, estate_id, car_slot were read (component vtable 0x655d0b0) */
+
+/* g6_inventory_api.can_store fail reasons (enum 0x146d30e08). Named only where the enum gives the name; 3, 4, 5 are
+   in the enum but no write of them was found; 6, 11, 12 are written but their names are unknown. */
+#define G6_STORE_OK                0
+#define G6_STORE_INVALID_VEHICLE   1
+#define G6_STORE_HOT_VEHICLE       3
+#define G6_STORE_BLOCKED           4
+#define G6_STORE_STOLEN_VEHICLE    5
+#define G6_STORE_UNNAMED_6         6   /* vehicle attribute 0x8c570222 == 0xbcd8a25f */
+#define G6_STORE_TOO_BIG           8
+#define G6_STORE_STORAGE_FULL      9
+#define G6_STORE_UNNAMED_11        11  /* attribute 0x8c570222 is 0x6cfddd3e or 0x2147f71c */
+#define G6_STORE_UNNAMED_12        12  /* +0x24e35b0(vehicle ecs id) is true */
+#define G6_STORE_SAFEHOUSE_VEHICLE 14  /* the car has the decorator "safehousevehicle" */
+
+typedef struct g6_inventory_status {
+    uint32_t size;                 /* caller sets sizeof(g6_inventory_status) */
+    uint32_t available;            /* 1 = the calls are accepted (script thread rules still apply) */
+    uint32_t money_ok;             /* the money functions' code matched the pins */
+    uint32_t garage_ok;            /* the owned-vehicle functions' code and vtables matched */
+    uint32_t natives_ok;           /* the three natives are in the table and verified */
+    uint32_t pad;
+    uint64_t calls, faults;        /* game calls made / caught exceptions (a fault disables the table) */
+    char     reason[200];          /* available = 0: why */
+} g6_inventory_status;
+
+typedef struct g6_inventory_api {
+    uint32_t size;                 /* = sizeof(g6_inventory_api) */
+    uint16_t abi_major, abi_minor; /* G6_INVENTORY_ABI_MAJOR / _MINOR */
+
+    /* any thread; G6_E_INVALID_ARG when out is NULL or out->size < sizeof(g6_inventory_status) */
+    g6_status (G6_CALL *status)(g6_inventory_status* out);
+
+    /* Script thread only (G6_E_NOT_ON_SCRIPT_THREAD otherwise). Common results: G6_E_NOT_IMPLEMENTED (unavailable,
+       status() says why), G6_E_INVALID_ARG (NULL out), G6_E_NOT_FOUND (no player / no such inventory / not owned),
+       G6_E_INTERNAL (the game faulted; the table turns itself off). */
+
+    /* the local player's inventory id */
+    g6_status (G6_CALL *local_player)(uint32_t* out_id);
+    /* _INVENTORY_GET_INVENTORY_ID_FROM_PED(ped); G6_E_NOT_FOUND when the game answers -1 */
+    g6_status (G6_CALL *from_ped)(const g6_entity* ped, uint32_t* out_id);
+    /* G6_OK when `id` names an inventory the game's id lookup (+0x1b16390) returns as itself; G6_INV_LOCAL_PLAYER
+       is accepted when the local player has one */
+    g6_status (G6_CALL *from_id)(uint32_t id);
+
+    /* quantity of CURRENCY_CASH in `slot` of inventory `id` (GetItemCountInSlot); 0 when the slot holds none or the
+       title does not know the slot hash */
+    g6_status (G6_CALL *money_get)(uint32_t id, uint32_t slot, int64_t* out);
+    /* every balance slot and the game's total; G6_E_INVALID_ARG when out->size < sizeof(g6_money) */
+    g6_status (G6_CALL *money_read)(uint32_t id, g6_money* out);
+
+    /* The local player's owned cars, in the game's order. Writes min(cap, found) records; *found = the number the
+       game listed (can be > cap). out may be NULL when cap is 0. *found = 0 also when the local character row or
+       the vehicle storage container is missing (the game's iterator does not tell those apart). G6_E_BAD_DATA when
+       the list is implausibly long (more than 1024). */
+    g6_status (G6_CALL *owned_vehicles)(g6_owned_vehicle* out, uint32_t cap, uint32_t* found);
+    /* decorator 0x45eebd7d of `vehicle` (DECOR_GET_INT); 0 = no stored-car id on it */
+    g6_status (G6_CALL *vehicle_id_of)(const g6_entity* vehicle, uint32_t* out_vehicle_id);
+    /* the owned record whose vehicle_id equals the car's decorator; G6_E_NOT_FOUND when none */
+    g6_status (G6_CALL *record_of)(const g6_entity* vehicle, g6_owned_vehicle* out);
+    /* FA8911FD693DB08B(estate (0 = every owned estate), vehicle, flag, &reason). `flag` (0 or 1) goes to the free
+       car-slot finder +0x2b21da0; its meaning is unknown, 0 is the safe value. *can = 1/0, *reason = G6_STORE_* */
+    g6_status (G6_CALL *can_store)(const g6_entity* vehicle, uint32_t estate, uint32_t flag, int32_t* can, int32_t* reason);
+} g6_inventory_api;
+/* UI apps (API 0.10): the game's own UI apps (phone, shop menu, ...)        */
+/* ------------------------------------------------------------------------- */
+/*
+ * Get the table with g6_ui_apps_get(host_api). Reference: sdk/docs/ui_apps.md; evidence:
+ * findings/phone/20_ui_app_layer_evidence.md. The game keeps its fwui apps (29 in data/ui/loose/app_data) in one
+ * registry keyed by joaat(app id). The phone is ONE app, "cellphone"; its screens are flow states of that app.
+ *  - Reads (is_active, is_running, state, read, list): any thread, no natives, no locks, never fault. They
+ *    re-implement the game's own IsActive / IsRunning / GetState as guarded memory reads, so they agree with what the
+ *    game's code asks; the answer can be one frame stale. Unsupported build: every read answers 0 and why = UNBOUND.
+ *  - Calls (launch, close): only from a plugin tick on the game script thread (G6_E_NOT_ON_SCRIPT_THREAD
+ *    elsewhere), only with [runtime] mode=full and [ui_apps] calls=1 in gta6mod_runtime.ini (G6_E_NOT_IMPLEMENTED
+ *    otherwise: the default until the live checks in sdk/docs/ui_apps.md pass). They call the game's own functions
+ *    as its script builtins do. G6_E_NOT_FOUND: the app is not registered (nothing was sent).
+ * Nothing here draws over the phone: mod phone apps are meant to live in the game's phone app (sdk/docs/ui_apps.md,
+ * "Native phone pages").
+ */
+#define G6_UI_APPS_ABI_MAJOR 1
+#define G6_UI_APPS_ABI_MINOR 0
+
+/* App ids (joaat of the app_data key). CELLPHONE and SHOP_MENU are compared by the game's own code. */
+#define G6_APP_CELLPHONE         0xC44A10D7u  /* "cellphone": the phone */
+#define G6_APP_SHOP_MENU         0x4CE02008u  /* "shop_menu" */
+/* Phone state hashes. Only PHONE_APP_CAMERA is compared by the game's code (with the cellphone app's state); other
+   phone screens are flow state ids whose values are unconfirmed (sdk/docs/ui_apps.md, "State hashes"). */
+#define G6_PHONE_STATE_CAMERA    0x4AA67983u  /* "phone_app_camera" */
+
+/* g6_ui_app_info.why (stable numbers) */
+#define G6_UIWHY_OK              0
+#define G6_UIWHY_UNBOUND         1   /* the runtime does not support this build, or a pinned function differs */
+#define G6_UIWHY_NO_REGISTRY     2   /* the UI manager does not exist yet (early start) */
+#define G6_UIWHY_NOT_REGISTERED  3   /* no app with that id (the game answers inactive, state 0, too) */
+#define G6_UIWHY_BAD_REGISTRY    4   /* the registry failed a plausibility check or a read */
+#define G6_UIWHY_UNKNOWN_LAYOUT  5   /* the app is not of the inline-controller kind the SDK can read */
+#define G6_UIWHY_BAD_APP         6   /* the app's controller or state stack could not be read */
+
+/* g6_ui_apps_api.caps() bits */
+#define G6_UIAPPS_CAP_READ       0x1u   /* the reads are bound to this build */
+#define G6_UIAPPS_CAP_LAUNCH     0x2u   /* launch is allowed now (bound, mode=full, [ui_apps] calls=1) */
+#define G6_UIAPPS_CAP_CLOSE      0x4u   /* close is allowed now (flag 0 only) */
+
+typedef struct g6_ui_app_info {
+    uint32_t size;          /* = sizeof(g6_ui_app_info), set by the caller */
+    uint32_t app;           /* the id asked for */
+    uint8_t  bound;         /* 1 = the readers are bound to this build */
+    uint8_t  registered;    /* the id is in the registry */
+    uint8_t  active;        /* the game's IsActive: the phone is open when this is 1 for G6_APP_CELLPHONE */
+    uint8_t  running;       /* the game's IsRunning: active and not blocked (two app flag bits; meaning unknown) */
+    uint32_t state;         /* the game's GetState: the state on top of the app's flow stack; the app id itself when
+                               the stack is empty; 0 = not registered or unreadable */
+    uint32_t stack_depth;   /* entries on the app's state stack */
+    uint32_t flags;         /* raw app flags (controller +0x1c) */
+    uint16_t blocker;       /* raw controller +0x20 (non-zero = not running) */
+    uint8_t  phase;         /* raw controller +0x22 (2 = active) */
+    uint8_t  _pad;
+    int32_t  why;           /* G6_UIWHY_* */
+} g6_ui_app_info;
+
+typedef struct g6_ui_apps_api {
+    uint32_t size;          /* = sizeof(g6_ui_apps_api) */
+    uint16_t abi_major;     /* G6_UI_APPS_ABI_MAJOR */
+    uint16_t abi_minor;
+
+    uint32_t  (G6_CALL *caps)(void);                         /* G6_UIAPPS_CAP_* now */
+    int32_t   (G6_CALL *is_active)(uint32_t app);            /* 1 / 0 */
+    int32_t   (G6_CALL *is_running)(uint32_t app);           /* 1 / 0 */
+    uint32_t  (G6_CALL *state)(uint32_t app);                /* as info.state */
+    /* everything above in one pass; G6_E_INVALID_ARG when out is NULL or out->size < sizeof(g6_ui_app_info) */
+    g6_status (G6_CALL *read)(uint32_t app, g6_ui_app_info* out);
+    /* registered app ids, ascending: writes min(total, cap) ids into out (may be NULL with cap 0); returns the total,
+       0 when there is no registry yet or it is unreadable */
+    uint32_t  (G6_CALL *list)(uint32_t* out, uint32_t cap);
+    /* Launch the app at a flow entry point (0 = the app's default entry; for the phone e.g. joaat("to_app_contacts")).
+       *result (may be NULL) receives the game's return: 0 = launched, 3 = not found, 1 = queued because the script
+       thread is not the UI thread that owns the registry (or the app's own answer 1); others: the app's answer. */
+    g6_status (G6_CALL *launch)(uint32_t app, uint32_t entry_point, int32_t* result);
+    /* Close the app. flag: the game's own close message carries a bool whose meaning is unknown; only 0 is sent
+       (the form 3 of the game's 4 native call sites use); 1 answers G6_E_NOT_IMPLEMENTED. */
+    g6_status (G6_CALL *close)(uint32_t app, int32_t flag);
+} g6_ui_apps_api;
+
+/* ------------------------------------------------------------------------- */
 /* Host API function table (what plugins receive)                            */
 /* ------------------------------------------------------------------------- */
 typedef struct g6_host_api {
@@ -1069,7 +1316,32 @@ typedef struct g6_host_api {
 
     /* API 0.8: mod settings (read it through g6_settings_get). NULL when the backend has none. */
     const g6_settings_api* (G6_CALL *settings)(void);
+
+    /* API 0.9: read-only inventory, money and owned cars (read it through g6_inventory_get). */
+    const g6_inventory_api* (G6_CALL *inventory)(void);
+
+    /* API 0.10: the game's UI apps (read it through g6_ui_apps_get). Never NULL in a 0.10 runtime. */
+    const g6_ui_apps_api* (G6_CALL *ui_apps)(void);
 } g6_host_api;
+
+/* The inventory table, or NULL when the runtime predates API 0.9 or its ABI major differs. A table that exists can
+   still be unavailable (status() says why). */
+static inline const g6_inventory_api* g6_inventory_get(const g6_host_api* api) {
+    const g6_inventory_api* t;
+    if (!api || api->size < offsetof(g6_host_api, inventory) + sizeof(api->inventory) || !api->inventory) return NULL;
+    t = api->inventory();
+    if (!t || t->abi_major != G6_INVENTORY_ABI_MAJOR || t->size < sizeof(g6_inventory_api)) return NULL;
+    return t;
+}
+
+/* The UI-app table, or NULL when the runtime predates API 0.10 or its ABI major differs. */
+static inline const g6_ui_apps_api* g6_ui_apps_get(const g6_host_api* api) {
+    const g6_ui_apps_api* u;
+    if (!api || api->size < offsetof(g6_host_api, ui_apps) + sizeof(api->ui_apps) || !api->ui_apps) return NULL;
+    u = api->ui_apps();
+    if (!u || u->abi_major != G6_UI_APPS_ABI_MAJOR || u->size < sizeof(g6_ui_apps_api)) return NULL;
+    return u;
+}
 
 /* The vehicle-state table, or NULL when the runtime predates API 0.6 or its ABI major differs. */
 static inline const g6_vehicle_state_api* g6_vehicle_state_get(const g6_host_api* api) {
@@ -1186,6 +1458,10 @@ G6_EXPORT g6_status   G6_CALL g6_mock_input_config(const char* ini_path);  /* NU
    ext_magic, ext_version 1. The runtime side (claims, injection) then writes it; read it back with page_ptr. */
 G6_EXPORT void        G6_CALL g6_mock_input_page(int32_t present);
 G6_EXPORT void*       G6_CALL g6_mock_input_page_ptr(void);               /* NULL while absent */
+/* Extension 2 of the simulated page (input ABI 1.2): set its ext_version (1 at present); tap marks `vk` in keys_pressed
+   (0x100) as LarpCity's 8 ms poll does, so the next snapshot reads it down for one frame. Nothing while absent. */
+G6_EXPORT void        G6_CALL g6_mock_input_page_version(uint32_t ext_version);
+G6_EXPORT void        G6_CALL g6_mock_input_page_tap(uint32_t vk);
 G6_EXPORT uint32_t    G6_CALL g6_mock_input_disables(void);                /* claim DISABLE_CONTROL_ACTION calls so far */
 G6_EXPORT void        G6_CALL g6_mock_input_reset(void);                   /* everything back to the start state */
 /* Mock backend only: the player's vehicle and the mock car's drivetrain (sdk/docs/vehicle.md, "Mock car"; the model is
@@ -1214,6 +1490,27 @@ G6_EXPORT void        G6_CALL g6_mock_draw_reset(void);
 /* A picture of the last frame's drawing (1920 x 1080, 32-bit BMP) over `background` (0xRRGGBBAA) or, when `under` is
    not NULL, over that picture (1920*1080 RGBA bytes). Rotation is not drawn. For previewing a UI offline. */
 G6_EXPORT g6_status   G6_CALL g6_mock_draw_save_bmp(const char* path, uint32_t background, const uint8_t* under);
+/* Mock inventory (sdk/docs/inventory.md, "Mock"): inventories 0xC0000001 (local player) and 0xC0000002, the
+   balances, two owned cars (vehicle ids 101, 102; item ids and GUIDs are mock values), decorators on vehicle handles,
+   the can_store answer. reset puts all of it back. set_balance creates an inventory id it does not know. */
+G6_EXPORT void        G6_CALL g6_mock_inventory_reset(void);
+G6_EXPORT g6_status   G6_CALL g6_mock_inventory_set_balance(uint32_t id, uint32_t slot, int64_t value);
+G6_EXPORT void        G6_CALL g6_mock_inventory_clear_cars(void);
+G6_EXPORT g6_status   G6_CALL g6_mock_inventory_add_car(uint32_t vehicle_id, uint32_t estate, uint32_t car_slot);
+G6_EXPORT g6_status   G6_CALL g6_mock_inventory_decorate(uint64_t vehicle_lo, uint32_t vehicle_id);   /* 0 removes */
+G6_EXPORT void        G6_CALL g6_mock_inventory_store_answer(int32_t can, int32_t reason);
+G6_EXPORT void        G6_CALL g6_mock_inventory_enable(int32_t on);
+/* Mock UI apps (sdk/docs/ui_apps.md, "Offline"): a fake app registry. It starts with G6_APP_CELLPHONE and
+   G6_APP_SHOP_MENU registered, inactive, state = the app id (empty stack). app_set registers an app when new and sets
+   it: active, running (only while active) and state (0 = the app id, an empty stack; any other value = one entry).
+   launch / close change the same record (launch: active, running, state = entry point or the app id; close:
+   inactive; refused inside a UI frame callback with G6_E_NOT_ON_SCRIPT_THREAD, as the mock refuses natives) and log "ui_apps: launch <app> entry <entry>" / "ui_apps: close <app>" at INFO, source
+   "mock-ui-apps". calls 0 refuses launch / close with G6_E_NOT_IMPLEMENTED as [ui_apps] calls=0 does in game (the
+   mock default is 1). */
+G6_EXPORT g6_status   G6_CALL g6_mock_ui_app_set(uint32_t app, int32_t active, int32_t running, uint32_t state);
+G6_EXPORT g6_status   G6_CALL g6_mock_ui_app_remove(uint32_t app);
+G6_EXPORT void        G6_CALL g6_mock_ui_apps_calls(int32_t on);
+G6_EXPORT void        G6_CALL g6_mock_ui_apps_reset(void);
 
 /* ------------------------------------------------------------------------- */
 /* Header-only helpers                                                       */
@@ -1254,6 +1551,53 @@ static inline uint32_t g6_joaat(const char* s) {
     }
     h += h << 3; h ^= h >> 11; h += h << 15;
     return h;
+}
+
+/* GTA VI model key of a model name (gap G-131, findings/phase5/42_spawning.md §7): the first 64-bit word of
+ * MurmurHash3_x64_128 (seed 0) over the name's bytes after the game's normalisation (exe 0x144f66de0: A-Z
+ * lower-cased, backslash -> '/'). This is the archive name64; e.g. "enduro" -> 0xC63881012176A9D4. Model natives whose
+ * handler compares the full qword take it as a uint64_t (signature code 'm'); 32-bit joaat (g6_joaat) is not a model
+ * key in GTA VI. */
+static inline uint64_t g6_model_key_rotl(uint64_t x, int r) { return (x << r) | (x >> (64 - r)); }
+static inline uint64_t g6_model_key_fmix(uint64_t k) {
+    k ^= k >> 33; k *= 0xFF51AFD7ED558CCDull; k ^= k >> 33; k *= 0xC4CEB9FE1A85EC53ull; k ^= k >> 33;
+    return k;
+}
+static inline unsigned char g6_model_key_norm(unsigned char c) {
+    return (unsigned char)((c >= 'A' && c <= 'Z') ? (c | 0x20) : (c == '\\' ? '/' : c));
+}
+static inline uint64_t g6_model_key_n(const char* s, size_t n) {
+    const uint64_t c1 = 0x87C37B91114253D5ull, c2 = 0x4CF5AD432745937Full;
+    const unsigned char* p = (const unsigned char*)s;
+    uint64_t h1 = 0, h2 = 0, k1, k2;
+    size_t i, j;
+    for (i = 0; i + 16 <= n; i += 16) {
+        k1 = 0; k2 = 0;
+        for (j = 0; j < 8; ++j) {
+            k1 |= (uint64_t)g6_model_key_norm(p[i + j]) << (8 * j);
+            k2 |= (uint64_t)g6_model_key_norm(p[i + 8 + j]) << (8 * j);
+        }
+        k1 *= c1; k1 = g6_model_key_rotl(k1, 31); k1 *= c2; h1 ^= k1;
+        h1 = g6_model_key_rotl(h1, 27); h1 += h2; h1 = h1 * 5 + 0x52DCE729;
+        k2 *= c2; k2 = g6_model_key_rotl(k2, 33); k2 *= c1; h2 ^= k2;
+        h2 = g6_model_key_rotl(h2, 31); h2 += h1; h2 = h2 * 5 + 0x38495AB5;
+    }
+    k1 = 0; k2 = 0;
+    for (j = 0; i + j < n; ++j) {
+        const uint64_t b = g6_model_key_norm(p[i + j]);
+        if (j < 8) k1 |= b << (8 * j); else k2 |= b << (8 * (j - 8));
+    }
+    if (n - i > 8) { k2 *= c2; k2 = g6_model_key_rotl(k2, 33); k2 *= c1; h2 ^= k2; }
+    if (n - i > 0) { k1 *= c1; k1 = g6_model_key_rotl(k1, 31); k1 *= c2; h1 ^= k1; }
+    h1 ^= (uint64_t)n; h2 ^= (uint64_t)n;
+    h1 += h2; h2 += h1;
+    h1 = g6_model_key_fmix(h1); h2 = g6_model_key_fmix(h2);
+    return h1 + h2;
+}
+static inline uint64_t g6_model_key(const char* s) {
+    size_t n = 0;
+    while (s[n]) ++n;
+    return g6_model_key_n(s, n);
 }
 
 #ifdef __cplusplus

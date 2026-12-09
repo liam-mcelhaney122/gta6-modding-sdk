@@ -6,6 +6,7 @@
 
 local script = require("@gta6/script")
 local game = require("@gta6/game")
+local native = require("@gta6/native")
 
 local function near(a: number, b: number): boolean return math.abs(a - b) < 1e-3 end
 
@@ -53,7 +54,28 @@ do
 end
 assert(game.world.waypoint() == nil, "no waypoint")
 assert(game.world.groundZ(0, 0) == nil, "no ground before collision is requested")
-assert(game.models.hashOf("adder") == game.joaat("adder"), "hashOf(name) is joaat")
+-- G-131: a model is its 64-bit MurmurHash3 h1 key, a "0x" + 16 hex digit string (a number cannot hold it)
+local TIER_A = { apc = "0x3e44c05a19e2ebbd", brigade = "0x813b4b530e463889", rhino = "0x833f7939ecb6a4e3",
+	ridgway = "0x4f0a932de35a0e73", enduro = "0xc63881012176a9d4", transgressor = "0x72439f02ba1a9ac3",
+	nimbe = "0xa4e829b7e368ef47", ragno = "0x5cc62112f58b4e42" }
+for name, key in TIER_A do
+	assert(game.models.hashOf(name) == key, `model key of {name}: {game.models.hashOf(name)}`)
+	assert(game.models.hashOf(string.upper(name)) == key, `lower-cased like the game: {name}`)
+end
+assert(game.models.hashOf("0xC63881012176A9D4") == TIER_A.enduro, "a key string is taken as the key (any case)")
+assert(game.models.hashOf(0x1234) == "0x0000000000001234", "a small integer key")
+assert(game.models.hashOf(2 ^ 53) == "0x0020000000000000", "2^53 is still exact")
+assert(not pcall(game.models.hashOf, 2 ^ 53 + 2), "a number above 2^53 is refused (pass the string)")
+assert(not pcall(game.models.hashOf, -1), "a negative number is refused")
+assert(not pcall(game.models.hashOf, 1.5), "a fraction is refused")
+assert(game.models.hashOf("0x123") ~= "0x0000000000000123", "a short hex string is a name, not a key")
+assert(game.models.key == game.models.hashOf, "models.key is hashOf")
+-- full 16-byte blocks and tails (values from tools/phase3/names_lib.murmur64); backslash normalised to '/'
+assert(native.modelKey("0123456789abcdef") == "0x4be06d94cf4ad1a7", "one full block")
+assert(native.modelKey("vehiclecover_transgressor") == "0xd39f2d09a2572e16", "a block and a 9-byte tail")
+assert(native.modelKey("Levels\\GTA6\\Vehicles\\enduro_hi.zft") == "0xf3c4b1f316e3f086", "two blocks, normalised")
+assert(native.modelKey("levels/gta6/vehicles/enduro_hi.zft") == "0xf3c4b1f316e3f086", "the same name with '/'")
+assert(game.models.hashOf("adder") ~= string.format("0x%016x", game.joaat("adder")), "not joaat")
 
 -- ------------------------------------------------------------------ mod structure
 local m = game.mod("game_test")
@@ -102,8 +124,10 @@ script.register("game_test.check", function()
 	assert(game.now() - t0 >= 100, "collision loads after 100 ms")
 
 	-- spawn, seat, teleport with the vehicle
-	local veh = game.Vehicle.spawn("adder", ped:offset(0, 5, 0), 0)
+	local veh = game.Vehicle.spawn("enduro", ped:offset(0, 5, 0), 0)
 	assert(veh ~= nil and veh:exists(), "vehicle spawned")
+	assert(veh:model() == game.models.hashOf("enduro"), `GET_ENTITY_MODEL ('m') returns the 64-bit key: {veh:model()}`)
+	assert(game.models.isValid("enduro"), "IS_MODEL_VALID takes the key")
 	assert(veh:health() == 1000 and veh:maxHealth() == 1000, "vehicle health 1000/1000")
 	ped:putInto(veh)
 	local inVeh = game.player.vehicle()

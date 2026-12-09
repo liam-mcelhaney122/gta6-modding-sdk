@@ -19,6 +19,7 @@ must be checked live is at the end.
 | react to it | (poll) | `@m.on_action(a, on="press" / "release" / "hold", ms=, repeat_ms=, max_ms=)` | `m.onAction(a, fn, { on = ..., ms = ..., repeatMs = ..., maxMs = ... })` |
 | keep it from the game | `claim_set(a, 1)` | `m.claim(a, b, when=fn_or_toggle)` | `m.claim({ a, b }, { when = fn })` |
 | menu open: other mods' input off (ABI 1.1) | `modal_set("menu", 1)`, `modal_held(NULL)` | `m.modal(True)`, `input.modal(owner, on)`, `input.modal_held()` | `m.modal(true)`, `input.setModal(owner, on)`, `input.modalHeld()` |
+| the host stops mapping keys to its pad (ABI 1.2) | `host_keymap_set("kb", 1)`, `host_keymap_held(NULL)` | `m.host_keymap(True)`, `input.host_keymap(owner, on)`, `input.host_keymap_held()` | `m.hostKeymap(true)`, `input.setHostKeymap(owner, on)`, `input.hostKeymapHeld()` |
 | add pad input | `inject_set(source, state)` | `m.inject(buttons=PadBit.A, rt=0.5)` | `m.inject({ buttons = PadBit.A, rt = 0.5 })` |
 | raw state | `pad_state(slot)`, `key_down(vk)`, `frame_info` | `input.pad(slot)`, `input.key(vk)`, `input.frame()` | `input.pad(slot)`, `input.key(vk)`, `input.frame()` |
 | rebinding | `action_rebind`, `config_save`, `config_load` | `a.rebind(text)`, `backend.input.save()` | `a:rebind(text)`, `input.save()` |
@@ -211,6 +212,39 @@ if (g6_input_has_modal(in)) in->modal_set("modmenu", 0);   /* on close */
   (`G6_INPUT_API_SIZE_1_0`); check `g6_input_has_modal(in)` before calling them. Python `has_modal`, Luau
   `input.hasModal()`.
 
+## Host keymap (input ABI 1.2)
+
+A mod that turns keys into pad input itself (the keyboard mod, `examples/keyboard`) must stop LarpCity from doing the
+same, or every key would press twice. It holds the **host keymap**:
+
+```c
+const g6_input_api* in = g6_input_get(host_api);
+if (g6_input_has_host_keymap(in) && (in->caps() & G6_INPUT_CAP_HOST_KEYMAP)) in->host_keymap_set("keyboard", 1);
+```
+
+- While any owner holds it, the runtime sets `HOST_KEYMAP_OFF` (bit 2 of `claim_flags`) on the page and keeps the
+  claim heartbeat running even with no claim. LarpCity (page extension 2, `docs/larp_input_page_v2.md`) then builds
+  its keyboard stand-in pad without keys. The mouse, LarpCity's hotkeys, its overlay and the title's keyboard
+  device are not affected. A runtime that stops ticking lets the bit lapse within 1 s: LarpCity maps keys again.
+- It is not an action claim: another owner's **modal does not suspend it**, and it stays while the **overlay menu**
+  has the input (the title then gets no keyboard pad while a menu is open). It is **not written** while the window is
+  unfocused or the runtime stops.
+- `caps()`: `G6_INPUT_CAP_HOST_KEYMAP` (8) when the page is extension 2. The call works without it (the hold is
+  recorded, nothing is written): check the bit before injecting keys.
+- Owners are names like the modal's (`[a-z0-9_.-]{1,63}`), at most `G6_INPUT_MAX_KEYMAP_HOLDS` (8). A plugin's holds
+  end when it unloads, all at runtime stop; Python `Mod.stop()` and Luau `m.stop()` give back `m.host_keymap(True)`.
+- Compatibility: the two entry points are appended to `g6_input_api` (ABI 1.2, `G6_INPUT_API_SIZE_1_1` is the 1.1
+  size). Check `g6_input_has_host_keymap(in)`; Python `has_host_keymap`, Luau `input.hasHostKeymap()`.
+
+## Key taps (page extension 2)
+
+LarpCity polls the keyboard every 8 ms; the runtime samples once per script tick (a game frame). A key pressed and
+released between two samples used to be lost. With page extension 2, LarpCity also sets each key it saw go down in
+`keys_pressed` (0x100), and the runtime takes that set at every snapshot and counts those keys as down for that one
+frame. So a tap reads as one frame down (`just_pressed` then `just_released`) in actions and in `key_down`.
+`caps()` reports `G6_INPUT_CAP_KEY_TAPS` (16). A tap while the input is gated is dropped, not replayed. Without the
+page (keys from `GetAsyncKeyState`) a tap shorter than a tick is still lost.
+
 ## Default bindings of the manual gearbox
 
 The defaults are the mod's choice, not game facts. The game's own default button for each of its actions is unknown
@@ -229,8 +263,10 @@ buttons 3 to 5. Q is radio and E is interact at the wheel. Also avoided: LarpCit
 keys F7 and F8, the pad-mode stand-in keys (Esc, Tab, Enter, Backspace, X, Y, the arrows, Q, E, F, H), and our
 overlay's Insert.
 
-The digits 1 to 3 are free in Classic PC, but the title also gets LarpCity's keyboard device. Whether the title
-binds them itself is unknown. To check a profile for clashes, compare the ini's `KEY_` tokens with the `controls.ini`
+**Correction (2026-12-09):** the digits 1 to 4 are not free: LarpCity's `build_bindings` always maps them to the
+D-pad (1 up, 2 down, 3 left, 4 right), in every profile. The title also gets LarpCity's keyboard device; whether the
+title binds them itself is unknown. (The manual transmission mod now defaults to E / Q / LSHIFT, so this no longer
+touches it.) To check a profile for clashes, compare the ini's `KEY_` tokens with the `controls.ini`
 in `Larp\`. A Custom profile can bind anything. While the gearbox is claimed (in a vehicle, with the page), its keys
 and buttons are held back from the game, so a clash matters only on foot. The pad defaults do clash at the wheel:
 RB, LB and A are game buttons, and in Classic PC `keyboard_driving` also presses RB and LB from the mouse buttons.
@@ -248,13 +284,14 @@ and `tests/python/test_input.py` runs one scenario through both and compares eve
 | `--axis PAD_LT=FROM:TO@MS[+RAMP]`, `--axis PAD_LS_UP=0.7@MS` | ramp a trigger or half stick axis over RAMP ms, or set it |
 | `--focus 0\|1@MS` | the game window loses or regains the foreground |
 | `--input-menu 0\|1@MS` | the overlay menu takes or gives back the input (separate from `--ui-menu`, which only shows mock frames) |
-| `--larp-page 0\|1@MS` | the simulated LarpCity page (claims and injection) goes away or appears |
+| `--larp-page 0\|1\|2@MS` | the simulated LarpCity page (claims and injection) goes away or appears; `2`: with extension 2 (host keymap, key taps) |
 | `--input-ini FILE` (Python) | the ini file of the mock input layer |
 | `--expect-log-count TEXT N` (runner) | exactly N log lines contain TEXT |
 
 Mock pad slot 0 is always connected and idle; the other slots connect once a press uses them. The mock page is
 memory in the mock DLL (`g6_mock_input_page_ptr`) or a `PageSim` in Python. It holds what the runtime writes; it does
-not simulate LarpCity reading it.
+not simulate LarpCity reading it. `g6_mock_input_page_version(2)` (Python `backend.page_version(2)`) makes it
+extension 2, and `g6_mock_input_page_tap(vk)` (`backend.page_tap(vk)`) does what LarpCity's poll does for a tap.
 
 ## Checks still open (live)
 
@@ -270,3 +307,6 @@ not simulate LarpCity reading it.
 6. `gta6mod_input.ini` is written beside the runtime and a rebind survives a restart.
 7. (b) stays inert until G-096. Once it maps buttons: whether `DISABLE_CONTROL_ACTION` after the plugin scripts
    still affects that frame.
+8. Page extension 2 (LarpCity `merge/keyboard-mod`): with the host keymap held, LarpCity's keys stop pressing the
+   stand-in pad while the mouse still looks and fires; the bit lapses 1 s after the runtime stops; a key tapped
+   faster than a frame reaches an action once.

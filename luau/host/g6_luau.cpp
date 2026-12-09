@@ -10,6 +10,7 @@
 
 #include "../../runtime/src/ui_draw_check.h"
 
+#include <cctype>
 #include <chrono>
 #include <cmath>
 #include <cstdint>
@@ -19,9 +20,11 @@
 #include <filesystem>
 #include <fstream>
 #include <limits>
+#include <map>
 #include <memory>
 #include <mutex>
 #include <new>
+#include <set>
 #include <sstream>
 #include <string>
 #include <unordered_map>
@@ -38,6 +41,7 @@ struct NativeRef {
     uint64_t         hash = 0;
     g6_native_handle handle = nullptr;
     bool             verified = false;
+    bool             observed = false;  // re-db status "observed": callable under a mod's opt-in (native.allowObserved)
     char             sig[48] = {};
     char             name[64] = {};
 };
@@ -71,6 +75,9 @@ struct g6_luau_host {
     lua_State*          L = nullptr;
     std::string         lib_dir, mods_dir;
     bool                allow_unverified = false;
+    // Per-mod opt-in to named "observed" natives (native.allowObserved, sdk/docs/race.md "Status opt-in", G-085):
+    // owner -> native hashes. It never changes allow_unverified and never admits an "unverified" (seed) native.
+    std::map<std::string, std::set<uint64_t>> observed_grants;
     std::vector<Script> scripts;
     std::unordered_map<std::string, int> module_cache;  // name -> registry ref
     std::string         current_mod_dir;
@@ -86,6 +93,8 @@ struct g6_luau_host {
     const g6_vehicle_state_api* vehicle = nullptr;  // g6_vehicle_state_get(api); NULL before API 0.6
     const g6_drivetrain_api*    drivetrain = nullptr;  // g6_drivetrain_get(api); NULL before API 0.6
     const g6_draw_api*  gdraw = nullptr;  // g6_draw_get(api); NULL on a host older than API 0.7
+    const g6_inventory_api* inventory = nullptr;  // g6_inventory_get(api); NULL before API 0.9
+    const g6_ui_apps_api* apps = nullptr; // g6_ui_apps_get(api); NULL on a host older than API 0.10
     g6_status           draw_last = G6_OK;  // status of the last @gta6/draw call (draw.status())
     std::vector<std::unique_ptr<UiFrame>> ui_frames;
     bool                ui_in_frame = false;
@@ -138,6 +147,7 @@ static int l_native_resolve(lua_State* L) {
     new (ref) NativeRef();
     ref->hash = std::strtoull(hex, nullptr, 16);
     ref->verified = std::strcmp(status, "verified") == 0;
+    ref->observed = std::strcmp(status, "observed") == 0;
     std::snprintf(ref->sig, sizeof ref->sig, "%s", sig);
     std::snprintf(ref->name, sizeof ref->name, "%s", name);
     if (h->api->native_resolve(ref->hash, &ref->handle) != G6_OK) ref->handle = nullptr;  // error at call time
@@ -177,12 +187,77 @@ static void check_handle16(lua_State* L, int arg, const char* name, uint64_t& lo
     std::memcpy(&hi, static_cast<const char*>(b) + 8, 8);
 }
 
+// A Luau number for a raw 64-bit slot ('q' and the generic u64 wrappers): an integer in [-2^63, 2^64), fraction
+// truncated toward zero. A negative number travels as its 64-bit two's complement (-1 -> 0xFFFFFFFFFFFFFFFF): it is
+// converted through int64_t first, because converting a negative double straight to uint64_t is undefined. Numbers
+// above 2^53 are exact only where the double is (a Luau number has 53 significant bits). NaN, infinities and values
+// outside the range are an error, not a silently wrapped slot.
+static uint64_t check_u64(lua_State* L, int arg, const char* name) {
+    const double d = luaL_checknumber(L, arg);
+    if (!(d >= -9223372036854775808.0 && d < 18446744073709551616.0))  // false for NaN as well
+        luaL_error(L, "%s: argument %d (%f) is outside the 64-bit range [-2^63, 2^64)", name, arg - 1, d);
+    if (d < 0) return (uint64_t)(int64_t)d;  // -2^63 <= d < 0: exact in int64_t
+    return (uint64_t)d;                      // 0 <= d < 2^64
+}
+
+// A 64-bit model key ('m', G-131: MurmurHash3_x64_128 h1 of the normalised name, gta6mod.h g6_model_key). A Luau
+// number holds 53 bits, so a key travels as a string: "0x" and exactly 16 hex digits (either case) is the key itself;
+// any other string is a model name, hashed here. A number is accepted only as an exact integer in [0, 2^53]. Keys
+// come back as "0x" and 16 lower-case hex digits (push_model_key), so == compares two keys.
+static bool parse_model_key_hex(const char* s, size_t len, uint64_t& out) {
+    if (len != 18 || s[0] != '0' || (s[1] != 'x' && s[1] != 'X')) return false;
+    uint64_t v = 0;
+    for (size_t i = 2; i < len; ++i) {
+        const char c = s[i];
+        int d;
+        if (c >= '0' && c <= '9') d = c - '0';
+        else if (c >= 'a' && c <= 'f') d = c - 'a' + 10;
+        else if (c >= 'A' && c <= 'F') d = c - 'A' + 10;
+        else return false;
+        v = (v << 4) | (uint64_t)d;
+    }
+    out = v;
+    return true;
+}
+
+static uint64_t check_model_key(lua_State* L, int arg, const char* name) {
+    if (lua_type(L, arg) == LUA_TSTRING) {
+        size_t len = 0;
+        const char* s = lua_tolstring(L, arg, &len);
+        uint64_t key = 0;
+        return parse_model_key_hex(s, len, key) ? key : g6_model_key_n(s, len);
+    }
+    if (lua_type(L, arg) == LUA_TNUMBER) {
+        const double d = lua_tonumber(L, arg);
+        if (d >= 0.0 && d <= 9007199254740992.0 && d == std::floor(d)) return (uint64_t)d;
+        luaL_error(L, "%s: argument %d: a model key that is negative, above 2^53 or not an integer cannot travel as "
+                      "a number; pass the name, or the key as \"0x\" and 16 hex digits", name, arg - 1);
+    }
+    luaL_error(L, "%s: argument %d: expected a model name or a model key string (\"0x\" and 16 hex digits)", name,
+               arg - 1);
+    return 0;
+}
+
+static void push_model_key(lua_State* L, uint64_t key) {
+    char b[24];
+    std::snprintf(b, sizeof b, "0x%016llx", (unsigned long long)key);
+    lua_pushstring(L, b);
+}
+
+static bool observed_granted(const g6_luau_host* h, const NativeRef& ref) {
+    if (!ref.observed) return false;
+    for (const auto& [owner, hashes] : h->observed_grants)
+        if (hashes.count(ref.hash)) return true;
+    return false;
+}
+
 static int l_native_call(lua_State* L) {
     g6_luau_host* h = host_of(L);
     auto* ref = static_cast<NativeRef*>(lua_touserdatatagged(L, 1, kNativeRefTag));
     if (!ref) luaL_error(L, "native.call: expected a native handle from native.resolve");
-    if (!ref->verified && !h->allow_unverified)
-        luaL_error(L, "%s: native not verified for this game build (enable allow_unverified to try)", ref->name);
+    if (!ref->verified && !h->allow_unverified && !observed_granted(h, *ref))
+        luaL_error(L, "%s: native not verified for this game build (enable allow_unverified to try, or opt the mod "
+                      "in to this observed native with m.allowObserved)", ref->name);
     if (!ref->handle)
         luaL_error(L, "%s (0x%016llX): not present in this game build", ref->name, (unsigned long long)ref->hash);
 
@@ -203,7 +278,7 @@ static int l_native_call(lua_State* L) {
     if (raw) {
         for (int i = 2; i <= lua_gettop(L); ++i) {
             if (c.argc >= G6_MAX_NATIVE_ARGS) luaL_error(L, "%s: too many arguments", ref->name);
-            c.args[c.argc++] = g6_arg_u64((uint64_t)luaL_checknumber(L, i));
+            c.args[c.argc++] = g6_arg_u64(check_u64(L, i, ref->name));
         }
     }
     for (const char* p = sig; p < gt; ++p) {
@@ -214,7 +289,8 @@ static int l_native_call(lua_State* L) {
             if (lua_type(L, arg) == LUA_TSTRING) c.args[c.argc++] = joaat(lua_tostring(L, arg++));
             else c.args[c.argc++] = g6_arg_u32((uint32_t)(int64_t)luaL_checknumber(L, arg++));
             break;
-        case 'q': c.args[c.argc++] = lua_isnil(L, arg) ? (++arg, 0) : g6_arg_u64((uint64_t)luaL_checknumber(L, arg++)); break;
+        case 'q': c.args[c.argc++] = lua_isnil(L, arg) ? (++arg, 0) : g6_arg_u64(check_u64(L, arg++, ref->name)); break;
+        case 'm': c.args[c.argc++] = g6_arg_u64(check_model_key(L, arg++, ref->name)); break;
         case 'f': c.args[c.argc++] = g6_arg_float((float)luaL_checknumber(L, arg++)); break;
         case 'b': c.args[c.argc++] = g6_arg_bool(lua_toboolean(L, arg++)); break;
         case 's': c.args[c.argc++] = lua_isnil(L, arg) ? (++arg, 0) : g6_arg_ptr(luaL_checkstring(L, arg++)); break;
@@ -257,6 +333,13 @@ static int l_native_call(lua_State* L) {
             c.args[c.argc++] = g6_arg_ptr(&ent_outs[n_ent++]);
             break;
         }
+        case 'J': {  /* in/out int32 (int*, Blip*): scratch filled from the argument, read back after the call */
+            if (n_int >= 8 || n_out >= 12) luaL_error(L, "%s: too many out-params", ref->name);
+            int_outs[n_int] = (int64_t)(int32_t)(uint32_t)check_u64(L, arg++, ref->name);
+            out_codes[n_out] = 'J'; out_ptrs[n_out++] = &int_outs[n_int];
+            c.args[c.argc++] = g6_arg_ptr(&int_outs[n_int++]);
+            break;
+        }
         case 'I': case 'F': case 'B':
             if (n_int >= 8 || n_out >= 12) luaL_error(L, "%s: too many out-params", ref->name);
             out_codes[n_out] = *p; out_ptrs[n_out++] = &int_outs[n_int];
@@ -286,6 +369,7 @@ static int l_native_call(lua_State* L) {
     case 'i': lua_pushnumber(L, (double)(int32_t)(uint32_t)c.ret[0]); nret = 1; break;
     case 'u': lua_pushnumber(L, (double)(uint32_t)c.ret[0]); nret = 1; break;
     case 'q': lua_pushnumber(L, (double)c.ret[0]); nret = 1; break;
+    case 'm': push_model_key(L, c.ret[0]); nret = 1; break;
     case 'f': lua_pushnumber(L, g6_ret_float(c.ret[0])); nret = 1; break;
     case 'b': lua_pushboolean(L, (int)(c.ret[0] & 0xFF)); nret = 1; break;
     case 's': if (c.ret[0]) lua_pushstring(L, (const char*)(uintptr_t)c.ret[0]); else lua_pushnil(L); nret = 1; break;
@@ -296,7 +380,7 @@ static int l_native_call(lua_State* L) {
     }
     for (int i = 0; i < n_out; ++i) {
         switch (out_codes[i]) {
-        case 'I': lua_pushnumber(L, (double)(int32_t)*(int64_t*)out_ptrs[i]); break;
+        case 'I': case 'J': lua_pushnumber(L, (double)(int32_t)*(int64_t*)out_ptrs[i]); break;
         case 'F': lua_pushnumber(L, g6_ret_float((uint64_t)*(int64_t*)out_ptrs[i])); break;
         case 'B': lua_pushboolean(L, (int)(*(int64_t*)out_ptrs[i] & 0xFF)); break;
         case 'V': { auto* v = (g6_vec3_packed*)out_ptrs[i]; lua_pushvector(L, v->x, v->y, v->z); break; }
@@ -305,6 +389,43 @@ static int l_native_call(lua_State* L) {
         ++nret;
     }
     return nret;
+}
+
+// native.allowObserved(owner, list): opt `owner` (a mod name) in to the natives in `list` (16-hex-digit hashes, as
+// values of an array or a map) while their resolved status is "observed". Returns the owner's grant size. While a
+// grant is active any script in this host reaches those natives (the host does not track which mod makes a call).
+static int l_native_allow_observed(lua_State* L) {
+    g6_luau_host* h = host_of(L);
+    const char* owner = luaL_checkstring(L, 1);
+    if (!*owner) luaL_error(L, "native.allowObserved: an owner name is required");
+    luaL_checktype(L, 2, LUA_TTABLE);
+    std::set<uint64_t> add;
+    lua_pushnil(L);
+    while (lua_next(L, 2)) {
+        size_t len = 0;
+        const char* hex = lua_type(L, -1) == LUA_TSTRING ? lua_tolstring(L, -1, &len) : nullptr;
+        bool ok = hex && len == 16;
+        for (size_t i = 0; ok && i < len; ++i)
+            ok = std::isxdigit(static_cast<unsigned char>(hex[i])) != 0;
+        if (!ok) luaL_error(L, "native.allowObserved: expected 16-hex-digit native hashes");
+        add.insert(std::strtoull(hex, nullptr, 16));
+        lua_pop(L, 1);
+    }
+    auto& g = h->observed_grants[owner];
+    g.insert(add.begin(), add.end());
+    lua_pushnumber(L, static_cast<double>(g.size()));
+    return 1;
+}
+
+static int l_native_revoke_observed(lua_State* L) {
+    host_of(L)->observed_grants.erase(luaL_checkstring(L, 1));
+    return 0;
+}
+
+// native.modelKey(name | key | small integer) -> the 64-bit model key as "0x" and 16 lower-case hex digits.
+static int l_native_model_key(lua_State* L) {
+    push_model_key(L, check_model_key(L, 1, "native.modelKey"));
+    return 1;
 }
 
 static int l_native_joaat(lua_State* L) {
@@ -1188,6 +1309,122 @@ static int l_ui_hud(lua_State* L) {
     return l_ui_on_frame(L);
 }
 
+// ------------------------------------------------------------------ the game's UI apps (@gta6/ui, API 0.10)
+// The g6_ui_apps_api C ABI (sdk/docs/ui_apps.md; types: sdk/luau/types/ui.luau). An app or state is a number (the
+// joaat hash) or a name (hashed here). Reads work in scripts and frame callbacks; appLaunch / appClose return ok, status
+// and are refused inside a frame callback (as natives are). @gta6/phone turns the reads into events.
+static uint32_t check_app(lua_State* L, int idx) {
+    if (lua_type(L, idx) == LUA_TSTRING) return g6_joaat(lua_tostring(L, idx));
+    const double v = luaL_checknumber(L, idx);
+    if (!(v >= 0 && v <= 4294967295.0) || v != static_cast<double>(static_cast<uint32_t>(v)))
+        luaL_argerror(L, idx, "an app id or state: a name or a 32-bit hash");
+    return static_cast<uint32_t>(v);
+}
+static const char* uiapps_status_name(g6_status st) {
+    switch (st) {
+    case G6_OK: return "ok";
+    case G6_E_INVALID_ARG: return "invalid argument";
+    case G6_E_NOT_ON_SCRIPT_THREAD: return "not on the script thread";
+    case G6_E_UNSUPPORTED_BUILD: return "unsupported game build";
+    case G6_E_ONLINE_SESSION: return "online session (refused)";
+    case G6_E_NOT_IMPLEMENTED: return "not available (gated, see sdk/docs/ui_apps.md)";
+    case G6_E_NOT_FOUND: return "app not registered";
+    case G6_E_INTERNAL: return "internal error";
+    default: return "error";
+    }
+}
+static const char* uiapps_why_name(int32_t w) {
+    static const char* const names[] = { "ok", "unbound", "no_registry", "not_registered", "bad_registry", "unknown_layout",
+                                         "bad_app" };
+    return w >= 0 && w <= 6 ? names[w] : "unknown";
+}
+static const g6_ui_apps_api* apps_of(lua_State* L, const char* fn) {
+    g6_luau_host* h = host_of(L);
+    if (!h->apps) luaL_error(L, "ui.%s: the host has no UI-app layer (runtime older than API 0.10)", fn);
+    return h->apps;
+}
+static int l_ui_apps_available(lua_State* L) {
+    lua_pushboolean(L, host_of(L)->apps != nullptr);
+    return 1;
+}
+static int l_ui_app_caps(lua_State* L) {
+    const g6_luau_host* h = host_of(L);
+    lua_pushnumber(L, h->apps ? h->apps->caps() : 0);
+    return 1;
+}
+// appInfo(app) -> { app, bound, registered, active, running, state, stackDepth, flags, blocker, phase, why }
+static int l_ui_app_info(lua_State* L) {
+    const uint32_t app = check_app(L, 1);
+    g6_ui_app_info i{};
+    i.size = sizeof i;
+    if (apps_of(L, "appInfo")->read(app, &i) != G6_OK) luaL_error(L, "ui.appInfo failed");
+    lua_createtable(L, 0, 11);
+    lua_pushnumber(L, i.app); lua_setfield(L, -2, "app");
+    lua_pushboolean(L, i.bound != 0); lua_setfield(L, -2, "bound");
+    lua_pushboolean(L, i.registered != 0); lua_setfield(L, -2, "registered");
+    lua_pushboolean(L, i.active != 0); lua_setfield(L, -2, "active");
+    lua_pushboolean(L, i.running != 0); lua_setfield(L, -2, "running");
+    lua_pushnumber(L, i.state); lua_setfield(L, -2, "state");
+    lua_pushnumber(L, i.stack_depth); lua_setfield(L, -2, "stackDepth");
+    lua_pushnumber(L, i.flags); lua_setfield(L, -2, "flags");
+    lua_pushnumber(L, i.blocker); lua_setfield(L, -2, "blocker");
+    lua_pushnumber(L, i.phase); lua_setfield(L, -2, "phase");
+    lua_pushstring(L, uiapps_why_name(i.why)); lua_setfield(L, -2, "why");
+    return 1;
+}
+static int l_ui_app_is_active(lua_State* L) {
+    const uint32_t app = check_app(L, 1);
+    lua_pushboolean(L, apps_of(L, "appIsActive")->is_active(app) != 0);
+    return 1;
+}
+static int l_ui_app_is_running(lua_State* L) {
+    const uint32_t app = check_app(L, 1);
+    lua_pushboolean(L, apps_of(L, "appIsRunning")->is_running(app) != 0);
+    return 1;
+}
+static int l_ui_app_state(lua_State* L) {
+    const uint32_t app = check_app(L, 1);
+    lua_pushnumber(L, apps_of(L, "appState")->state(app));
+    return 1;
+}
+static int l_ui_app_list(lua_State* L) {
+    const g6_ui_apps_api* a = apps_of(L, "appList");
+    const uint32_t n = a->list(nullptr, 0);
+    std::vector<uint32_t> ids(n);
+    const uint32_t total = n ? a->list(ids.data(), n) : 0;
+    const uint32_t k = total < n ? total : n;
+    lua_createtable(L, static_cast<int>(k), 0);
+    for (uint32_t i = 0; i < k; ++i) {
+        lua_pushnumber(L, ids[i]);
+        lua_rawseti(L, -2, static_cast<int>(i + 1));
+    }
+    return 1;
+}
+// appLaunch(app, entry?) -> ok, status, result
+static int l_ui_app_launch(lua_State* L) {
+    const uint32_t app = check_app(L, 1);
+    const uint32_t entry = lua_isnoneornil(L, 2) ? 0u : check_app(L, 2);
+    const g6_ui_apps_api* a = apps_of(L, "appLaunch");
+    int32_t r = 0;
+    const g6_status st = host_of(L)->ui_in_frame ? G6_E_NOT_ON_SCRIPT_THREAD : a->launch(app, entry, &r);
+    lua_pushboolean(L, st == G6_OK);
+    lua_pushstring(L, uiapps_status_name(st));
+    lua_pushnumber(L, r);
+    return 3;
+}
+// appClose(app, flag?) -> ok, status
+static int l_ui_app_close(lua_State* L) {
+    const uint32_t app = check_app(L, 1);
+    int32_t flag = 0;   // nil / false / 0 -> 0; true / any other number -> 1 (refused: meaning unknown)
+    if (lua_type(L, 2) == LUA_TBOOLEAN) flag = lua_toboolean(L, 2) ? 1 : 0;
+    else if (!lua_isnoneornil(L, 2)) flag = luaL_checknumber(L, 2) != 0 ? 1 : 0;
+    const g6_ui_apps_api* a = apps_of(L, "appClose");
+    const g6_status st = host_of(L)->ui_in_frame ? G6_E_NOT_ON_SCRIPT_THREAD : a->close(app, flag);
+    lua_pushboolean(L, st == G6_OK);
+    lua_pushstring(L, uiapps_status_name(st));
+    return 2;
+}
+
 static const luaL_Reg kUiLib[] = {
     { "onFrame", l_ui_on_frame }, { "hud", l_ui_hud }, { "remove", l_ui_remove }, { "available", l_ui_available }, { "defer", l_ui_defer },
     { "window", l_ui_window }, { "beginWindow", l_ui_begin_window }, { "endWindow", l_ui_end_window },
@@ -1201,6 +1438,9 @@ static const luaL_Reg kUiLib[] = {
     { "colorEdit", l_ui_color_edit }, { "plotLines", l_ui_plot_lines },
     { "objective", l_ui_objective }, { "clearObjective", l_ui_clear_objective },
     { "objectiveDisplayed", l_ui_objective_displayed },
+    { "appsAvailable", l_ui_apps_available }, { "appCaps", l_ui_app_caps }, { "appInfo", l_ui_app_info },
+    { "appIsActive", l_ui_app_is_active }, { "appIsRunning", l_ui_app_is_running }, { "appState", l_ui_app_state },
+    { "appList", l_ui_app_list }, { "appLaunch", l_ui_app_launch }, { "appClose", l_ui_app_close },
     { nullptr, nullptr },
 };
 
@@ -1383,12 +1623,37 @@ static int l_input_modal_held(lua_State* L) {
     return 1;
 }
 
+// input ABI 1.2: the host keymap (sdk/docs/input.md, "Host keymap")
+static int l_input_has_host_keymap(lua_State* L) {
+    const g6_input_api* in = input_of(L, "hasHostKeymap");
+    lua_pushboolean(L, g6_input_has_host_keymap(in));
+    return 1;
+}
+// setHostKeymap(owner, active) -> ok
+static int l_input_set_host_keymap(lua_State* L) {
+    const g6_input_api* in = input_of(L, "setHostKeymap");
+    const char* owner = luaL_checkstring(L, 1);
+    luaL_checktype(L, 2, LUA_TBOOLEAN);
+    if (!g6_input_has_host_keymap(in)) luaL_error(L, "input.setHostKeymap: the runtime predates input ABI 1.2");
+    lua_pushboolean(L, in->host_keymap_set(owner, lua_toboolean(L, 2)) == G6_OK);
+    return 1;
+}
+// hostKeymapHeld(owner?) -> number of holders (nil owner) or 1/0
+static int l_input_host_keymap_held(lua_State* L) {
+    const g6_input_api* in = input_of(L, "hostKeymapHeld");
+    const char* owner = lua_isnoneornil(L, 1) ? nullptr : luaL_checkstring(L, 1);
+    lua_pushnumber(L, g6_input_has_host_keymap(in) ? in->host_keymap_held(owner) : 0);
+    return 1;
+}
+
 static const luaL_Reg kInputLib[] = {
     {"available", l_input_available}, {"caps", l_input_caps}, {"register", l_input_register}, {"find", l_input_find},
     {"unregister", l_input_unregister}, {"state", l_input_state}, {"bindings", l_input_bindings},
     {"rebind", l_input_rebind}, {"save", l_input_save}, {"load", l_input_load}, {"claim", l_input_claim},
     {"pad", l_input_pad}, {"key", l_input_key}, {"frame", l_input_frame}, {"inject", l_input_inject},
     {"hasModal", l_input_has_modal}, {"setModal", l_input_set_modal}, {"modalHeld", l_input_modal_held},
+    {"hasHostKeymap", l_input_has_host_keymap}, {"setHostKeymap", l_input_set_host_keymap},
+    {"hostKeymapHeld", l_input_host_keymap_held},
     {nullptr, nullptr},
 };
 
@@ -1453,6 +1718,245 @@ static const luaL_Reg kVehicleLib[] = {
     {"playerVehicleId", l_vehicle_player_vehicle}, {"isAircraft", l_vehicle_is_aircraft},
     {"cinematicCameraActive", l_vehicle_cinematic}, {"read", l_vehicle_read},
     {nullptr, nullptr},
+};
+
+// ------------------------------------------------------------------ inventory lib (@gta6/inventory), API 0.9
+// The read-only g6_inventory_api C ABI (sdk/docs/inventory.md; types: sdk/luau/types/inventory.luau). The runtime runs
+// game code for these, so they are for scripts only (an error inside a UI frame callback). Failures raise an error
+// ("inventory.money.get: not found"); lookups that can miss return nil (fromPed, fromId, garage.recordOf). Balances are
+// signed 64-bit in the game and Luau numbers: exact up to 2^53.
+static const g6_inventory_api* inventory_of(lua_State* L, const char* fn) {
+    g6_luau_host* h = host_of(L);
+    if (!h->inventory) luaL_error(L, "inventory.%s: the host has no inventory table (runtime older than API 0.9)", fn);
+    if (h->ui_in_frame) luaL_error(L, "inventory.%s: not inside a ui frame callback (use it from a script)", fn);
+    return h->inventory;
+}
+static const char* inv_status_text(g6_status st) {
+    switch (st) {
+    case G6_OK: return "ok";
+    case G6_E_INVALID_ARG: return "invalid argument";
+    case G6_E_NOT_ON_SCRIPT_THREAD: return "not on the script thread";
+    case G6_E_NOT_IMPLEMENTED: return "unavailable (see inventory.status().reason)";
+    case G6_E_NOT_FOUND: return "not found";
+    case G6_E_BAD_DATA: return "implausible data from the game";
+    case G6_E_INTERNAL: return "the game faulted; the table is off for this session";
+    default: return "error";
+    }
+}
+static void inv_check(lua_State* L, const char* fn, g6_status st) {
+    if (st != G6_OK) luaL_error(L, "inventory.%s: %s", fn, inv_status_text(st));
+}
+static uint32_t inv_u32(lua_State* L, int idx, const char* what) {
+    const double v = luaL_checknumber(L, idx);
+    if (!(v >= 0 && v <= 4294967295.0) || v != static_cast<double>(static_cast<uint32_t>(v))) luaL_argerror(L, idx, what);
+    return static_cast<uint32_t>(v);
+}
+static uint32_t inv_opt_u32(lua_State* L, int idx, const char* what, uint32_t def) {
+    return lua_isnoneornil(L, idx) ? def : inv_u32(L, idx, what);
+}
+// who: nil = the local player, a number = an inventory id, a 16-byte buffer = a ped (its inventory)
+static uint32_t inv_who(lua_State* L, int idx, const char* fn, const g6_inventory_api* t) {
+    if (lua_isnoneornil(L, idx)) return G6_INV_LOCAL_PLAYER;
+    if (lua_isbuffer(L, idx)) {
+        g6_entity e{};
+        check_entity(L, idx, fn, e.lo, e.hi);
+        uint32_t id = 0;
+        inv_check(L, fn, t->from_ped(&e, &id));
+        return id;
+    }
+    return inv_u32(L, idx, "an inventory id, a ped or nil");
+}
+static void inv_entity(lua_State* L, int idx, const char* fn, g6_entity& e) {
+    e = g6_entity{};
+    check_entity(L, idx, fn, e.lo, e.hi);
+}
+static void set_int(lua_State* L, const char* k, double v) {
+    lua_pushnumber(L, v);
+    lua_setfield(L, -2, k);
+}
+static void push_owned(lua_State* L, const g6_owned_vehicle& r) {
+    lua_createtable(L, 0, 8);
+    push_entity(L, r.guid_lo, r.guid_hi);   // the 128-bit GUID as 16 bytes (lo, hi)
+    lua_setfield(L, -2, "guid");
+    set_int(L, "itemId", r.item_id);
+    set_int(L, "slot", r.slot);
+    set_int(L, "vehicleId", r.vehicle_id);
+    set_int(L, "estateId", r.estate_id);
+    set_int(L, "carSlot", r.car_slot);
+    set_int(L, "flags", r.flags);
+    lua_pushboolean(L, r.estate_id != 0);
+    lua_setfield(L, -2, "stored");
+}
+static const char* store_reason(int32_t r) {
+    switch (r) {
+    case G6_STORE_OK: return "ok";
+    case G6_STORE_INVALID_VEHICLE: return "invalid_vehicle";
+    case G6_STORE_HOT_VEHICLE: return "hot_vehicle";
+    case G6_STORE_BLOCKED: return "blocked";
+    case G6_STORE_STOLEN_VEHICLE: return "stolen_vehicle";
+    case G6_STORE_UNNAMED_6: return "unnamed_6";
+    case G6_STORE_TOO_BIG: return "too_big";
+    case G6_STORE_STORAGE_FULL: return "storage_full";
+    case G6_STORE_UNNAMED_11: return "unnamed_11";
+    case G6_STORE_UNNAMED_12: return "unnamed_12";
+    case G6_STORE_SAFEHOUSE_VEHICLE: return "safehouse_vehicle";
+    default: return nullptr;
+    }
+}
+
+static int l_inv_available(lua_State* L) {
+    const g6_inventory_api* t = host_of(L)->inventory;
+    g6_inventory_status s{};
+    s.size = sizeof s;
+    lua_pushboolean(L, t && t->status(&s) == G6_OK && s.available);
+    return 1;
+}
+// status() -> { available, moneyOk, garageOk, nativesOk, calls, faults, reason }
+static int l_inv_status(lua_State* L) {
+    const g6_inventory_api* t = host_of(L)->inventory;
+    g6_inventory_status s{};
+    s.size = sizeof s;
+    if (!t) std::snprintf(s.reason, sizeof s.reason, "the host has no inventory table (runtime older than API 0.9)");
+    else if (t->status(&s) != G6_OK) std::snprintf(s.reason, sizeof s.reason, "status() failed");
+    lua_createtable(L, 0, 7);
+    lua_pushboolean(L, s.available != 0); lua_setfield(L, -2, "available");
+    lua_pushboolean(L, s.money_ok != 0); lua_setfield(L, -2, "moneyOk");
+    lua_pushboolean(L, s.garage_ok != 0); lua_setfield(L, -2, "garageOk");
+    lua_pushboolean(L, s.natives_ok != 0); lua_setfield(L, -2, "nativesOk");
+    set_int(L, "calls", static_cast<double>(s.calls));
+    set_int(L, "faults", static_cast<double>(s.faults));
+    s.reason[sizeof s.reason - 1] = 0;
+    lua_pushstring(L, s.reason); lua_setfield(L, -2, "reason");
+    return 1;
+}
+static int l_inv_local(lua_State* L) {
+    uint32_t id = 0;
+    inv_check(L, "localPlayer", inventory_of(L, "localPlayer")->local_player(&id));
+    lua_pushnumber(L, id);
+    return 1;
+}
+// fromPed(ped) -> inventory id, or nil when the ped has none
+static int l_inv_from_ped(lua_State* L) {
+    const g6_inventory_api* t = inventory_of(L, "fromPed");
+    g6_entity e;
+    inv_entity(L, 1, "inventory.fromPed", e);
+    uint32_t id = 0;
+    const g6_status st = t->from_ped(&e, &id);
+    if (st == G6_E_NOT_FOUND) { lua_pushnil(L); return 1; }
+    inv_check(L, "fromPed", st);
+    lua_pushnumber(L, id);
+    return 1;
+}
+// fromId(id) -> id when the game has that inventory, else nil
+static int l_inv_from_id(lua_State* L) {
+    const g6_inventory_api* t = inventory_of(L, "fromId");
+    const uint32_t id = inv_u32(L, 1, "an inventory id");
+    const g6_status st = t->from_id(id);
+    if (st == G6_E_NOT_FOUND) { lua_pushnil(L); return 1; }
+    inv_check(L, "fromId", st);
+    lua_pushnumber(L, id);
+    return 1;
+}
+// money.get(who?, slot?) -> number (slot defaults to SLOT_CASH)
+static int l_money_get(lua_State* L) {
+    const g6_inventory_api* t = inventory_of(L, "money.get");
+    const uint32_t id = inv_who(L, 1, "inventory.money.get", t);
+    const uint32_t slot = inv_opt_u32(L, 2, "a slot hash", G6_SLOT_CASH);
+    int64_t v = 0;
+    inv_check(L, "money.get", t->money_get(id, slot, &v));
+    lua_pushnumber(L, static_cast<double>(v));
+    return 1;
+}
+static g6_money money_read(lua_State* L, const char* fn) {
+    const g6_inventory_api* t = inventory_of(L, fn);
+    const uint32_t id = inv_who(L, 1, fn, t);
+    g6_money m{};
+    m.size = sizeof m;
+    inv_check(L, fn, t->money_read(id, &m));
+    return m;
+}
+// money.read(who?) -> { inventoryId, special, cash, stash, unnamed545aa73a, unnamed3cc9bcdc, unnamed060676cb, total }
+static int l_money_read(lua_State* L) {
+    const g6_money m = money_read(L, "money.read");
+    lua_createtable(L, 0, 8);
+    set_int(L, "inventoryId", m.inventory_id);
+    lua_pushboolean(L, m.special != 0); lua_setfield(L, -2, "special");
+    set_int(L, "cash", static_cast<double>(m.cash));
+    set_int(L, "stash", static_cast<double>(m.stash));
+    set_int(L, "unnamed545aa73a", static_cast<double>(m.unnamed_545aa73a));
+    set_int(L, "unnamed3cc9bcdc", static_cast<double>(m.unnamed_3cc9bcdc));
+    set_int(L, "unnamed060676cb", static_cast<double>(m.unnamed_060676cb));
+    set_int(L, "total", static_cast<double>(m.total));
+    return 1;
+}
+static int l_money_total(lua_State* L) {
+    lua_pushnumber(L, static_cast<double>(money_read(L, "money.total").total));
+    return 1;
+}
+// garage.ownedVehicles() -> { record, ... } in the game's order
+static int l_garage_owned(lua_State* L) {
+    const g6_inventory_api* t = inventory_of(L, "garage.ownedVehicles");
+    uint32_t found = 0;
+    inv_check(L, "garage.ownedVehicles", t->owned_vehicles(nullptr, 0, &found));
+    std::vector<g6_owned_vehicle> recs(found + 8u);   // the list can grow between the two calls
+    inv_check(L, "garage.ownedVehicles", t->owned_vehicles(recs.data(), static_cast<uint32_t>(recs.size()), &found));
+    const uint32_t n = found < recs.size() ? found : static_cast<uint32_t>(recs.size());
+    lua_createtable(L, static_cast<int>(n), 0);
+    for (uint32_t i = 0; i < n; ++i) {
+        push_owned(L, recs[i]);
+        lua_rawseti(L, -2, static_cast<int>(i + 1));
+    }
+    return 1;
+}
+// garage.vehicleIdOf(vehicle) -> number (0 = no stored-car decorator)
+static int l_garage_vehicle_id(lua_State* L) {
+    const g6_inventory_api* t = inventory_of(L, "garage.vehicleIdOf");
+    g6_entity e;
+    inv_entity(L, 1, "inventory.garage.vehicleIdOf", e);
+    uint32_t vid = 0;
+    const g6_status st = t->vehicle_id_of(&e, &vid);
+    if (st != G6_E_NOT_FOUND) inv_check(L, "garage.vehicleIdOf", st);
+    lua_pushnumber(L, vid);
+    return 1;
+}
+// garage.recordOf(vehicle) -> record, or nil when the car is not an owned one
+static int l_garage_record_of(lua_State* L) {
+    const g6_inventory_api* t = inventory_of(L, "garage.recordOf");
+    g6_entity e;
+    inv_entity(L, 1, "inventory.garage.recordOf", e);
+    g6_owned_vehicle r{};
+    const g6_status st = t->record_of(&e, &r);
+    if (st == G6_E_NOT_FOUND) { lua_pushnil(L); return 1; }
+    inv_check(L, "garage.recordOf", st);
+    push_owned(L, r);
+    return 1;
+}
+// garage.canStore(vehicle, estate?, flag?) -> can (boolean), reason ("ok", "too_big", "storage_full", "unnamed_12",
+// or "reason_<n>" for a value the game's enum does not name)
+static int l_garage_can_store(lua_State* L) {
+    const g6_inventory_api* t = inventory_of(L, "garage.canStore");
+    g6_entity e;
+    inv_entity(L, 1, "inventory.garage.canStore", e);
+    const uint32_t estate = inv_opt_u32(L, 2, "an estate key (0 = any owned estate)", 0);
+    const uint32_t flag = inv_opt_u32(L, 3, "flag 0 or 1", 0);
+    int32_t can = 0, why = 0;
+    inv_check(L, "garage.canStore", t->can_store(&e, estate, flag, &can, &why));
+    lua_pushboolean(L, can != 0);
+    if (const char* name = store_reason(why)) lua_pushstring(L, name);
+    else lua_pushfstring(L, "reason_%d", static_cast<int>(why));
+    return 2;
+}
+static const luaL_Reg kInventoryLib[] = {
+    {"available", l_inv_available}, {"status", l_inv_status}, {"localPlayer", l_inv_local},
+    {"fromPed", l_inv_from_ped}, {"fromId", l_inv_from_id},
+    {nullptr, nullptr},
+};
+static const luaL_Reg kMoneyLib[] = {
+    {"get", l_money_get}, {"read", l_money_read}, {"total", l_money_total}, {nullptr, nullptr},
+};
+static const luaL_Reg kGarageLib[] = {
+    {"ownedVehicles", l_garage_owned}, {"vehicleIdOf", l_garage_vehicle_id}, {"recordOf", l_garage_record_of},
+    {"canStore", l_garage_can_store}, {nullptr, nullptr},
 };
 
 // ------------------------------------------------------------------ drivetrain lib (@gta6/drivetrain), API 0.6
@@ -2069,7 +2573,9 @@ static int l_require(lua_State* L) {
     if (cached != h->module_cache.end()) { lua_getref(L, cached->second); return 1; }
 
     if (name == "@gta6/native") {
-        static const luaL_Reg fns[] = {{"resolve", l_native_resolve}, {"call", l_native_call}, {"joaat", l_native_joaat}, {nullptr, nullptr}};
+        static const luaL_Reg fns[] = {{"resolve", l_native_resolve}, {"call", l_native_call}, {"joaat", l_native_joaat},
+                                       {"modelKey", l_native_model_key}, {"allowObserved", l_native_allow_observed},
+                                       {"revokeObserved", l_native_revoke_observed}, {nullptr, nullptr}};
         push_lib(L, fns);
     } else if (name == "@gta6/ui") {
         push_lib(L, kUiLib);
@@ -2089,6 +2595,25 @@ static int l_require(lua_State* L) {
         push_lib(L, kVehicleLib);
     } else if (name == "@gta6/drivetrain") {
         push_drivetrain_lib(L);
+    } else if (name == "@gta6/inventory") {
+        push_lib(L, kInventoryLib);
+        lua_setreadonly(L, -1, false);
+        push_lib(L, kMoneyLib);
+        lua_setfield(L, -2, "money");
+        push_lib(L, kGarageLib);
+        lua_setfield(L, -2, "garage");
+        static const struct { const char* name; double value; } kConsts[] = {
+            {"LOCAL_PLAYER", G6_INV_LOCAL_PLAYER}, {"ITEM_CURRENCY_CASH", G6_ITEM_CURRENCY_CASH},
+            {"SLOT_CASH", G6_SLOT_CASH}, {"SLOT_STASH", G6_SLOT_STASH},
+            {"SLOT_UNNAMED_545AA73A", G6_SLOT_UNNAMED_545AA73A}, {"SLOT_UNNAMED_060676CB", G6_SLOT_UNNAMED_060676CB},
+            {"SLOT_UNNAMED_3CC9BCDC", G6_SLOT_UNNAMED_3CC9BCDC}, {"SLOT_UNNAMED_54A4FBDB", G6_SLOT_UNNAMED_54A4FBDB},
+            {"SLOT_CURRENCY", G6_SLOT_CURRENCY}, {"OWNED_ITEM_ID", G6_OWNED_ITEM_ID}, {"OWNED_COMPONENT", G6_OWNED_COMPONENT},
+        };
+        for (const auto& c : kConsts) {
+            lua_pushnumber(L, c.value);
+            lua_setfield(L, -2, c.name);
+        }
+        lua_setreadonly(L, -1, true);
     } else if (name == "@gta6/draw") {
         push_lib(L, kDrawLib);
         lua_setreadonly(L, -1, false);
@@ -2131,7 +2656,9 @@ extern "C" g6_luau_host* g6_luau_create(const g6_host_api* api, const g6_luau_co
     h->input = g6_input_get(api);
     h->vehicle = g6_vehicle_state_get(api);
     h->drivetrain = g6_drivetrain_get(api);
+    h->apps = g6_ui_apps_get(api);
     h->gdraw = g6_draw_get(api);
+    h->inventory = g6_inventory_get(api);
 
     h->L = luaL_newstate();
     luaL_openlibs(h->L);

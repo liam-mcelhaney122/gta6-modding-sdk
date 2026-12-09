@@ -22,9 +22,15 @@ local input = require("@gta6/input")
 local vehicleLib = require("@gta6/vehicle")
 local drivetrainLib = require("@gta6/drivetrain")
 local menuLib = require("@gta6/menu")
+local routeLib = require("@gta6/route")
+local aiLib = require("@gta6/ai")
+local blipLib = require("@gta6/blip")
 
 local game = {}
 game.names = names
+game.route = routeLib -- waypoint recordings, AI drive tasks, map blips (sdk/docs/race.md)
+game.ai = aiLib
+game.blip = blipLib
 
 -- ------------------------------------------------------------------ core
 function game.wait(ms: number?)
@@ -148,7 +154,8 @@ end
 function Entity:forward(): vector
 	return names.entity.getForwardVector(self.handle)
 end
-function Entity:model(): number
+-- GET_ENTITY_MODEL: the 64-bit model key as "0x" and 16 hex digits (G-131); compare it with models.hashOf(name).
+function Entity:model(): string
 	return names.entity.getModel(self.handle)
 end
 function Entity:isVisible(): boolean
@@ -364,21 +371,23 @@ end
 game.draw = draw
 
 -- ------------------------------------------------------------------ models
--- Models are names (hashed with joaat) or hashes.
+-- A model is a name or its 64-bit GTA VI model key (G-131): the MurmurHash3 h1 of the lower-cased name, not GTA V's
+-- 32-bit joaat. A Luau number cannot hold 64 bits, so a key is the string "0x" and 16 hex digits (what
+-- native.modelKey and GET_ENTITY_MODEL return; == compares two keys). REQUEST_MODEL, HAS_MODEL_LOADED,
+-- IS_MODEL_VALID and SET_MODEL_AS_NO_LONGER_NEEDED take it as such (signature code 'm').
 local models = {}
 
-function models.hashOf(model: string | number): number
-	if typeof(model) == "string" then
-		return native.joaat(model)
-	end
-	return (model :: number) % 4294967296
+-- The key of a name, or a key ("0x" and 16 hex digits, or an integer <= 2^53) in the canonical string form.
+function models.hashOf(model: string | number): string
+	return native.modelKey(model)
 end
+models.key = models.hashOf
 function models.isValid(model: string | number): boolean
 	return names.streaming.isModelValid(models.hashOf(model))
 end
 -- Models each script thread has requested and is still waiting for. A mod's stop() releases the ones
 -- held by its cancelled scripts (Python gets the same from the generator's finally block).
-local pendingModels: { [thread]: { [number]: boolean } } = setmetatable({}, { __mode = "k" }) :: any
+local pendingModels: { [thread]: { [string]: boolean } } = setmetatable({}, { __mode = "k" }) :: any
 
 -- Request a model and wait (blocking this script) until it is loaded. False on timeout (the request is
 -- released again).
@@ -423,7 +432,10 @@ function Vehicle.spawn(model: string | number, pos: vector, heading: number?, ti
 	if not models.request(h, timeoutMs or 2000) then
 		return nil
 	end
-	local veh = Vehicle.new(names.vehicle.create(h, pos.x, pos.y, pos.z, heading or 0, false, false, false))
+	-- CREATE_VEHICLE is still the GTA V seed hash (no 1.0.2.1 handler; the game's creator A721084C169B6AD6 is
+	-- Task-based and not wrapped, G-082). Its seed slot is a 32-bit Hash: the key's low 32 bits (last 8 hex digits).
+	local low32 = tonumber(string.sub(h, 11), 16) :: number
+	local veh = Vehicle.new(names.vehicle.create(low32, pos.x, pos.y, pos.z, heading or 0, false, false, false))
 	models.release(h)
 	return if veh:isValid() then veh else nil
 end
@@ -892,7 +904,9 @@ function game.mod(name: string)
 	local claims = {}
 	local injecting = false
 	local modalHeld = false
+	local keymapHeld = false
 	local myHolds: { any } = {}
+	local observedGranted = false
 
 	function m.log(msg: string)
 		script.log("info", msg, name)
@@ -1106,6 +1120,36 @@ function game.mod(name: string)
 		return t
 	end
 
+	-- Opt this mod in to calling the listed natives while their re-db status is "observed", on a host without
+	-- allow_unverified (sdk/docs/race.md, "Status opt-in"; G-085). Each argument is a 16-hex-digit native hash or a
+	-- table of them (array or map values: the helper modules' NATIVES tables). The host admits a call only when the
+	-- native was resolved with status "observed" (an unverified seed native never is). The grant lasts until the mod
+	-- stops (after its onStop cleanup). The global policy is unchanged. Returns the size of the mod's grant.
+	function m.allowObserved(...: any): number
+		local list: { string } = {}
+		local function take(v: any)
+			if typeof(v) == "string" then
+				table.insert(list, v)
+			elseif typeof(v) == "table" then
+				for _, x in v do
+					take(x)
+				end
+			else
+				error("allowObserved: expected native hashes (16 hex digits) or tables of them, got " .. typeof(v), 3)
+			end
+		end
+		for i = 1, select("#", ...) do
+			take((select(i, ...)))
+		end
+		local before = if observedGranted then native.allowObserved(name, {}) else 0
+		local n = native.allowObserved(name, list)
+		observedGranted = true
+		if n ~= before then
+			m.log(`observed natives allowed for this mod: {n}`)
+		end
+		return n
+	end
+
 	function m.onStop(fn: () -> ())
 		table.insert(stopHandlers, fn)
 		return fn
@@ -1214,6 +1258,20 @@ function game.mod(name: string)
 		return ok
 	end
 
+	-- Ask the host to stop (true) or resume (false) turning keys into pad input itself, for a mod that does it with
+	-- m.inject (sdk/docs/input.md, "Host keymap"). Given back by m.stop(). False on a runtime without it (input ABI
+	-- before 1.2). Check input.caps() bit 8 (host keymap) before injecting keys, or the host maps them a second time.
+	function m.hostKeymap(active: boolean): boolean
+		if not input.hasHostKeymap() then
+			return false
+		end
+		local ok = input.setHostKeymap(name, active)
+		if ok then
+			keymapHeld = active
+		end
+		return ok
+	end
+
 	-- A hold on the drivetrain of the vehicle the player drives (sdk/docs/vehicle.md): targets set through it stay until
 	-- h:release() (refreshed every tick) and are released by m.stop(). lapseMs: how long the runtime keeps a target
 	-- after a missed refresh (nil / 0 = its default, 250 ms).
@@ -1268,6 +1326,12 @@ function game.mod(name: string)
 				input.setModal(name, false)
 			end)
 		end
+		if keymapHeld then
+			keymapHeld = false
+			guarded(function()
+				input.setHostKeymap(name, false)
+			end)
+		end
 		for _, a in myActions do
 			guarded(function()
 				input.unregister(a.id)
@@ -1285,6 +1349,12 @@ function game.mod(name: string)
 		end
 		for _, f in stopHandlers do
 			guarded(f)
+		end
+		if observedGranted then -- after the cleanup, which may still need the granted natives
+			observedGranted = false
+			guarded(function()
+				native.revokeObserved(name)
+			end)
 		end
 		return errors
 	end

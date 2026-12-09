@@ -7,9 +7,9 @@ local game = require("@gta6/game")
 
 -- Config: a GTA VI input action (sdk/docs/api/controls.md). Default GTA VI bindings are not known yet.
 local KEY_SPAWN = game.Control.CONTEXT_SECONDARY -- GTA V default key Q
--- A GTA V model name, kept as a placeholder: no GTA VI vehicle model hash has call-site evidence
--- (findings/phase5/30_script_layer_evidence.md, G-081: no story-script model native takes a constant model hash).
-local MODEL = "adder"
+-- A GTA VI vehicle model with script evidence (tier A, findings/phase5/42_spawning.md §7): the `native` script
+-- library compares GET_ENTITY_MODEL with its 64-bit key 0xC63881012176A9D4 (G-131).
+local MODEL = "enduro"
 local REPAIR_MS = 1000
 
 local m = game.mod("vehicle_spawner")

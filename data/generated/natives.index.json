@@ -4,7 +4,9 @@
   "re-db/builds/1.0.2.1/natives/script-vm.handlers.tsv",
   "re-db/builds/1.0.2.1/natives.json",
   "re-db/builds/1.0.2.1/natives/script-vm.vector_params.json",
-  "re-db/builds/1.0.2.1/natives/script-vm.inout_params.json"
+  "re-db/builds/1.0.2.1/natives/script-vm.inout_params.json",
+  "re-db/builds/1.0.2.1/natives/script-vm.inout_int_params.json",
+  "re-db/builds/1.0.2.1/natives/script-vm.model_keys.json"
  ],
  "natives": [
   {
@@ -6261,7 +6263,7 @@
    "return_type": "Hash",
    "typed": true,
    "vector_layout": null,
-   "sig": "e>u"
+   "sig": "e>m"
   },
   {
    "hash": "0xADE28862B6D7B85B",
@@ -7353,13 +7355,13 @@
     {
      "name": "modelHash",
      "type": "Hash",
-     "code": "u"
+     "code": "m"
     }
    ],
    "return_type": "BOOL",
    "typed": true,
    "vector_layout": null,
-   "sig": "eu>b"
+   "sig": "em>b"
   },
   {
    "hash": "0xF6F6AFD8D4FB2658",
@@ -7510,7 +7512,7 @@
     {
      "name": "modelHash",
      "type": "Hash",
-     "code": "u"
+     "code": "m"
     },
     {
      "name": "coords",
@@ -7531,7 +7533,7 @@
    "return_type": "Any",
    "typed": true,
    "vector_layout": "packed",
-   "sig": "uwi>i"
+   "sig": "mwi>i"
   },
   {
    "hash": "0x9587913B9E772D29",
@@ -8645,7 +8647,7 @@
     {
      "name": "entityModelHash",
      "type": "Hash",
-     "code": "u"
+     "code": "m"
     },
     {
      "name": "coords",
@@ -8666,7 +8668,7 @@
    "return_type": "BOOL",
    "typed": true,
    "vector_layout": "packed",
-   "sig": "uwb>b"
+   "sig": "mwb>b"
   },
   {
    "hash": "0x0DB41D59E0F1502B",
@@ -9071,13 +9073,13 @@
     {
      "name": "entity",
      "type": "Entity*",
-     "code": "E"
+     "code": "X"
     }
    ],
    "return_type": "void",
    "typed": true,
    "vector_layout": null,
-   "sig": "E>n"
+   "sig": "X>n"
   },
   {
    "hash": "0x5E94EA09E7207C16",
@@ -18566,13 +18568,13 @@
     {
      "name": "blip",
      "type": "Blip*",
-     "code": "I"
+     "code": "J"
     }
    ],
    "return_type": "void",
    "typed": true,
    "vector_layout": null,
-   "sig": "I>n"
+   "sig": "J>n"
   },
   {
    "hash": "0xEB3CB3386C775D72",
@@ -19575,7 +19577,7 @@
     {
      "name": "modelHash",
      "type": "Hash",
-     "code": "u"
+     "code": "m"
     },
     {
      "name": "minimum",
@@ -19591,7 +19593,7 @@
    "return_type": "void",
    "typed": true,
    "vector_layout": null,
-   "sig": "uVV>n"
+   "sig": "mVV>n"
   },
   {
    "hash": "0x9578986A6105A6AD",
@@ -27832,13 +27834,13 @@
     {
      "name": "modelHash",
      "type": "Hash",
-     "code": "u"
+     "code": "m"
     }
    ],
    "return_type": "BOOL",
    "typed": true,
    "vector_layout": null,
-   "sig": "eu>b"
+   "sig": "em>b"
   },
   {
    "hash": "0x01FEE67DB37F59B2",
@@ -35633,13 +35635,13 @@
     {
      "name": "p1",
      "type": "Any",
-     "code": "i"
+     "code": "m"
     }
    ],
    "return_type": "void",
    "typed": true,
    "vector_layout": null,
-   "sig": "ii>n"
+   "sig": "im>n"
   },
   {
    "hash": "0xA2B18FF8D39F6D87",
@@ -37450,7 +37452,7 @@
     {
      "name": "p0",
      "type": "Any",
-     "code": "i"
+     "code": "m"
     },
     {
      "name": "p1",
@@ -37466,7 +37468,7 @@
    "return_type": "Any",
    "typed": true,
    "vector_layout": null,
-   "sig": "iii>i"
+   "sig": "mii>i"
   },
   {
    "hash": "0xC67A4910425F11F1",
@@ -37503,7 +37505,7 @@
     {
      "name": "p0",
      "type": "Hash",
-     "code": "u"
+     "code": "m"
     },
     {
      "name": "model",
@@ -37519,7 +37521,7 @@
    "return_type": "Hash",
    "typed": true,
    "vector_layout": null,
-   "sig": "ubb>u"
+   "sig": "mbb>u"
   },
   {
    "hash": "0x0772F87D7B07719A",
@@ -162915,13 +162917,13 @@
     {
      "name": "model",
      "type": "Hash",
-     "code": "u"
+     "code": "m"
     }
    ],
    "return_type": "BOOL",
    "typed": true,
    "vector_layout": null,
-   "sig": "u>b"
+   "sig": "m>b"
   },
   {
    "hash": "0x65BB72F29138F5D6",
@@ -162998,13 +163000,13 @@
     {
      "name": "model",
      "type": "Hash",
-     "code": "u"
+     "code": "m"
     }
    ],
    "return_type": "BOOL",
    "typed": true,
    "vector_layout": null,
-   "sig": "u>b"
+   "sig": "m>b"
   },
   {
    "hash": "0x354F62672DE7DB0A",
@@ -163017,13 +163019,13 @@
     {
      "name": "model",
      "type": "Hash",
-     "code": "u"
+     "code": "m"
     }
    ],
    "return_type": "BOOL",
    "typed": true,
    "vector_layout": null,
-   "sig": "u>b"
+   "sig": "m>b"
   },
   {
    "hash": "0xD6F3B6D7716CFF8E",
@@ -163036,13 +163038,13 @@
     {
      "name": "model",
      "type": "Hash",
-     "code": "u"
+     "code": "m"
     }
    ],
    "return_type": "BOOL",
    "typed": true,
    "vector_layout": null,
-   "sig": "u>b"
+   "sig": "m>b"
   },
   {
    "hash": "0x392C8D8E07B70EFC",
@@ -163055,13 +163057,13 @@
     {
      "name": "model",
      "type": "Hash",
-     "code": "u"
+     "code": "m"
     }
    ],
    "return_type": "BOOL",
    "typed": true,
    "vector_layout": null,
-   "sig": "u>b"
+   "sig": "m>b"
   },
   {
    "hash": "0xED20CB1F5297791D",
@@ -163378,7 +163380,7 @@
     {
      "name": "model",
      "type": "Hash",
-     "code": "u"
+     "code": "m"
     },
     {
      "name": "p1",
@@ -163389,7 +163391,7 @@
    "return_type": "void",
    "typed": true,
    "vector_layout": null,
-   "sig": "ub>n"
+   "sig": "mb>n"
   },
   {
    "hash": "0xF2B2353BBC0D4E8F",
@@ -163522,13 +163524,13 @@
     {
      "name": "model",
      "type": "Hash",
-     "code": "u"
+     "code": "m"
     }
    ],
    "return_type": "void",
    "typed": true,
    "vector_layout": null,
-   "sig": "u>n"
+   "sig": "m>n"
   },
   {
    "hash": "0x03DDBF2D73799F9E",
@@ -163622,13 +163624,13 @@
     {
      "name": "model",
      "type": "Hash",
-     "code": "u"
+     "code": "m"
     }
    ],
    "return_type": "BOOL",
    "typed": true,
    "vector_layout": null,
-   "sig": "u>b"
+   "sig": "m>b"
   },
   {
    "hash": "0x4EDDD9E9CA5AF985",
@@ -163833,13 +163835,13 @@
     {
      "name": "taskSequenceId",
      "type": "int*",
-     "code": "I"
+     "code": "J"
     }
    ],
    "return_type": "void",
    "typed": true,
    "vector_layout": null,
-   "sig": "I>n"
+   "sig": "J>n"
   },
   {
    "hash": "0x39E72BC99E6360CB",
@@ -175114,13 +175116,13 @@
     {
      "name": "train",
      "type": "Vehicle*",
-     "code": "E"
+     "code": "X"
     }
    ],
    "return_type": "void",
    "typed": true,
    "vector_layout": null,
-   "sig": "E>n"
+   "sig": "X>n"
   },
   {
    "hash": "0xE20A909D8C4A70F8",
@@ -175429,13 +175431,13 @@
     {
      "name": "modelHash",
      "type": "Hash",
-     "code": "u"
+     "code": "m"
     }
    ],
    "return_type": "int",
    "typed": true,
    "vector_layout": null,
-   "sig": "u>i"
+   "sig": "m>i"
   },
   {
    "hash": "0x59F3F16577CD79B2",
@@ -175523,13 +175525,13 @@
     {
      "name": "vehicleAsset",
      "type": "Hash",
-     "code": "u"
+     "code": "m"
     }
    ],
    "return_type": "BOOL",
    "typed": true,
    "vector_layout": null,
-   "sig": "u>b"
+   "sig": "m>b"
   },
   {
    "hash": "0x1FF00DB43026B12F",
@@ -175594,13 +175596,13 @@
     {
      "name": "model",
      "type": "Hash",
-     "code": "u"
+     "code": "m"
     }
    ],
    "return_type": "BOOL",
    "typed": true,
    "vector_layout": null,
-   "sig": "u>b"
+   "sig": "m>b"
   },
   {
    "hash": "0xFC08C8F8C1EDF174",
@@ -175613,13 +175615,13 @@
     {
      "name": "model",
      "type": "Hash",
-     "code": "u"
+     "code": "m"
     }
    ],
    "return_type": "BOOL",
    "typed": true,
    "vector_layout": null,
-   "sig": "u>b"
+   "sig": "m>b"
   },
   {
    "hash": "0x7AE191143C7A9107",
@@ -175709,13 +175711,13 @@
     {
      "name": "model",
      "type": "Hash",
-     "code": "u"
+     "code": "m"
     }
    ],
    "return_type": "BOOL",
    "typed": true,
    "vector_layout": null,
-   "sig": "eu>b"
+   "sig": "em>b"
   },
   {
    "hash": "0x0D5D119529654EE0",
@@ -175867,13 +175869,13 @@
     {
      "name": "vehicleAsset",
      "type": "Hash",
-     "code": "u"
+     "code": "m"
     }
    ],
    "return_type": "void",
    "typed": true,
    "vector_layout": null,
-   "sig": "u>n"
+   "sig": "m>n"
   },
   {
    "hash": "0x745F15A215F2DDF1",
@@ -175910,7 +175912,7 @@
     {
      "name": "vehicleHash",
      "type": "Hash",
-     "code": "u"
+     "code": "m"
     },
     {
      "name": "vehicleAsset",
@@ -175921,7 +175923,7 @@
    "return_type": "void",
    "typed": true,
    "vector_layout": null,
-   "sig": "ui>n"
+   "sig": "mi>n"
   },
   {
    "hash": "0x84B81EF78BD22357",
@@ -176394,7 +176396,7 @@
     {
      "name": "train",
      "type": "Vehicle*",
-     "code": "E"
+     "code": "X"
     },
     {
      "name": "flags",
@@ -176405,7 +176407,7 @@
    "return_type": "void",
    "typed": true,
    "vector_layout": null,
-   "sig": "Ei>n"
+   "sig": "Xi>n"
   },
   {
    "hash": "0xFEDFA97638D61D4A",

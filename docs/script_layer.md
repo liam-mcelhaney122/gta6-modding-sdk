@@ -67,7 +67,7 @@ so a re-db update that verifies or renames a native changes nothing here.
 | entities | `Entity`, `Ped`, `Vehicle`; properties `exists`, `position`, `heading`, `health`, `max_health`, `is_dead`, `speed`, `forward`, `model`, `visible` (position, heading, health and visible are settable); methods `heal`, `set_invincible`, `freeze`, `set_velocity`, `offset(x, y, z)`, `distance_to`, `delete()`, `release()` | same objects; reads are methods (`ped:health()`), writes are `set…` methods; `ent:delete()`, `ent:release()` |
 | peds | `set_can_ragdoll`, `vehicle()`, `in_vehicle()`, `put_into(vehicle, seat=SEAT_DRIVER)` | same |
 | vehicles | `Vehicle.spawn(model, pos, heading, timeout_ms)` (generator), `repair()` | `game.Vehicle.spawn(...)` (blocks the calling script with `wait`) |
-| streaming | `models.hash_of`, `.is_valid`, `.request(model, timeout_ms)` (generator), `.release(model)` | `game.models.hashOf/isValid/request/release` |
+| streaming | `models.hash_of` (64-bit model key, `int`), `.is_valid`, `.request(model, timeout_ms)` (generator), `.release(model)` | `game.models.hashOf` (64-bit model key as a `"0x"` + 16 hex string) `/isValid/request/release` |
 | world | `world.waypoint()`, `.ground_z(x, y)`, `.find_ground(x, y, timeout_ms)` (generator), `.request_collision(pos)`, `.set_time_scale(s)` | same |
 | clock | `clock.time()`, `clock.set_time(h, m, s)`, `clock.add(h, m, s)`, `clock.pause(on)` | same |
 | registry | `registry.ped(id)`, `.vehicle`, `.train`, `.prop`, `.pickup`, `.weapon_pickup`, `.perschar_ped`, `.perschar`, `.volume`, `.scenario_point` (below) | `game.registry.ped(id)`, `.vehicle`, `.train`, `.prop`, `.pickup`, `.weaponPickup`, `.perscharPed`, `.perschar`, `.volume`, `.scenarioPoint` |
@@ -77,6 +77,8 @@ so a re-db update that verifies or renames a native changes nothing here.
 | input | `controls.just_pressed(action, pad)`, `.pressed`, `.just_released`, `.released`, `.normal`, `.disable`, `.enable`; actions `Control.*`, groups `ControlGroup.*` (`gta6mod.controls`, [reference](api/controls.md)) | same; tables in `@gta6/controls`, re-exported as `game.Control` / `game.ControlGroup` |
 | mod input ([input.md](input.md)) | `a = m.action(name, default=Pad.RB, key=Key["2"], analog=)`, `@m.on_action(a, on=, ms=, repeat_ms=, max_ms=)`, `m.claim(*actions, when=)`, `m.inject(buttons=, lt=, ...)`; tokens `Pad`, `Key`, `chord`, `threshold`, `PadBit` | `m.action(name, opts)`, `m.onAction(a, fn, opts)`, `m.claim(list, opts)`, `m.inject(state)`; `game.Pad`, `game.Key`, `game.chord`, `game.threshold`, `game.PadBit`, `game.input` |
 | vehicle and drivetrain ([vehicle.md](vehicle.md)) | `player.vehicle_state()`, `gta6mod.vehicle` (`state`, `seat`, `player_vehicle_id`, `drivetrain.read/set_*`), holds `m.drivetrain()`, `player.drivetrain()`, `Vehicle.drivetrain` (`set_gear`, `set_clutch`, ..., `release`), `vibrate(ms, strength)` | `game.player.vehicleState()`, `@gta6/vehicle`, `@gta6/drivetrain` (`read`, `setGear`, ...), holds `m.drivetrain()`, `game.player.drivetrain()`, `veh:drivetrain()` (`h:setGear`, ..., `h:release`), `game.vibrate(ms, strength)` |
+| races ([race.md](race.md)) | `route.Recording`, `ai.*` (drive tasks), `blip.Blip`, `gta6mod.race` (pure progress) | `game.route`, `game.ai`, `game.blip`, `@gta6/race` |
+| status opt-in ([race.md](race.md)) | `m.allow_observed(*natives)` | `m.allowObserved(...)`; runner `--strict-status` |
 | offline | `gta6mod.scenario` (timed mock events), `script.reset()`, `MockBackend(quiet=True).logs` | `g6_luau_runner` flags |
 
 Two language rules:
@@ -298,9 +300,9 @@ Logs use the mod name as the source (`[INFO] god_mode: god mode ON`). Floats use
   No waypoint: warn `no waypoint set`. Otherwise `find_ground(x, y, 1500)`; on failure warn
   `no ground found at <x> <y>; not teleporting`; on success `teleport((x, y, z + 1))` (moves the vehicle
   when the player is in one) and log `teleported to <x> <y> <z+1>`.
-- **vehicle_spawner**, key 52; model `adder`.
-  Spawn at `ped.offset(0, 5, 0)` with the ped's heading; on failure warn `could not spawn adder`; on
-  success `put_into(veh)` and log `spawned adder and seated the player`.
+- **vehicle_spawner**, key 52; model `enduro` (a tier-A GTA VI vehicle model, `findings/phase5/42_spawning.md` §7).
+  Spawn at `ped.offset(0, 5, 0)` with the ped's heading; on failure warn `could not spawn enduro`; on
+  success `put_into(veh)` and log `spawned enduro and seated the player`.
   Every 1000 ms: if the player is in a vehicle with `health < max_health`, repair it and log
   `repaired vehicle (<before> -> <after>)`.
 - **objective_overlay**, action `INPUT_CONTEXT`. Press: `ui.objective("Reach the marker", 1000)`, log
@@ -333,7 +335,7 @@ with the same behaviour and the same log lines.
 | Unknown | Where it shows | How to resolve |
 |---|---|---|
 | Default bindings of the actions. The action keys are confirmed statically (`findings/phase5/31_controls.md`; every example action is in the build's action table), but which button or key triggers each one in GTA VI is not known, and no press has been logged in game. | every mod's `KEY_*` | Log `IS_CONTROL_JUST_PRESSED` for the example actions in game (after G-002), or decode the control mapping data files (PSO structures that use `rage__InputType`). |
-| Model names. `adder` is a GTA V name, kept as a placeholder. No story-script model native (`REQUEST_MODEL`, `HAS_MODEL_LOADED`, `IS_MODEL_*`, the vehicle-model natives) takes a constant model hash: 0 constants at their 290 call sites in the block-local scan, and report 29's data-flow walk found none of 113 model arguments constant (`findings/phase5/30_script_layer_evidence.md`). | `vehicle_spawner` | A live trace of the model argument (`REQUEST_MODEL` / `IS_MODEL_IN_CDIMAGE`) while the game spawns a vehicle, or the data files the scripts load models from; then `IS_MODEL_IN_CDIMAGE` live. |
+| Model names and keys (G-131). A GTA VI model key is the 64-bit MurmurHash3 h1 of the lower-cased name (the archive name64), not joaat; `models.hash_of` / `models.hashOf` compute it and the model natives whose handler compares the full qword take it (code `m`, `re-db/.../script-vm.model_keys.json`). `vehicle_spawner` uses `enduro`, one of eight names whose key the `native` script library compares with `GET_ENTITY_MODEL` (`findings/phase5/42_spawning.md` §7). The story scripts pass no constant to the model natives (`findings/phase5/30_script_layer_evidence.md`). | `vehicle_spawner`, `models` | `IS_MODEL_VALID` / `IS_MODEL_IN_CDIMAGE` on `models.hash_of("enduro")` live, and `GET_ENTITY_MODEL` of a spawned enduro equal to that key. |
 | `CREATE_VEHICLE` exists only as a GTA V seed hash (`unverified`). No handler of the 6,829 has its GTA VI shape (model, packed position, heading float, 16-byte handle return), and no call site passes it a constant model (`findings/phase5/30_script_layer_evidence.md`). | `Vehicle.spawn` | Trace the script runtime's spawn path (class methods, report 26) or a live call; until then `Vehicle.spawn` keeps the seed native, which real backends refuse. |
 | Driver seat `-1` (`SEAT_DRIVER`) is statically confirmed: the `SET_PED_INTO_VEHICLE` handler maps seat `s >= -1` to internal seat `s + 1` (`-2` = any free seat), and scripts pass `-1` at 197 of the 203 sites that seat the player ped (`findings/phase5/30_script_layer_evidence.md`). | `Ped.put_into` | One logged seating in game. |
 | Player id and the wanted-level argument: resolved statically. `player.id()` calls `GET_PLAYER_INDEX` (`0x144501320`), which returns 0 and feeds 3,113 direct 1-slot player arguments (`findings/phase5/30_script_layer_evidence.md`). `GET/CLEAR_PLAYER_WANTED_LEVEL` take the player **ped**: their handlers load both slots into one 16-byte handle for the ped resolver `0x14526e340`, and every resolved call site passes both slots of one 16-byte native result (G-090). re-db types them `Ped` (`script-vm.param_types.json`), and `player.wanted_level()` / `clear_wanted()` pass `player.ped()`. The same evidence retypes 29 more nativedb `Player` parameters as `Ped` (G-094; for example GET_WANTED_SCORE, IS_PLAYER_BEING_ARRESTED, SET_EVERYONE_IGNORE_PLAYER); `_0x522F74636DF10201` stays `Player` (no resolved call site). | `player.wanted_level`, `player.clear_wanted` | One logged wanted-level read and clear in game (stage-4 `wanted_clear`). |
@@ -344,7 +346,8 @@ with the same behaviour and the same log lines.
 - **In/out entity pointers** (resolved, G-084). The in/out code `X` exists for the eight natives whose handlers
   read and write the pointer (`native-signatures.md`), and `delete()` / `release()` use it.
 - **Status gating.** Nearly everything is `observed`, which real backends refuse without
-  `allow_unverified`. The helpers do not bypass that.
+  `allow_unverified`. The helpers do not bypass that. A mod may opt in to the exact `observed` natives it calls
+  (`Mod.allow_observed` / `m.allowObserved`, [race.md](race.md) "Status opt-in"); the global policy is unchanged.
 - **Unload hook** (resolved, G-086): the stop event above. It is offline-tested only (mocks, `plugin_check`,
   the runtime self-test with fake plugins); no unload has run in game.
 - **On-screen output is unverified.** The only script text path is the objective line (`ui.objective`, G-087/G-120)

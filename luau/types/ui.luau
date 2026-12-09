@@ -337,4 +337,64 @@ end
 
 ui.draw = draw
 
+-- ---------------------------------------------------------------- the game's own UI apps (API 0.10, sdk/docs/ui_apps.md)
+-- An app or state is a joaat hash or a name (hashed by the host). Reads work anywhere (no natives). appLaunch /
+-- appClose: from a script only; in game only with [runtime] mode=full and [ui_apps] calls=1. @gta6/phone turns the
+-- reads into opened / closed / screen events.
+export type AppId = number | string
+export type AppInfo = {
+	app: number,
+	bound: boolean,
+	registered: boolean,
+	active: boolean, -- the game's IsActive: appInfo("cellphone").active is true while the phone is open
+	running: boolean,
+	state: number, -- top of the app's flow-state stack; the app id when the stack is empty; 0 = unknown
+	stackDepth: number,
+	flags: number,
+	blocker: number,
+	phase: number,
+	why: string, -- "ok" | "unbound" | "no_registry" | "not_registered" | "bad_registry" | "unknown_layout" | "bad_app"
+}
+
+function ui.appsAvailable(): boolean
+	error("type stub")
+end
+
+-- 1 = reads bound, 2 = launch allowed now, 4 = close allowed now.
+function ui.appCaps(): number
+	error("type stub")
+end
+
+function ui.appInfo(app: AppId): AppInfo
+	error("type stub")
+end
+
+function ui.appIsActive(app: AppId): boolean
+	error("type stub")
+end
+
+function ui.appIsRunning(app: AppId): boolean
+	error("type stub")
+end
+
+function ui.appState(app: AppId): number
+	error("type stub")
+end
+
+-- Registered app ids, ascending.
+function ui.appList(): { number }
+	error("type stub")
+end
+
+-- Launch at a flow entry point (nil / 0 = the app's default). Returns ok, status, the game's answer (0 launched,
+-- 3 not found, 1 queued from a thread that does not own the registry).
+function ui.appLaunch(app: AppId, entry: AppId?): (boolean, string, number)
+	error("type stub")
+end
+
+-- The game's close message with flag 0; a true / non-zero flag is refused (its meaning is unknown).
+function ui.appClose(app: AppId, flag: (boolean | number)?): (boolean, string)
+	error("type stub")
+end
+
 return ui

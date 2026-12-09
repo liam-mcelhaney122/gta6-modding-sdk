@@ -129,6 +129,7 @@ typedef struct g6ie_engine {
     uint32_t         pc_buttons, pc_flags, pc_keys[8];
     g6ie_injector    inj[G6IE_MAX_INJECTORS];
     g6ie_modal       modal[G6_INPUT_MAX_MODALS];   /* input ABI 1.1: owners holding the input modal */
+    g6ie_modal       keymap[G6_INPUT_MAX_KEYMAP_HOLDS];   /* input ABI 1.2: owners holding the host keymap off */
 } g6ie_engine;
 
 /* ------------------------------------------------------------------ names */
@@ -538,6 +539,8 @@ static inline uint32_t g6ie_unregister_owner(g6ie_engine* e, void* owner) {
     uint32_t i, n = 0;
     for (i = 0; i < G6IE_MAX_ACTIONS; ++i) if (e->a[i].used && e->a[i].owner == owner) { e->a[i].used = 0; ++n; }
     for (i = 0; i < G6_INPUT_MAX_MODALS; ++i) if (e->modal[i].used && e->modal[i].plugin == owner) e->modal[i].used = 0;
+    for (i = 0; i < G6_INPUT_MAX_KEYMAP_HOLDS; ++i)
+        if (e->keymap[i].used && e->keymap[i].plugin == owner) e->keymap[i].used = 0;
     return n;
 }
 
@@ -562,33 +565,59 @@ static inline int g6ie_modal_live(const g6ie_engine* e, const char* name) {
     }
     return !any;
 }
-static inline g6_status g6ie_modal_set(g6ie_engine* e, const char* owner, int32_t active, void* plugin) {
-    uint32_t i, freei = G6_INPUT_MAX_MODALS;
+/* A table of owners (the modal, the host keymap holds): take (active 1) or give back `owner`. */
+static inline g6_status g6ie_hold_set(g6ie_modal* t, uint32_t n, const char* owner, int32_t active, void* plugin) {
+    uint32_t i, freei = n;
     if (!g6ie_valid_name(owner)) return G6_E_INVALID_ARG;
-    for (i = 0; i < G6_INPUT_MAX_MODALS; ++i) {
-        if (e->modal[i].used && strcmp(e->modal[i].owner, owner) == 0) {
-            if (!active) e->modal[i].used = 0;
+    for (i = 0; i < n; ++i) {
+        if (t[i].used && strcmp(t[i].owner, owner) == 0) {
+            if (!active) t[i].used = 0;
             return G6_OK;
         }
-        if (!e->modal[i].used && freei == G6_INPUT_MAX_MODALS) freei = i;
+        if (!t[i].used && freei == n) freei = i;
     }
     if (!active) return G6_OK;
-    if (freei == G6_INPUT_MAX_MODALS) return G6_E_INTERNAL;
-    e->modal[freei].used = 1;
-    e->modal[freei].plugin = plugin;
-    g6ie_copy(e->modal[freei].owner, sizeof e->modal[freei].owner, owner);
+    if (freei == n) return G6_E_INTERNAL;
+    t[freei].used = 1;
+    t[freei].plugin = plugin;
+    g6ie_copy(t[freei].owner, sizeof t[freei].owner, owner);
     return G6_OK;
 }
+static inline int32_t g6ie_hold_held(const g6ie_modal* t, uint32_t n, const char* owner) {
+    uint32_t i, count = 0;
+    for (i = 0; i < n; ++i) {
+        if (!t[i].used) continue;
+        if (!owner) ++count;
+        else if (strcmp(t[i].owner, owner) == 0) return 1;
+    }
+    return owner ? 0 : (int32_t)count;
+}
+static inline g6_status g6ie_modal_set(g6ie_engine* e, const char* owner, int32_t active, void* plugin) {
+    return g6ie_hold_set(e->modal, G6_INPUT_MAX_MODALS, owner, active, plugin);
+}
 static inline int32_t g6ie_modal_held(const g6ie_engine* e, const char* owner) {
-    uint32_t i;
-    if (!owner) return (int32_t)g6ie_modal_count(e);
-    for (i = 0; i < G6_INPUT_MAX_MODALS; ++i)
-        if (e->modal[i].used && strcmp(e->modal[i].owner, owner) == 0) return 1;
-    return 0;
+    return g6ie_hold_held(e->modal, G6_INPUT_MAX_MODALS, owner);
 }
 static inline void g6ie_modal_clear(g6ie_engine* e) {
     uint32_t i;
     for (i = 0; i < G6_INPUT_MAX_MODALS; ++i) e->modal[i].used = 0;
+}
+
+/* ---------------------------------------------------------------- the host keymap (input ABI 1.2) */
+static inline g6_status g6ie_keymap_set(g6ie_engine* e, const char* owner, int32_t active, void* plugin) {
+    return g6ie_hold_set(e->keymap, G6_INPUT_MAX_KEYMAP_HOLDS, owner, active, plugin);
+}
+static inline int32_t g6ie_keymap_held(const g6ie_engine* e, const char* owner) {
+    return g6ie_hold_held(e->keymap, G6_INPUT_MAX_KEYMAP_HOLDS, owner);
+}
+static inline void g6ie_keymap_clear(g6ie_engine* e) {
+    uint32_t i;
+    for (i = 0; i < G6_INPUT_MAX_KEYMAP_HOLDS; ++i) e->keymap[i].used = 0;
+}
+/* Whether the host keymap is held off this frame: some owner holds it and the gate is not UNFOCUSED or STOPPED
+   (the overlay menu and the modal keep it: the title then gets no keyboard pad while a menu has the input). */
+static inline int g6ie_keymap_live(const g6ie_engine* e) {
+    return g6ie_keymap_held(e, NULL) > 0 && !(e->gate & (G6_INPUT_GATE_UNFOCUSED | G6_INPUT_GATE_STOPPED));
 }
 
 static inline g6_status g6ie_find(g6ie_engine* e, const char* name, g6_input_action* out) {
@@ -1036,6 +1065,7 @@ static inline size_t g6ie_ini_write(const g6ie_engine* e, char* out, size_t cap)
 #define G6IE_PAGE_EXT_MAGIC   0x4C433647u
 #define G6IE_PAGE_CLAIM_LT    0x1u
 #define G6IE_PAGE_CLAIM_RT    0x2u
+#define G6IE_PAGE_HOST_KEYMAP_OFF 0x4u   /* extension 2: LarpCity's key-to-pad mapping steps aside */
 
 typedef struct g6ie_page {
     uint32_t magic, version, buttons, menu_open, heartbeat;         /* 0x00 v1 */
@@ -1049,6 +1079,8 @@ typedef struct g6ie_page {
     uint32_t inject_seq, inject_buttons;                            /* 0xC0 */
     float    inject_axes[6];                                        /* 0xC8 */
     uint32_t inject_slot, r3;                                       /* 0xE0 */
+    uint32_t r4[6];                                                 /* 0xE8 */
+    uint32_t keys_pressed[8];                                       /* 0x100 extension 2: taps, LarpCity ORs, we take */
 } g6ie_page;
 
 #if defined(__cplusplus)
@@ -1056,20 +1088,24 @@ static_assert(offsetof(g6ie_page, ext_magic) == 0x40 && offsetof(g6ie_page, pad0
               offsetof(g6ie_page, published_seq) == 0x70 && offsetof(g6ie_page, claim_keys) == 0x80 &&
               offsetof(g6ie_page, keys_down) == 0xA0 && offsetof(g6ie_page, inject_seq) == 0xC0 &&
               offsetof(g6ie_page, inject_axes) == 0xC8 && offsetof(g6ie_page, inject_slot) == 0xE0 &&
-              sizeof(g6ie_page) == 0xE8, "page layout: docs/larp_input_page_v2.md");
+              offsetof(g6ie_page, keys_pressed) == 0x100 && sizeof(g6ie_page) == 0x120,
+              "page layout: docs/larp_input_page_v2.md");
 #else
 _Static_assert(offsetof(g6ie_page, ext_magic) == 0x40 && offsetof(g6ie_page, pad0) == 0x58 &&
                offsetof(g6ie_page, published_seq) == 0x70 && offsetof(g6ie_page, claim_keys) == 0x80 &&
                offsetof(g6ie_page, keys_down) == 0xA0 && offsetof(g6ie_page, inject_seq) == 0xC0 &&
                offsetof(g6ie_page, inject_axes) == 0xC8 && offsetof(g6ie_page, inject_slot) == 0xE0 &&
-               sizeof(g6ie_page) == 0xE8, "page layout: docs/larp_input_page_v2.md");
+               offsetof(g6ie_page, keys_pressed) == 0x100 && sizeof(g6ie_page) == 0x120,
+               "page layout: docs/larp_input_page_v2.md");
 #endif
 
 #if defined(_MSC_VER)
 #include <intrin.h>
 #define G6IE_BARRIER() _ReadWriteBarrier()
+#define G6IE_XCHG0(p) ((uint32_t)_InterlockedExchange((volatile long*)(p), 0))
 #else
 #define G6IE_BARRIER() __asm__ __volatile__("" ::: "memory")
+#define G6IE_XCHG0(p) __atomic_exchange_n((p), 0u, __ATOMIC_ACQ_REL)
 #endif
 
 typedef volatile g6ie_page g6ie_vpage;
@@ -1149,10 +1185,37 @@ static inline int g6ie_page_read(const g6ie_vpage* p, g6_pad_state* pad, uint8_t
     return 1;
 }
 
+/* The page's extension version (0 when the extension is missing). */
+static inline uint32_t g6ie_page_ext(const g6ie_vpage* p) {
+    uint32_t em, ev;
+    if (!p) return 0;
+    em = p->ext_magic;
+    G6IE_BARRIER();
+    ev = p->ext_version;
+    return em == G6IE_PAGE_EXT_MAGIC ? ev : 0u;
+}
+
+/* Extension 2: takes LarpCity's keys_pressed (0x100, the keys that went down since we last took them, set by its 8 ms
+   poll) and marks them down in `keys`, so a tap between two snapshots reads down for one input frame. Each word is
+   exchanged with 0 atomically (LarpCity ORs into it atomically). Returns the number of keys taken. Nothing on an
+   extension-1 page. Mouse buttons (VK 0x01-0x07) never appear there; they are ignored if they do. */
+static inline uint32_t g6ie_page_take_taps(g6ie_vpage* p, uint8_t keys[256]) {
+    uint32_t i, b, n = 0;
+    if (g6ie_page_ext(p) < 2) return 0;
+    for (i = 0; i < 8; ++i) {
+        uint32_t w = G6IE_XCHG0(&p->keys_pressed[i]);
+        if (i == 0) w &= ~0xFFu;
+        for (b = 0; b < 32 && w; ++b)
+            if (w >> b & 1u) { if (keys) keys[i * 32 + b] = 1; ++n; w &= ~(1u << b); }
+    }
+    return n;
+}
+
 /* This tick's combined claims for the page (rule 2 of the spec: the runtime is the one writer): every input of a
    claimed action, plus each input written last tick that is still physically down (released claims stay held back
-   until let go). Stick half-axes cannot be held back by the page (no field for them). Gated: nothing.
-   Result in e->pc_*; returns 1 when anything is claimed. */
+   until let go). Stick half-axes cannot be held back by the page (no field for them). Gated: nothing, except the
+   host keymap hold (G6IE_PAGE_HOST_KEYMAP_OFF, g6ie_keymap_live). Result in e->pc_*; returns 1 when anything is
+   claimed. */
 static inline int g6ie_page_claims(g6ie_engine* e) {
     uint32_t buttons = 0, flags = 0, keys[8] = { 0 }, i, j, k, any = 0;
     if (!e->gate) {
@@ -1186,6 +1249,7 @@ static inline int g6ie_page_claims(g6ie_engine* e) {
                 if ((e->pc_keys[i / 32] >> (i % 32)) & 1u && e->phys.keys[i]) keys[i / 32] |= 1u << (i % 32);
         }
     }
+    if (g6ie_keymap_live(e)) flags |= G6IE_PAGE_HOST_KEYMAP_OFF;   /* not sticky: the hold itself is the state */
     e->pc_buttons = buttons;
     e->pc_flags = flags;
     keys[0] &= ~0xFFu;   /* mouse buttons (VK 0x01-0x06) are not claimable (spec, claim_keys) */
@@ -1203,11 +1267,13 @@ typedef struct g6ie_page_writer {
 /* Writes e->pc_* (g6ie_page_claims) and bumps claim_heartbeat while anything is claimed; the first tick without a
    claim writes zeros once and stops the heartbeat (the host lets the claims lapse within 1 s anyway). */
 static inline void g6ie_page_write_claims(g6ie_vpage* p, const g6ie_engine* e, g6ie_page_writer* w) {
-    uint32_t i, any = e->pc_buttons | e->pc_flags;
+    uint32_t i, flags = e->pc_flags, any;
+    if (p->ext_version < 2) flags &= ~G6IE_PAGE_HOST_KEYMAP_OFF;   /* an extension-1 host has no such bit */
+    any = e->pc_buttons | flags;
     for (i = 0; i < 8; ++i) any |= e->pc_keys[i];
     if (!any && !w->claims_live) return;
     p->claim_buttons = e->pc_buttons;
-    p->claim_flags = e->pc_flags;
+    p->claim_flags = flags;
     for (i = 0; i < 8; ++i) p->claim_keys[i] = e->pc_keys[i];
     G6IE_BARRIER();
     if (any) p->claim_heartbeat = ++w->heartbeat;

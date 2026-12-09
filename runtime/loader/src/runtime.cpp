@@ -14,6 +14,7 @@
 #include "hook.hpp"
 #include "identity.hpp"
 #include "input.hpp"
+#include "inventory.hpp"
 #include "log.hpp"
 #include "manifest_1_0_2_1.inc"
 #include "natives.hpp"
@@ -24,6 +25,7 @@
 #include "ui_content.hpp"
 #include "ui_retained.h"
 #include "vehicle_state.hpp"
+#include "ui_apps.hpp"
 #include "vfs.hpp"
 #include "x64_decode.hpp"
 
@@ -82,6 +84,10 @@ struct Config {
     drivetrain::Config dt;                     // [drivetrain] hook_* / player_only / lapse_ms
     bool draw_enabled = true;                  // [draw] enabled=0: no draw layer (needs mode=full)
     std::uint32_t draw_max_items = 200;        // [draw] max_items: draw-list entries per frame for all plugins
+    bool inventory_enable = true;              // [inventory] enable=0: the read-only money/garage table answers
+                                               // G6_E_NOT_IMPLEMENTED (sdk/docs/inventory.md)
+    bool ui_apps_calls = false;                // [ui_apps] calls=1: allow launch/close of the game's UI apps (needs
+                                               // mode=full; default off until the live checks of sdk/docs/ui_apps.md)
     log::Level level = log::Level::info;
 };
 
@@ -141,6 +147,7 @@ void read_config() noexcept {
     GetPrivateProfileStringW(L"input", L"page", L"auto", v, 1024, ini);
     g_cfg.input_page = _wcsicmp(v, L"off") != 0;
     g_cfg.dt_enable = GetPrivateProfileIntW(L"drivetrain", L"enable", 0, ini) == 1;
+    g_cfg.inventory_enable = GetPrivateProfileIntW(L"inventory", L"enable", 1, ini) != 0;
     g_cfg.dt.hook_prestep = GetPrivateProfileIntW(L"drivetrain", L"hook_prestep", 1, ini) != 0;
     g_cfg.dt.hook_throttle = GetPrivateProfileIntW(L"drivetrain", L"hook_throttle", 1, ini) != 0;
     g_cfg.dt.hook_clutch = GetPrivateProfileIntW(L"drivetrain", L"hook_clutch", 1, ini) != 0;
@@ -153,6 +160,7 @@ void read_config() noexcept {
     }
     g_cfg.draw_enabled = GetPrivateProfileIntW(L"draw", L"enabled", 1, ini) != 0;
     g_cfg.draw_max_items = static_cast<std::uint32_t>(GetPrivateProfileIntW(L"draw", L"max_items", 200, ini));
+    g_cfg.ui_apps_calls = GetPrivateProfileIntW(L"ui_apps", L"calls", 0, ini) == 1;
     GetPrivateProfileStringW(L"log", L"level", L"info", v, 1024, ini);
     if (_wcsicmp(v, L"debug") == 0) g_cfg.level = log::Level::debug;
     else if (_wcsicmp(v, L"warn") == 0) g_cfg.level = log::Level::warn;
@@ -1227,6 +1235,103 @@ const g6_vehicle_state_api g_vehicle_api = {
 };
 const g6_vehicle_state_api* G6_CALL api_vehicle_state(void) { return &g_vehicle_api; }
 
+// ------------------------------------------------------------------ UI apps (API 0.10)
+// sdk/docs/ui_apps.md. The readers (ui_apps.cpp) are bound right after identity accepted the build, like the
+// vehicle state; they never call into the game. Launch and close call the game's own functions, so they need what a
+// native needs (script thread inside a plugin fiber, identity, an open guard) plus mode=full and [ui_apps] calls=1.
+void uiapps_wire(const std::uint8_t* base, std::size_t size) noexcept {
+    const uiapps::BindResult r = uiapps::bind(base, size, m::kGameBuild);
+    if (r.reads && r.calls)
+        G6LOG_I("ui apps: readers and calls bound to build %s; [ui_apps] calls=%d", m::kGameBuild, g_cfg.ui_apps_calls ? 1 : 0);
+    else if (r.reads)
+        G6LOG_W("ui apps: readers bound, calls NOT bound (%s); launch/close will refuse", r.why);
+    else
+        G6LOG_W("ui apps: NOT bound (%s); every read answers why = unbound", r.why);
+}
+
+std::uint32_t G6_CALL ua_caps(void) {
+    std::uint32_t c = uiapps::bound() ? G6_UIAPPS_CAP_READ : 0u;
+    if (uiapps::calls_bound() && g_cfg.mode == Mode::full && g_cfg.ui_apps_calls) c |= G6_UIAPPS_CAP_LAUNCH | G6_UIAPPS_CAP_CLOSE;
+    return c;
+}
+g6_status G6_CALL ua_read(std::uint32_t app, g6_ui_app_info* out) {
+    if (!out || out->size < sizeof(g6_ui_app_info)) return G6_E_INVALID_ARG;
+    uiapps::AppInfo a;
+    uiapps::read(app, a);
+    const std::uint32_t size = out->size;
+    std::memset(out, 0, sizeof(g6_ui_app_info));
+    out->size = size;
+    out->app = a.app;
+    out->bound = a.bound ? 1 : 0;
+    out->registered = a.registered ? 1 : 0;
+    out->active = a.active ? 1 : 0;
+    out->running = a.running ? 1 : 0;
+    out->state = a.state;
+    out->stack_depth = a.stack_depth;
+    out->flags = a.flags;
+    out->blocker = a.blocker;
+    out->phase = a.phase;
+    out->why = static_cast<std::int32_t>(a.why);
+    return G6_OK;
+}
+std::int32_t G6_CALL ua_is_active(std::uint32_t app) { uiapps::AppInfo a; uiapps::read(app, a); return a.active ? 1 : 0; }
+std::int32_t G6_CALL ua_is_running(std::uint32_t app) { uiapps::AppInfo a; uiapps::read(app, a); return a.running ? 1 : 0; }
+std::uint32_t G6_CALL ua_state(std::uint32_t app) { uiapps::AppInfo a; uiapps::read(app, a); return a.state; }
+std::uint32_t G6_CALL ua_list(std::uint32_t* out, std::uint32_t cap) { return uiapps::list(out, out ? cap : 0); }
+
+std::atomic<std::uint32_t> g_ua_refusal_logs{ 0 };
+g6_status ua_call_gate(const char* what) {
+    if (g_tick_tid.load(std::memory_order_relaxed) != GetCurrentThreadId() || !sched::in_script_fiber())
+        return G6_E_NOT_ON_SCRIPT_THREAD;
+    if (!g_identity_ok.load()) return G6_E_UNSUPPORTED_BUILD;
+    if (!guard_open()) return G6_E_ONLINE_SESSION;
+    if (g_cfg.mode != Mode::full || !g_cfg.ui_apps_calls || !uiapps::calls_bound()) {
+        if (g_ua_refusal_logs.fetch_add(1) < 5)
+            G6LOG_W("ui apps: %s refused: %s", what,
+                    !uiapps::calls_bound() ? "calls not bound to this build"
+                    : g_cfg.mode != Mode::full ? "needs [runtime] mode=full"
+                                               : "[ui_apps] calls=0 (the default until the live checks pass)");
+        return G6_E_NOT_IMPLEMENTED;
+    }
+    return G6_OK;
+}
+g6_status ua_call_status(uiapps::Call c, const char* what, std::uint32_t app) {
+    switch (c) {
+    case uiapps::Call::ok: return G6_OK;
+    case uiapps::Call::not_found: return G6_E_NOT_FOUND;
+    case uiapps::Call::gated: return G6_E_NOT_IMPLEMENTED;
+    case uiapps::Call::faulted:
+        G6LOG_E("ui apps: %s 0x%08X faulted inside the game; launch/close are off until restart (a game lock may be held)",
+                what, app);
+        return G6_E_INTERNAL;
+    default:
+        if (g_ua_refusal_logs.fetch_add(1) < 5) G6LOG_W("ui apps: %s 0x%08X refused (code %d)", what, app, static_cast<int>(c));
+        return G6_E_NOT_IMPLEMENTED;
+    }
+}
+g6_status G6_CALL ua_launch(std::uint32_t app, std::uint32_t entry_point, std::int32_t* result) {
+    if (result) *result = 0;
+    const g6_status gate = ua_call_gate("launch");
+    if (gate != G6_OK) return gate;
+    std::int32_t r = 0;
+    const uiapps::Call c = uiapps::launch(app, entry_point, r);
+    if (result) *result = r;
+    if (c == uiapps::Call::ok) G6LOG_D("ui apps: launch 0x%08X entry 0x%08X -> %d", app, entry_point, r);
+    return ua_call_status(c, "launch", app);
+}
+g6_status G6_CALL ua_close(std::uint32_t app, std::int32_t flag) {
+    const g6_status gate = ua_call_gate("close");
+    if (gate != G6_OK) return gate;
+    const uiapps::Call c = uiapps::close(app, flag);
+    if (c == uiapps::Call::ok) G6LOG_D("ui apps: close 0x%08X", app);
+    return ua_call_status(c, "close", app);
+}
+const g6_ui_apps_api g_ui_apps_api = {
+    sizeof(g6_ui_apps_api), G6_UI_APPS_ABI_MAJOR, G6_UI_APPS_ABI_MINOR,
+    ua_caps, ua_is_active, ua_is_running, ua_state, ua_read, ua_list, ua_launch, ua_close,
+};
+const g6_ui_apps_api* G6_CALL api_ui_apps(void) { return &g_ui_apps_api; }
+
 static_assert(sizeof(drivetrain::Reading::ratios) == sizeof(g6_dt_reading::ratios), "ratio arrays");
 g6_status G6_CALL dt_read(std::int32_t vehicle, g6_dt_reading* out) {
     if (!out || out->size < sizeof(g6_dt_reading)) return G6_E_INVALID_ARG;
@@ -1369,6 +1474,31 @@ struct SettingsHooks {
 } g_settings_hooks;
 void G6_CALL settings_events_tick(void*) { g6settings::dispatch(); }
 
+// Read-only inventory / money / owned cars (inventory.cpp, sdk/docs/inventory.md). Its calls run game code and
+// natives, so they share the natives' thread rule; natives go through api_native_invoke_hash (guard, identity,
+// verified handler).
+bool inventory_on_script_thread() { return g_tick_tid.load(std::memory_order_relaxed) == GetCurrentThreadId() && sched::in_script_fiber(); }
+bool inventory_native_ready(std::uint64_t hash) {
+    const std::ptrdiff_t i = natives::find(hash);
+    return i >= 0 && natives::state_at(static_cast<std::size_t>(i)) == natives::Verify::ok;
+}
+g6_status inventory_invoke(std::uint64_t hash, g6_native_call* call) { return api_native_invoke_hash(hash, call); }
+void inventory_wire(const std::uint8_t* base, std::size_t size) noexcept {
+    inventory::Config ic;
+    ic.enable = g_cfg.inventory_enable;
+    ic.on_script_thread = inventory_on_script_thread;
+    ic.invoke = inventory_invoke;
+    ic.native_ready = inventory_native_ready;
+    const bool ok = inventory::bind(base, size, m::kGameBuild, ic);
+    g6_inventory_status st{};
+    st.size = sizeof st;
+    inventory::table()->status(&st);
+    if (ok) G6LOG_I("inventory: %s", st.reason);
+    else G6LOG_W("inventory: %s (money %s, garage %s, natives %s)", st.reason, st.money_ok ? "ok" : "NOT ok",
+                 st.garage_ok ? "ok" : "NOT ok", st.natives_ok ? "ok" : "NOT ok");
+}
+const g6_inventory_api* G6_CALL api_inventory(void) { return inventory::table(); }
+
 const g6_host_api g_api = {
     sizeof(g6_host_api), G6_API_VERSION_MAJOR, G6_API_VERSION_MINOR,
     api_get_build_info, api_log,
@@ -1382,6 +1512,8 @@ const g6_host_api g_api = {
     api_drivetrain,
     api_draw,
     api_settings,
+    api_inventory,
+    api_ui_apps,
 };
 const g6_host_api* host_api() noexcept { return &g_api; }
 
@@ -1474,6 +1606,8 @@ void teardown(const char* why) noexcept {
     stop_and_unload_plugins(0);
     draw::stop();   // after the plugins: their images are released here, except ones drawn in the last frames
     vehicle_unwire("teardown");   // the readers last: a plugin's stop or unload may still read the vehicle state
+    inventory::unbind();
+    uiapps::unbind();             // the same for the UI-app readers
     if (g_tick_tid.load() == 0) sched::delete_all();
 }
 
@@ -1618,6 +1752,12 @@ g6_status run_init() {
     //     the module starts in step 7 only with [drivetrain] enable=1)
     vehicle_wire(gm.base, gm.size, g_text_lo, g_text_hi);
 
+    // 4e2. read-only inventory / money / owned cars (API 0.9): code pins checked now, calls on the script thread only
+    inventory_wire(gm.base, gm.size);
+    // 4e'. UI-app readers (API 0.10): pinned-code checks only (read-only); launch/close are allowed later in mode=full
+    //      with [ui_apps] calls=1
+    uiapps_wire(gm.base, gm.size);
+
     // 4f. draw layer: anchors and prologue bytes (read-only); started in step 7 when mode=full
     {
         char why[240] = {};
@@ -1664,6 +1804,8 @@ g6_status run_init() {
     if (g_cfg.ui_content && g_cfg.mode != Mode::full)
         G6LOG_W("ui_content: [ui] content_overrides=1 refused in mode=%s: game data is replaced only with [runtime] mode=full "
                 "(nothing hooked)", mode_str(g_cfg.mode));
+    if (g_cfg.ui_apps_calls && g_cfg.mode != Mode::full)
+        G6LOG_W("ui apps: [ui_apps] calls=1 is ignored in mode=%s: launch/close need [runtime] mode=full", mode_str(g_cfg.mode));
     if (g_cfg.mode != Mode::full && g_dt_sites.ok)
         dt_unavailable("[runtime] mode=%s: the drivetrain needs mode=full", mode_str(g_cfg.mode));
     if (g_cfg.mode == Mode::readonly) {
@@ -2212,6 +2354,29 @@ int t_draw_resolve(const std::uint8_t* base, std::size_t size, std::uint32_t rva
     } catch (...) { return -2; }
 }
 int t_draw_engine_test(char* report, std::size_t cap) { return draw::self_test(report, cap); }
+int t_inventory_wire(const std::uint8_t* base, std::size_t size, int enable, char* report, std::size_t cap) {
+    try {
+        identity::Report ir;
+        identity::check_headers(base, size, ir);
+        if (!ir.headers_ok) { std::snprintf(report, cap, "headers mismatch: %s", ir.detail); return -1; }
+        const bool keep = g_cfg.inventory_enable;
+        g_cfg.inventory_enable = enable != 0;
+        inventory_wire(base, size);
+        g_cfg.inventory_enable = keep;
+        g6_inventory_status st{};
+        st.size = sizeof st;
+        inventory::table()->status(&st);
+        std::snprintf(report, cap, "%s (money %u, garage %u, natives %u)", st.reason, st.money_ok, st.garage_ok, st.natives_ok);
+        return inventory::available() ? 1 : 0;
+    } catch (...) { return -2; }
+}
+int t_ui_apps_wire(const std::uint8_t* base, std::size_t size, char* report, std::size_t cap) {
+    const uiapps::BindResult r = uiapps::bind(base, size, m::kGameBuild);
+    std::snprintf(report, cap, "reads %s, calls %s%s%s", r.reads ? "bound" : "NOT bound", r.calls ? "bound" : "NOT bound",
+                  r.why[0] ? ": " : "", r.why);
+    return (r.reads ? 1 : 0) | (r.calls ? 2 : 0);
+}
+void t_ui_apps_unwire(void) { uiapps::unbind(); }
 
 const g6rt_test_api g_test_api = {
     sizeof(g6rt_test_api), t_decode, t_scan, t_build, t_hook_create, t_hook_enable, t_hook_disable, t_hook_destroy,
@@ -2225,6 +2390,8 @@ const g6rt_test_api g_test_api = {
     t_input_setup, t_input_tick, t_input_set_key, t_input_stop,
     t_vehicle_wire, t_vehicle_unwire,
     t_draw_resolve, t_draw_engine_test,
+    t_inventory_wire,
+    t_ui_apps_wire, t_ui_apps_unwire,
 };
 
 } // namespace
@@ -2271,6 +2438,8 @@ G6_EXPORT void G6_CALL g6_mock_input_set_gate(uint32_t) {}
 G6_EXPORT g6_status G6_CALL g6_mock_input_config(const char*) { return G6_E_NOT_IMPLEMENTED; }
 G6_EXPORT void G6_CALL g6_mock_input_page(int32_t) {}
 G6_EXPORT void* G6_CALL g6_mock_input_page_ptr(void) { return nullptr; }
+G6_EXPORT void G6_CALL g6_mock_input_page_version(uint32_t) {}
+G6_EXPORT void G6_CALL g6_mock_input_page_tap(uint32_t) {}
 G6_EXPORT uint32_t G6_CALL g6_mock_input_disables(void) { return 0; }
 G6_EXPORT void G6_CALL g6_mock_input_reset(void) {}
 

@@ -62,6 +62,8 @@ __all__ = [
     "text", "text_colored", "button", "checkbox", "slider_int", "slider_float", "input_text", "combo",
     "separator", "same_line", "tree", "tree_node", "tree_pop", "tab_bar", "tab", "begin_tab_bar", "end_tab_bar",
     "begin_tab_item", "end_tab_item", "color_edit", "plot_lines", "objective", "clear_objective", "objective_displayed",
+    "APP_CELLPHONE", "APP_SHOP_MENU", "PHONE_STATE_CAMERA", "apps_available", "app_caps", "app_info", "app_is_active",
+    "app_is_running", "app_state", "app_list", "app_launch", "app_close", "app_state_name",
 ]
 
 MAX_ERRORS = 10  # a frame function that fails this often in a row is removed
@@ -507,3 +509,61 @@ def objective_displayed() -> bool:
     """
     from . import natives as N  # noqa: N812
     return N.UILOG._UILOG_IS_CACHED_OBJECTIVE_DISPLAYED()
+
+
+# -- the game's own UI apps (API 0.10; gta6mod/ui_apps.py, sdk/docs/ui_apps.md) ------------------------------------
+# Reads work anywhere (no natives); app_launch / app_close only from a script tick, and in game only with
+# [runtime] mode=full and [ui_apps] calls=1. gta6mod.phone turns the reads into opened / closed / screen events.
+from . import ui_apps as _ua  # noqa: E402  (after the widget layer: ui_apps imports nothing from here)
+
+APP_CELLPHONE = _ua.APP_CELLPHONE
+APP_SHOP_MENU = _ua.APP_SHOP_MENU
+PHONE_STATE_CAMERA = _ua.PHONE_STATE_CAMERA
+
+
+def apps_available() -> bool:
+    """True when the runtime has the UI-app table (API 0.10)."""
+    return _ua.available()
+
+
+def app_caps() -> int:
+    """``ui_apps.CAP_READ | CAP_LAUNCH | CAP_CLOSE``: what is allowed now."""
+    return _ua.caps()
+
+
+def app_info(app) -> "_ua.AppInfo":
+    """Every field of one app (``ui_apps.AppInfo``); ``app`` is an id or a name (``"cellphone"``)."""
+    return _ua.info(app)
+
+
+def app_is_active(app) -> bool:
+    """The game's IsActive: ``app_is_active(APP_CELLPHONE)`` is True while the phone is open."""
+    return _ua.is_active(app)
+
+
+def app_is_running(app) -> bool:
+    return _ua.is_running(app)
+
+
+def app_state(app) -> int:
+    """The state on top of the app's flow stack (the app id when the stack is empty, 0 when unknown)."""
+    return _ua.state(app)
+
+
+def app_state_name(h: int) -> str | None:
+    """A candidate name for a state hash (``ui_apps.state_name``)."""
+    return _ua.state_name(h)
+
+
+def app_list() -> list[int]:
+    return _ua.apps()
+
+
+def app_launch(app, entry=0) -> int:
+    """Launch an app at a flow entry point (0 = default; a name is hashed). Returns the game's answer; raises
+    ``ui_apps.UiAppsError`` when refused."""
+    return _ua.launch(app, entry)
+
+
+def app_close(app, flag: int = 0) -> None:
+    _ua.close(app, flag)

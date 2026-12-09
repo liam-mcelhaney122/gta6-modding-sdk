@@ -18,12 +18,35 @@ class Runtime:
         self.backend = backend
         self.allow_unverified = allow_unverified or backend.accepts_unverified
         self.call_count = 0
+        # Per-mod opt-in to named ``observed`` natives (sdk/docs/race.md, "Status opt-in", G-085): owner -> hashes.
+        # It never changes ``allow_unverified`` and never admits an ``unverified`` (seed) native.
+        self.observed_grants: dict[str, frozenset[int]] = {}
+
+    def grant_observed(self, owner: str, hashes) -> frozenset[int]:
+        """Let calls reach the listed natives while their status is ``observed``, until ``revoke_observed(owner)``.
+        The grant is the owner's (a mod's) explicit decision; the global policy (``allow_unverified``) is
+        unchanged. The runtime does not know which mod makes a call, so while the grant is active any caller in
+        this runtime reaches those natives. Returns the owner's whole grant."""
+        if not owner:
+            raise ValueError("grant_observed: an owner name is required")
+        add = frozenset(int(h) & 0xFFFFFFFFFFFFFFFF for h in hashes)
+        self.observed_grants[owner] = self.observed_grants.get(owner, frozenset()) | add
+        return self.observed_grants[owner]
+
+    def revoke_observed(self, owner: str) -> None:
+        self.observed_grants.pop(owner, None)
+
+    def _admits(self, native_hash: int, status: str) -> bool:
+        if status == "verified" or self.allow_unverified:
+            return True
+        return status == "observed" and any(native_hash in g for g in self.observed_grants.values())
 
     def call(self, native_hash: int, sig: str, name: str, status: str, args):
-        if status != "verified" and not self.allow_unverified:
+        if not self._admits(native_hash, status):
             raise NativeError(G6_E_UNVERIFIED_NATIVE, name,
                               "native hash not verified for this game build; "
-                              "start the runtime with allow_unverified=True to try anyway")
+                              "start the runtime with allow_unverified=True to try anyway, or opt the mod in "
+                              "to this observed native (Mod.allow_observed)")
         packed = pack(sig, args)
         if packed.string_slots or packed.text_slots:  # script objects (G-120): only backends of API 0.4 take them
             ret = self.backend.invoke(native_hash, packed.slots, packed.string_slots, packed.text_slots)
@@ -34,7 +57,7 @@ class Runtime:
 
     def call_raw(self, native_hash: int, name: str, status: str, args):
         """Generic u64 path for untyped natives: raw slots in, first ret slot out."""
-        if status != "verified" and not self.allow_unverified:
+        if not self._admits(native_hash, status):
             raise NativeError(G6_E_UNVERIFIED_NATIVE, name,
                               "native hash not verified for this game build; "
                               "start the runtime with allow_unverified=True to try anyway")

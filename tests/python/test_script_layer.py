@@ -132,7 +132,7 @@ class TestHelpers(unittest.TestCase):
         self.assertTrue(self.mock.player.invincible)
 
     def test_vehicle_spawn_and_seat(self):
-        veh = self.run_gen(Vehicle.spawn("adder", Vector3(5, 6, 7), 10.0))
+        veh = self.run_gen(Vehicle.spawn("enduro", Vector3(5, 6, 7), 10.0))
         self.assertIsInstance(veh, Vehicle)
         self.assertEqual(veh.max_health, 1000)
         player.ped().put_into(veh)
@@ -144,7 +144,7 @@ class TestHelpers(unittest.TestCase):
     def test_spawn_times_out(self):
         self.rt, self.sched = fresh(model_load_ms=10_000)
         self.mock = self.rt.backend
-        self.assertIsNone(self.run_gen(Vehicle.spawn("adder", Vector3(), timeout_ms=200), ms=1000))
+        self.assertIsNone(self.run_gen(Vehicle.spawn("enduro", Vector3(), timeout_ms=200), ms=1000))
         self.assertFalse([e for e in self.mock.world.entities.values() if e.kind == "vehicle"])
 
     def test_find_ground(self):
@@ -184,8 +184,29 @@ class TestHelpers(unittest.TestCase):
         self.assertEqual(names.player.get_wanted_level(self.mock.player_ped), 2)
 
     def test_models_hash(self):
-        self.assertEqual(models.hash_of("adder"), 0xB779A091)
-        self.assertEqual(models.hash_of(0x1_B779A091), 0xB779A091)
+        """G-131: a model is its 64-bit MurmurHash3 h1 key (findings/phase5/42_spawning.md §7), not joaat."""
+        self.assertEqual(models.hash_of("enduro"), 0xC63881012176A9D4)
+        self.assertEqual(models.hash_of("ENDURO"), 0xC63881012176A9D4)        # lower-cased like the game
+        self.assertEqual(models.hash_of(0xC63881012176A9D4), 0xC63881012176A9D4)  # a key passes unchanged
+        self.assertEqual(models.hash_of(0x1_B779A091), 0x1_B779A091)          # no 32-bit cut any more
+        self.assertEqual(models.hash_of(-1), 0xFFFFFFFFFFFFFFFF)               # two's complement
+        self.assertIs(models.key, models.hash_of)
+        with self.assertRaises(ValueError):
+            models.hash_of(1 << 64)
+        with self.assertRaises(TypeError):
+            models.hash_of(1.5)
+
+    def test_model_natives_take_the_64_bit_key(self):
+        """The observed model natives pass the full qword ('m'); GET_ENTITY_MODEL returns it."""
+        from gta6mod import natives as N
+        key = models.hash_of("enduro")
+        self.assertEqual(N.BY_HASH[0xFA28FE3A6246FC30][2], "mb>n")   # REQUEST_MODEL (observed)
+        self.assertEqual(N.BY_HASH[0x392C8D8E07B70EFC][2], "m>b")    # IS_MODEL_VALID
+        self.assertEqual(N.BY_HASH[0xDA76A9F39210D365][2], "e>m")    # GET_ENTITY_MODEL
+        veh = self.run_gen(Vehicle.spawn("enduro", Vector3(5, 6, 7), 10.0))
+        self.assertEqual(veh.model, key)  # the mock gives the seed CREATE_VEHICLE's car the requested 64-bit key
+        self.assertIn(key, self.mock.world.loaded_models)
+        self.assertTrue(models.is_valid("enduro"))
 
     def test_player_id_uses_the_observed_index_native(self):
         """G-082: player.id() calls GET_PLAYER_INDEX (observed handler 0x144501320), not the GTA V seed."""
@@ -345,7 +366,7 @@ class TestMod(unittest.TestCase):
 
         @m.on_key(52)
         def spawn():
-            veh = yield from Vehicle.spawn("adder", Vector3(), timeout_ms=2000)
+            veh = yield from Vehicle.spawn("enduro", Vector3(), timeout_ms=2000)
             made.append(veh)
 
         scenario.drive(self.sched, self.mock, 160, [scenario.parse("press", "52@0")])
@@ -410,7 +431,7 @@ class TestExampleMods(unittest.TestCase):
 
     def test_vehicle_spawner(self):
         mock, logs, _ = self.run_mod("vehicle_spawner", 3000, press=["INPUT_CONTEXT_SECONDARY@496"], damage=["150@2000"])
-        self.assertEqual(logs, ["[INFO] vehicle_spawner: spawned adder and seated the player",
+        self.assertEqual(logs, ["[INFO] vehicle_spawner: spawned enduro and seated the player",
                                 "[INFO] vehicle_spawner: repaired vehicle (850 -> 1000)"])
         veh = mock.world.entities[mock.player.vehicle]
         self.assertEqual((veh.kind, veh.health), ("vehicle", 1000))

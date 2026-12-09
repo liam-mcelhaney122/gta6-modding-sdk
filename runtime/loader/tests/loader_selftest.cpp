@@ -18,6 +18,7 @@
 
 #include "g6rt_test_api.h"
 #include "drivetrain_logic.hpp"   // the runtime's target rules, compared with the mock car's (g6_vehicle_sim.h)
+#include "inventory_consts.hpp"   // the vtable slots the inventory self-check reads (relocated here as the loader would)
 #include "g6_vehicle_sim.h"
 #include "gta6mod/patterns.hpp"
 #include "gta6mod/script_objects.h"
@@ -1433,8 +1434,8 @@ static void test_ui_content_mock() {
 namespace inp {
 struct Ctx {
     const g6_input_api* in = nullptr;
-    g6_input_action up = 0, clutch = 0;
-    g6_input_action_state up_s{}, clutch_s{};
+    g6_input_action up = 0, clutch = 0, tap = 0;
+    g6_input_action_state up_s{}, clutch_s{}, tap_s{};
     g6_status inject_st = G6_E_INTERNAL;
     bool inject = false;
 };
@@ -1447,6 +1448,8 @@ static int scripts(void* user) {
     c.clutch_s = c.up_s;
     c.in->action_state(c.up, &c.up_s);
     c.in->action_state(c.clutch, &c.clutch_s);
+    c.tap_s = c.up_s;
+    if (c.tap) c.in->action_state(c.tap, &c.tap_s);
     if (c.inject) {
         g6_pad_state p{};
         p.size = sizeof p;
@@ -1555,11 +1558,36 @@ static void test_input() {
     T->input_tick(t += 16, scripts, &c);
     CHECK(u32(page, 0xC4) == 0 && f32(page, 0xCC) == 0.f, "a lapsed injection is cleared");
 
+    // input ABI 1.2 on page extension 2: the host keymap hold (claim_flags bit 2) and taps (keys_pressed at 0x100)
+    CHECK(g6_input_has_host_keymap(in) && in->abi_minor >= 2, "input ABI 1.2: host_keymap_set / _held");
+    CHECK((in->caps() & (G6_INPUT_CAP_HOST_KEYMAP | G6_INPUT_CAP_KEY_TAPS)) == 0, "extension 1: no host keymap, no taps");
+    CHECK(in->host_keymap_set("kb", 1) == G6_OK && in->host_keymap_held("kb") == 1, "host keymap taken");
+    T->input_tick(t += 16, scripts, &c);
+    CHECK((u32(page, 0x50) & 0x4u) == 0, "extension 1: bit 2 not written (flags 0x%x)", u32(page, 0x50));
+    u32(page, 0x44) = 2;
+    CHECK((in->caps() & (G6_INPUT_CAP_HOST_KEYMAP | G6_INPUT_CAP_KEY_TAPS)) == (G6_INPUT_CAP_HOST_KEYMAP | G6_INPUT_CAP_KEY_TAPS),
+          "extension 2: host keymap and taps (caps 0x%x)", in->caps());
+    T->input_tick(t += 16, scripts, &c);
+    CHECK(u32(page, 0x50) == 0x4u && u32(page, 0x48) == 0x800, "host keymap bit beside the claim (flags 0x%x)", u32(page, 0x50));
+    {
+        g6_input_action_desc td{ sizeof td, G6_INPUT_DIGITAL, "t.tap", "KEY_0x47", nullptr };
+        CHECK(in->action_register(&td, &c.tap) == G6_OK, "register t.tap");
+        T->input_tick(t += 16, scripts, &c);
+        u32(page, 0x100 + 4 * ('G' / 32)) |= 1u << ('G' % 32);   // LarpCity saw G go down (and up) between two snapshots
+        T->input_tick(t += 16, scripts, &c);
+        CHECK(c.tap_s.just_pressed && u32(page, 0x100 + 4 * ('G' / 32)) == 0, "a tap reads down once and is taken");
+        T->input_tick(t += 16, scripts, &c);
+        CHECK(!c.tap_s.pressed && c.tap_s.just_released, "a tap lasts one frame");
+        CHECK(in->action_unregister(c.tap) == G6_OK, "unregister t.tap");
+        c.tap = 0;
+    }
+
     // focus loss: released, claims cleared
     T->input_setup(0, reinterpret_cast<uintptr_t>(page));
     T->input_tick(t += 16, scripts, &c);
     CHECK(c.up_s.just_released && !c.up_s.pressed, "focus loss releases");
     CHECK(u32(page, 0x48) == 0 && u32(page, 0x84) == 0, "focus loss clears the claims");
+    CHECK(u32(page, 0x50) == 0, "focus loss drops the host keymap bit");
     const uint32_t hb2 = u32(page, 0x4C);
     T->input_tick(t += 16, scripts, &c);
     CHECK(u32(page, 0x4C) == hb2, "no heartbeat while gated");
@@ -1573,8 +1601,10 @@ static void test_input() {
     u32(page, 0x70) += 2;
     T->input_tick(t += 16, scripts, &c);
     CHECK(c.up_s.just_pressed && u32(page, 0x48) == 0x800, "claim back after focus returns");
+    CHECK(u32(page, 0x50) == 0x4u, "host keymap bit back after focus returns");
     T->input_stop();
-    CHECK(u32(page, 0x48) == 0, "stop clears the claims");
+    CHECK(u32(page, 0x48) == 0 && u32(page, 0x50) == 0, "stop clears the claims and the host keymap bit");
+    CHECK(in->host_keymap_held(nullptr) == 0, "stop gives back every host keymap hold");
     T->input_tick(t += 16, scripts, &c);
     CHECK(!c.up_s.pressed, "stopped: released");
 
@@ -1784,6 +1814,90 @@ static void test_vehicle_dump(uint8_t* img, size_t img_size) {
     CHECK(vs->read(&s) == G6_OK && s.bound == 0 && s.why == G6_VWHY_UNBOUND, "readers unbound after the teardown path");
 }
 
+// With the dump: the runtime's own inventory wiring over the file image (code pins, vtable slots, the three natives
+// in the verified table). The file holds vtable slots at the preferred base; the loader relocates them, so the three
+// the self-check reads are relocated here (and put back after).
+static void test_inventory_dump(uint8_t* img, size_t img_size) {
+    if (!T->inventory_wire) return;
+    const g6_inventory_api* inv = g6_inventory_get(H);
+    CHECK(inv != nullptr, "host table has the inventory table");
+    if (!inv) return;
+    namespace bi = g6rt::build::inv;
+    uint64_t saved[sizeof bi::kVtPins / sizeof bi::kVtPins[0]] = {};
+    for (size_t i = 0; i < sizeof bi::kVtPins / sizeof bi::kVtPins[0]; ++i) {
+        uint8_t* at = img + bi::kVtPins[i].vtable + bi::kVtPins[i].slot * 8;
+        std::memcpy(&saved[i], at, 8);
+        const uint64_t v = saved[i] - 0x140000000ull + reinterpret_cast<uintptr_t>(img);
+        std::memcpy(at, &v, 8);
+    }
+    char rep[400];
+    const int w1 = T->inventory_wire(img, img_size, 1, rep, sizeof rep);
+    std::printf("dump inventory wiring, enable=1: %s\n", rep);
+    g6_inventory_status st{};
+    st.size = sizeof st;
+    CHECK(w1 == 1 && inv->status(&st) == G6_OK && st.available == 1 && st.money_ok && st.garage_ok && st.natives_ok,
+          "inventory available over the file image: '%s'", st.reason);
+    uint32_t id = 0;
+    int64_t v = 0;
+    CHECK(inv->local_player(&id) == G6_E_NOT_ON_SCRIPT_THREAD && inv->money_get(0, G6_SLOT_CASH, &v) == G6_E_NOT_ON_SCRIPT_THREAD,
+          "calls off the script thread are refused before any game code runs");
+    const int w0 = T->inventory_wire(img, img_size, 0, rep, sizeof rep);
+    std::printf("dump inventory wiring, enable=0: %s\n", rep);
+    st.size = sizeof st;
+    CHECK(w0 == 0 && inv->status(&st) == G6_OK && st.available == 0 && std::strstr(st.reason, "enable=0"), "enable=0: '%s'", st.reason);
+    for (size_t i = 0; i < sizeof bi::kVtPins / sizeof bi::kVtPins[0]; ++i)
+        std::memcpy(img + bi::kVtPins[i].vtable + bi::kVtPins[i].slot * 8, &saved[i], 8);
+    const int wr = T->inventory_wire(img, img_size, 1, rep, sizeof rep);
+    CHECK(wr == 0 && std::strstr(rep, "vtable"), "unrelocated vtable slots keep the table off: '%s'", rep);
+}
+
+// UI apps (API 0.10, sdk/docs/ui_apps.md): the host table before any binding, and the gates of launch/close.
+static void test_ui_apps_host() {
+    const g6_ui_apps_api* ua = g6_ui_apps_get(H);
+    CHECK(ua != nullptr && ua->abi_major == G6_UI_APPS_ABI_MAJOR && ua->size == sizeof(g6_ui_apps_api), "g6_ui_apps_get on the runtime");
+    if (!ua) return;
+    g6_host_api old = *H;
+    old.size = static_cast<uint32_t>(offsetof(g6_host_api, ui_apps));   // an API 0.9 runtime
+    CHECK(g6_ui_apps_get(&old) == nullptr && g6_draw_get(&old) != nullptr, "a 0.10 plugin on an older runtime: NULL table");
+    g6_ui_app_info i{};
+    i.size = sizeof i;
+    CHECK(ua->read(G6_APP_CELLPHONE, &i) == G6_OK && i.bound == 0 && i.why == G6_UIWHY_UNBOUND && i.app == G6_APP_CELLPHONE &&
+          i.active == 0 && i.state == 0, "unbound read: bound %u why %d", i.bound, i.why);
+    i.size = 4;
+    CHECK(ua->read(G6_APP_CELLPHONE, &i) == G6_E_INVALID_ARG && ua->read(G6_APP_CELLPHONE, nullptr) == G6_E_INVALID_ARG,
+          "read size check");
+    uint32_t ids[4] = {};
+    CHECK(ua->caps() == 0 && ua->is_active(G6_APP_CELLPHONE) == 0 && ua->state(G6_APP_CELLPHONE) == 0 && ua->list(ids, 4) == 0 &&
+          ua->list(nullptr, 0) == 0, "unbound answers");
+    int32_t r = -1;
+    CHECK(ua->launch(G6_APP_CELLPHONE, 0, &r) == G6_E_NOT_ON_SCRIPT_THREAD && r == 0 &&
+          ua->close(G6_APP_CELLPHONE, 0) == G6_E_NOT_ON_SCRIPT_THREAD, "launch/close outside a plugin tick refused");
+}
+
+// With the dump: the runtime's binding over the file image. Its .bss holds a null registry pointer, so a bound read
+// answers "no registry".
+static void test_ui_apps_dump(uint8_t* img, size_t img_size) {
+    const g6_ui_apps_api* ua = g6_ui_apps_get(H);
+    if (!ua) return;
+    char rep[400];
+    const int w = T->ui_apps_wire(img, img_size, rep, sizeof rep);
+    std::printf("dump ui apps: %s\n", rep);
+    CHECK(w == 3, "ui apps bound to the file image (reads and calls): %s", rep);
+    g6_ui_app_info i{};
+    i.size = sizeof i;
+    CHECK(ua->read(G6_APP_CELLPHONE, &i) == G6_OK && i.bound == 1 && i.why == G6_UIWHY_NO_REGISTRY && i.registered == 0,
+          "bound read on the file image: why %d (want no_registry)", i.why);
+    CHECK((ua->caps() & G6_UIAPPS_CAP_READ) && !(ua->caps() & G6_UIAPPS_CAP_LAUNCH), "caps: reads only (no mode=full here)");
+    T->ui_apps_unwire();
+    i.size = sizeof i;
+    CHECK(ua->read(G6_APP_CELLPHONE, &i) == G6_OK && i.bound == 0 && i.why == G6_UIWHY_UNBOUND, "unbound after the teardown path");
+    // one changed byte of a pinned function refuses the layer
+    img[0x6e5d0 + 0x10] ^= 0xFF;
+    CHECK(T->ui_apps_wire(img, img_size, rep, sizeof rep) == 0 && std::strstr(rep, "IsActive"), "a changed pin refuses: %s", rep);
+    img[0x6e5d0 + 0x10] ^= 0xFF;
+    T->ui_apps_unwire();
+}
+
 static void test_dump() {
     char dir[1024];
     if (!GetEnvironmentVariableA("G6_DUMP", dir, sizeof dir)) { std::printf("dump: skipped (G6_DUMP not set)\n"); return; }
@@ -1879,6 +1993,8 @@ static void test_dump() {
     }
     CHECK(vok == 1, "vfs ABI checks on the file image");
     test_vehicle_dump(img, img_size);
+    test_inventory_dump(img, img_size);
+    test_ui_apps_dump(img, img_size);
 
     // G-091: the same image after the VIctory-family host's TLS rewrite. Every anchor must still resolve
     // exactly (0 missing), as it must live under DexNom. Done in place: nothing below reads the original.
@@ -1936,6 +2052,7 @@ int main(int argc, char** argv) {
     test_input();
     test_vehicle();
     test_draw();
+    test_ui_apps_host();
     test_dump();
     std::printf("\n%d passed, %d failed\n", g_pass, g_fail);
     return g_fail ? 1 : 0;

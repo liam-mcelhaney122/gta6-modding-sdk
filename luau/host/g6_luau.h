@@ -9,6 +9,8 @@
  *   "@gta6/native"   resolve(hexHash, sig, name, status) -> handle
  *                    call(handle, ...) -> results (per signature string)
  *                    joaat(string) -> number
+ *                    modelKey(name | "0x" + 16 hex | integer <= 2^53) -> "0x" + 16 lower-case hex (64-bit
+ *                    GTA VI model key, G-131; signature code 'm' takes and returns the same strings)
  *   "@gta6/natives"  generated typed wrappers (sdk/luau/lib/natives.luau)
  *   "@gta6/script"   register(name, fn), wait(ms), log(level, msg [, source]), now() -> ms
  *                    (source replaces the running script's name as the log source)

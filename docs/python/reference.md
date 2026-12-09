@@ -45,7 +45,7 @@ For lower-level scheduling, `gta6mod.script.register(name)` decorates a function
 
 `Ped` adds `set_can_ragdoll(on)`, `in_vehicle()`, `vehicle()` and `put_into(vehicle, seat=SEAT_DRIVER)`. The default driver seat `-1` is confirmed from the handler and story-script call sites, not yet in game. `Vehicle.repair()` repairs a vehicle. `Vehicle.spawn(model, position, heading=0.0, timeout_ms=2000)` is a generator: use `vehicle = yield from Vehicle.spawn(...)`; it returns a `Vehicle` or `None`. Its create-vehicle native is unverified.
 
-`Vector3` holds `x`, `y`, and `z`. `models.hash_of(model)` hashes a name or converts an integer to a 32-bit hash; `models.is_valid(model)` checks it. `yield from models.request(model, timeout_ms=2000)` returns a boolean and releases the request on timeout or cancellation. On success call `models.release(model)` when finished. The spawn helper handles release after creation.
+`Vector3` holds `x`, `y`, and `z`. `models.hash_of(model)` (also `models.key`) turns a name into its 64-bit GTA VI model key (`gta6mod.model_key`, MurmurHash3 h1 of the lower-cased name, G-131) or takes an integer key unchanged; `models.is_valid(model)` checks it. `yield from models.request(model, timeout_ms=2000)` returns a boolean and releases the request on timeout or cancellation. On success call `models.release(model)` when finished. The spawn helper handles release after creation.
 
 ## World, clock and controls
 

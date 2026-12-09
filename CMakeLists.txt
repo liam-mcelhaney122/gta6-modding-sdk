@@ -59,6 +59,18 @@ target_link_libraries(g6_vehicle_check PRIVATE gta6mod_mock)
 g6_strict(g6_vehicle_check)
 add_test(NAME vehicle_check COMMAND g6_vehicle_check)
 
+add_executable(g6_inventory_check tests/c/inventory_check.c)
+set_target_properties(g6_inventory_check PROPERTIES OUTPUT_NAME inventory_check)
+target_link_libraries(g6_inventory_check PRIVATE gta6mod_mock)
+g6_strict(g6_inventory_check)
+add_test(NAME inventory_check COMMAND g6_inventory_check)
+# the game's UI apps of the C ABI (API 0.10) against the mock registry, gates and compatibility (sdk/docs/ui_apps.md)
+add_executable(g6_ui_apps_check tests/c/ui_apps_check.c)
+set_target_properties(g6_ui_apps_check PROPERTIES OUTPUT_NAME ui_apps_check)
+target_link_libraries(g6_ui_apps_check PRIVATE gta6mod_mock)
+g6_strict(g6_ui_apps_check)
+add_test(NAME ui_apps_check COMMAND g6_ui_apps_check)
+
 # the draw layer (API 0.7): the shared engine and GDI text, built as C and as C++ (sdk/docs/draw.md)
 if(WIN32)
   add_executable(g6_draw_engine_test tests/c/draw_engine_test.c)
@@ -179,25 +191,51 @@ if(G6_WITH_LUAU)
                    3000 --press INPUT_VEH_DUCK@496 --waypoint 250,-400,0@1008 --press INPUT_VEH_DUCK@1504 --expect-clean --expect-log "no waypoint set" --expect-log "teleported to 250.0 -400.0 13.0")
   add_test(NAME luau_example_vehicle_spawner
            COMMAND g6_luau_runner "${_g6_luau_lib}" "${CMAKE_CURRENT_SOURCE_DIR}/luau/examples/vehicle_spawner/init.luau"
-                   3000 --press INPUT_CONTEXT_SECONDARY@496 --damage 150@2000 --expect-clean --expect-log "spawned adder and seated the player" --expect-log "repaired vehicle (850 -> 1000)")
+                   3000 --press INPUT_CONTEXT_SECONDARY@496 --damage 150@2000 --expect-clean --expect-log "spawned enduro and seated the player" --expect-log "repaired vehicle (850 -> 1000)")
   add_test(NAME luau_example_manual_shift_input
            COMMAND g6_luau_runner "${_g6_luau_lib}" "${CMAKE_CURRENT_SOURCE_DIR}/luau/examples/manual_shift_input/init.luau"
                    3500 --press PAD_RB@496 --press KEY_2@1008 --press PAD_LB@1504 --press KEY_1@2000 --press PAD_A@2496+300 --focus 0@3008 --press PAD_RB@3104 --focus 1@3200 --expect-clean --expect-log "input: claiming unavailable (no LarpCity input page)" --expect-log "gear up: N -> 1" --expect-log "gear up: 1 -> 2" --expect-log "gear down: 2 -> 1" --expect-log "gear down: 1 -> N" --expect-log "clutch in (1.00)" --expect-log "clutch out after 304 ms" --expect-log-count "gear up:" 2)
   add_test(NAME luau_example_drivetrain_probe
            COMMAND g6_luau_runner "${_g6_luau_lib}" "${CMAKE_CURRENT_SOURCE_DIR}/luau/examples/drivetrain_probe/init.luau"
                    7000 --vehicle passenger@496 --vehicle driver@1008 --pedal 0.5@1008 --vehicle exit@6496 --expect-clean --expect-log "waiting: on foot" --expect-log "waiting: passenger" --expect-log "driving: gear 1, 802 rpm (idle 802, limit 6494), 6 forward gears" --expect-log "control shake 0 120 ms frequency 128" --expect-log "holding gear 2 for 3000 ms" --expect-log "gear 2 released: in gear 2," --expect-log "clutch open" --expect-log "revved to " --expect-log "probe done" --expect-log-count "waiting: on foot" 2)
+  add_test(NAME luau_example_balances
+           COMMAND g6_luau_runner "${_g6_luau_lib}" "${CMAKE_CURRENT_SOURCE_DIR}/luau/examples/balances/init.luau"
+                   1000 --vehicle driver@0 --expect-clean --expect-log "inventory 0xC0000001: cash 1500, stash 250, 545AA73A 10000, 3CC9BCDC 0, 060676CB 0, total 11750" --expect-log "owned cars: 2" --expect-log "  vehicle id 101, item 0x4D4F434C, not in an estate" --expect-log "  vehicle id 102, item 0x4D4F434D, estate 0x1001, car slot 0x2001" --expect-log "this car: not an owned car; can store: yes")
   add_test(NAME luau_vehicle
            COMMAND g6_luau_runner "${_g6_luau_lib}" "${CMAKE_CURRENT_SOURCE_DIR}/luau/tests/scenarios/vehicle.luau"
                    4000 --vehicle driver@96 --pedal 1@96 --pause 1@2000 --pause 0@2496 --vehicle passenger@2800 --vehicle driver@3008 --vehicle exit@3504 --expect-clean --expect-log "PASS vehicle")
+  add_test(NAME luau_example_phone_log
+           COMMAND g6_luau_runner "${_g6_luau_lib}" "${CMAKE_CURRENT_SOURCE_DIR}/luau/examples/phone_log/init.luau"
+                   2500 --phone open@496 --phone contacts_main@1008 --phone phone_app_camera@1504 --phone close@2000 --expect-clean --expect-log "ui apps: read yes, launch yes, close yes; phone registered (why ok)" --expect-log "phone opened on cellphone" --expect-log "phone screen cellphone -> contacts_main" --expect-log "phone screen contacts_main -> phone_app_camera" --expect-log "phone closed (last screen phone_app_camera)")
+  add_test(NAME luau_phone
+           COMMAND g6_luau_runner "${_g6_luau_lib}" "${CMAKE_CURRENT_SOURCE_DIR}/luau/tests/scenarios/phone.luau"
+                   1200 --phone open@96 --phone contacts_main@208 --phone 0x4AA67983@304 --phone close@400 --expect-clean --expect-log "PASS phone")
   add_test(NAME luau_input_page
            COMMAND g6_luau_runner "${_g6_luau_lib}" "${CMAKE_CURRENT_SOURCE_DIR}/luau/tests/scenarios/input_page.luau"
                    2000 --larp-page 1@0 --press PAD_RB@496+200 --axis PAD_LT=0:1@1008+160 --press PAD_X@1504 --expect-clean --expect-log "PASS input_page")
+  add_test(NAME luau_input_keymap
+           COMMAND g6_luau_runner "${_g6_luau_lib}" "${CMAKE_CURRENT_SOURCE_DIR}/luau/tests/scenarios/input_keymap.luau"
+                   1000 --larp-page 2@0 --press KEY_G@496 --expect-clean --expect-log "PASS input_keymap")
   add_test(NAME luau_example_time_control
            COMMAND g6_luau_runner "${_g6_luau_lib}" "${CMAKE_CURRENT_SOURCE_DIR}/luau/examples/time_control/init.luau"
                    3000 --press INPUT_MULTIPLAYER_INFO@496 --press INPUT_MULTIPLAYER_INFO@1008 --press INPUT_SPECIAL_ABILITY@1504 --press INPUT_MULTIPLAYER_INFO@1600+1200 --expect-clean --expect-log "time scale 0.50" --expect-log "time scale 0.20" --expect-log "clock 13:00" --expect-log "time scale reset to 1.00")
   add_test(NAME luau_example_objective_overlay
            COMMAND g6_luau_runner "${_g6_luau_lib}" "${CMAKE_CURRENT_SOURCE_DIR}/luau/examples/objective_overlay/init.luau"
                    2000 --press INPUT_CONTEXT@496 --expect-clean --expect-log "objective set" --expect-log "objective displayed" --expect-log "objective gone" --expect-log "objective shown: Reach the marker (1000 ms)" --expect-log "draw rect 0.500 0.080 0.320 0.050 heading 0.0 rgba 0 0 0 160 p0 -1" --expect-log "objective cleared")
+  # race building blocks (sdk/docs/race.md): the example as on the mocks, then as in game (only the mod's opt-in to
+  # observed natives), the stop event in the middle of a race, and the opt-in rules
+  add_test(NAME luau_example_street_race
+           COMMAND g6_luau_runner "${_g6_luau_lib}" "${CMAKE_CURRENT_SOURCE_DIR}/luau/examples/street_race/init.luau"
+                   40000 --press INPUT_CONTEXT@496 --expect-clean --expect-log "route 31 points, 300 m" --expect-log "ai3 lap 1 in 12960 ms" --expect-log "ai3 finished 1 at 24960 ms" --expect-log "ai1 finished 3 at 30416 ms" --expect-log "you did not finish" --expect-log "standings: ai3, ai2, ai1, you" --expect-log-count "checkpoint " 18 --expect-log "blip 1 removed")
+  add_test(NAME luau_example_street_race_strict
+           COMMAND g6_luau_runner "${_g6_luau_lib}" "${CMAKE_CURRENT_SOURCE_DIR}/luau/examples/street_race/init.luau"
+                   40000 --strict-status --press INPUT_CONTEXT@496 --expect-clean --expect-log "route 31 points, 300 m" --expect-log "ai3 lap 1 in 12960 ms" --expect-log "ai3 finished 1 at 24960 ms" --expect-log "ai1 finished 3 at 30416 ms" --expect-log "you did not finish" --expect-log "standings: ai3, ai2, ai1, you" --expect-log-count "checkpoint " 18 --expect-log "blip 1 removed")
+  add_test(NAME luau_stop_event_street_race
+           COMMAND g6_luau_runner "${_g6_luau_lib}" "${CMAKE_CURRENT_SOURCE_DIR}/luau/examples/street_race/init.luau"
+                   12000 --press INPUT_CONTEXT@496 --strict-status --unload-at 8000 --expect-clean --expect-live 0 --expect-log "drive tasks cleared 0x2113" --expect-log "blip 1 removed")
+  add_test(NAME luau_scenario_race_optin
+           COMMAND g6_luau_runner "${_g6_luau_lib}" "${CMAKE_CURRENT_SOURCE_DIR}/luau/tests/scenarios/race_optin.luau"
+                   500 --strict-status --expect-clean --expect-log "PASS race_optin")
   add_test(NAME luau_example_trainer_menu
            COMMAND g6_luau_runner "${_g6_luau_lib}" "${CMAKE_CURRENT_SOURCE_DIR}/luau/examples/trainer_menu/init.luau"
                    3000 --damage 30@240 --ui-click "God mode@496" --damage 50@1008 --ui-click "Never wanted@1504" --wanted 3@2000 --ui-click Heal@2496 --expect-clean --expect-log "god mode ON" --expect-log "never wanted ON (max wanted level was 5)" --expect-log "cleared wanted level 3" --expect-log "healed" --expect-ui "text Player: -1000.0 -2000.0 15.0" --expect-ui "checkbox God mode = 1"
@@ -335,6 +373,8 @@ if(G6_WITH_RUNTIME_LOADER)
     runtime/loader/src/vfs.cpp runtime/loader/src/guard.cpp runtime/loader/src/binder.cpp runtime/loader/src/ui_content.cpp
     runtime/loader/src/input.cpp
     runtime/loader/src/vehicle_state.cpp
+    runtime/loader/src/inventory.cpp
+    runtime/loader/src/ui_apps.cpp
     runtime/loader/src/drivetrain.cpp
     runtime/loader/src/draw.cpp
     runtime/src/ui_retained.cpp runtime/src/settings_core.cpp)
@@ -378,6 +418,28 @@ if(G6_WITH_RUNTIME_LOADER)
     target_compile_options(g6_vehicle_state_test PRIVATE /EHsc)
   endif()
   add_test(NAME vehicle_state_test COMMAND g6_vehicle_state_test)
+
+  # Read-only inventory / money / owned cars (API 0.9): pure parts, the self-check on a fake image, the table on fake
+  # game functions; with G6_DUMP set, the pins against game_scarlett_master.exe.
+  add_executable(g6_inventory_test runtime/loader/tests/inventory_test.cpp runtime/loader/src/inventory.cpp)
+  set_target_properties(g6_inventory_test PROPERTIES CXX_STANDARD 20 CXX_STANDARD_REQUIRED ON OUTPUT_NAME inventory_test)
+  target_include_directories(g6_inventory_test PRIVATE include runtime/loader/src)
+  target_compile_definitions(g6_inventory_test PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX)
+  g6_strict(g6_inventory_test)
+  if(MSVC)
+    target_compile_options(g6_inventory_test PRIVATE /EHsc)
+  endif()
+  add_test(NAME inventory_test COMMAND g6_inventory_test)
+  # UI apps (ui_apps.cpp): a fake image holding the pinned code; the calls run it with execute rights.
+  add_executable(g6_ui_apps_test runtime/loader/tests/ui_apps_test.cpp runtime/loader/src/ui_apps.cpp)
+  set_target_properties(g6_ui_apps_test PROPERTIES CXX_STANDARD 20 CXX_STANDARD_REQUIRED ON OUTPUT_NAME ui_apps_test)
+  target_include_directories(g6_ui_apps_test PRIVATE runtime/loader/src)
+  target_compile_definitions(g6_ui_apps_test PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX)
+  g6_strict(g6_ui_apps_test)
+  if(MSVC)
+    target_compile_options(g6_ui_apps_test PRIVATE /EHsc)
+  endif()
+  add_test(NAME ui_apps_test COMMAND g6_ui_apps_test)
 
   # Mod settings core (runtime/src/settings_core.cpp) on its own: JSON, settings.json checks, values, files, events.
   add_executable(g6_settings_test runtime/loader/tests/settings_test.cpp runtime/src/settings_core.cpp)

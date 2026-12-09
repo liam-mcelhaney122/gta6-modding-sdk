@@ -20,9 +20,10 @@
                              [--ui-click LABEL@MS] [--ui-set LABEL=VALUE@MS] [--ui-menu 0|1@MS] [--print-ui]
                              [--print-draw]   (the last frame the game was asked to draw, gta6mod.draw)
                              [--press PAD_RB@MS] [--axis PAD_LT=0:1@MS+RAMP] [--focus 0|1@MS] [--input-menu 0|1@MS]
-                             [--larp-page 0|1@MS] [--input-ini FILE]   (host input, docs/input.md)
+                             [--larp-page 0|1|2@MS] [--input-ini FILE]   (host input, docs/input.md)
                              [--vehicle driver|passenger|pilot|exit@MS] [--pause 0|1@MS] [--pedal V@MS]
                              (the mock car, docs/vehicle.md)
+                             [--phone open|close|SCREEN@MS]   (the mock phone app, docs/ui_apps.md)
 """
 from __future__ import annotations
 
@@ -242,7 +243,7 @@ def cmd_run(a) -> int:
     backend = rt.backend
     needs = {"press": "press_control", "damage": "damage_player", "wanted": "set_wanted", "waypoint": "set_waypoint",
              "axis": "set_axis", "focus": "input_event", "input_menu": "input_event", "larp_page": "input_event",
-             "vehicle": "vehicle_event", "pause": "pause_event", "pedal": "set_pedal"}
+             "vehicle": "vehicle_event", "pause": "pause_event", "pedal": "set_pedal", "phone": "phone_event"}
 
     def supported(e) -> bool:
         if e.kind.startswith("ui_"):
@@ -312,11 +313,12 @@ def main(argv=None) -> int:
     p.add_argument("--axis", action="append", help="PAD_LT=FROM:TO@MS[+RAMP]: ramp a trigger or stick half-axis (mock)")
     p.add_argument("--focus", action="append", help="0|1@MS: the game window loses / regains the foreground (mock)")
     p.add_argument("--input-menu", dest="input_menu", action="append", help="0|1@MS: the overlay menu has the input (mock)")
-    p.add_argument("--larp-page", dest="larp_page", action="append", help="0|1@MS: simulated LarpCity input page (mock)")
+    p.add_argument("--larp-page", dest="larp_page", action="append", help="0|1|2@MS: simulated LarpCity input page (mock; 2 = extension 2)")
     p.add_argument("--input-ini", dest="input_ini", help="gta6mod_input.ini for the mock input layer (read, saved on request)")
     p.add_argument("--vehicle", action="append", help="driver|passenger|pilot|exit@MS: the player's seat in the mock car (mock)")
     p.add_argument("--pause", action="append", help="0|1@MS: the game's pause (mock)")
     p.add_argument("--pedal", action="append", help="V@MS: the player's drive input -1..1 (mock)")
+    p.add_argument("--phone", action="append", help="open|close|SCREEN@MS: the mock phone app (SCREEN: a name or 0x hash)")
     p.set_defaults(fn=cmd_run)
     a = ap.parse_args(argv)
     return a.fn(a)

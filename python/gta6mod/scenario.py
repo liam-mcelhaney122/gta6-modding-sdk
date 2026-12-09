@@ -19,7 +19,8 @@ Host input (gta6mod.input, sdk/docs/input.md "Offline"; the rules of runtime/src
     axis     PAD_LT=FROM:TO@MS[+RAMP]   ramp a trigger or half stick axis over RAMP ms (=V@MS: set it now)
     focus    0|1@MS       the game window loses / regains the foreground (input gated while lost)
     input_menu 0|1@MS     the overlay menu takes / gives back the input (gated while it has it)
-    larp_page 0|1@MS      the simulated LarpCity input page (claims and injection) goes away / appears
+    larp_page 0|1|2@MS    the simulated LarpCity input page (claims and injection) goes away / appears; 2 = with
+                          extension 2 (host keymap, key taps)
 
 Vehicle (gta6mod.vehicle, sdk/docs/vehicle.md "Mock car"):
 
@@ -27,6 +28,11 @@ Vehicle (gta6mod.vehicle, sdk/docs/vehicle.md "Mock car"):
                           or gets out
     pause    0|1@MS       the game's pause (out of play, the car's physics stopped, target lapses go on)
     pedal    V@MS         the player's drive input -1..1 from MS on
+
+Phone (gta6mod.ui_apps / gta6mod.phone, sdk/docs/ui_apps.md "Offline"; the mock registry's app "cellphone"):
+
+    phone    open|close|SCREEN@MS   open the phone (state = its own id), close it, or show SCREEN (a state name,
+                          hashed with joaat, or a 0x hex hash; opens the phone if it is closed)
 
 ``drive`` draws one UI frame after every tick when the backend has a UI that draws on request (the mock UIs).
 
@@ -40,7 +46,7 @@ from .joaat import joaat
 from .types import Vector3
 
 KINDS = ("press", "damage", "wanted", "waypoint", "ui_click", "ui_set", "ui_menu", "axis", "focus", "input_menu",
-         "larp_page", "vehicle", "pause", "pedal")
+         "larp_page", "vehicle", "pause", "pedal", "phone")
 INPUT_KINDS = ("axis", "focus", "input_menu", "larp_page")
 
 
@@ -77,12 +83,21 @@ def parse(kind: str, spec: str) -> Event:
         if not sep or value not in ("driver", "passenger", "pilot", "exit"):
             raise ValueError(f"vehicle needs driver|passenger|pilot|exit@MS: {spec!r}")
         return Event(int(at), kind, value)
+    if kind == "phone":
+        value, sep, at = spec.rpartition("@")
+        if not sep or not value:
+            raise ValueError(f"phone needs open|close|SCREEN@MS: {spec!r}")
+        if value in ("open", "close"):
+            return Event(int(at), kind, value)
+        return Event(int(at), kind, int(value, 16) if value.lower().startswith("0x") else joaat(value))
     if kind == "pedal":
         value, sep, at = spec.partition("@")
         v = float(value) if sep else float("nan")
         if not sep or not (-1.0 <= v <= 1.0):
             raise ValueError(f"pedal needs V@MS with -1 <= V <= 1: {spec!r}")
         return Event(int(at), kind, v)
+    if kind == "larp_page" and spec.partition("@")[0] == "2":
+        return Event(int(spec.partition("@")[2]), kind, 2)
     if kind in ("focus", "input_menu", "larp_page", "pause"):
         value, sep, at = spec.partition("@")
         if not sep or value not in ("0", "1"):
@@ -135,13 +150,17 @@ def apply(backend, ev: Event) -> None:
         token, start, end = ev.value
         backend.set_axis(token, start, end, ev.hold)
     elif ev.kind in ("focus", "input_menu", "larp_page"):
-        backend.input_event(ev.kind, ev.value)
+        backend.input_event(ev.kind, bool(ev.value))
+        if ev.kind == "larp_page" and ev.value == 2:
+            backend.page_version(2)
     elif ev.kind == "vehicle":
         backend.vehicle_event(ev.value)
     elif ev.kind == "pause":
         backend.pause_event(ev.value)
     elif ev.kind == "pedal":
         backend.set_pedal(ev.value)
+    elif ev.kind == "phone":
+        backend.phone_event(ev.value)
     elif ev.kind == "damage":
         backend.damage_player(ev.value)
     elif ev.kind == "wanted":
