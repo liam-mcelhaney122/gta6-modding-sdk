@@ -1853,6 +1853,20 @@
    "unsigned": false
   },
   {
+   "name": "fs.rawstreamer.instance",
+   "kind": "data",
+   "signature": "48 8B 1D ? ? ? ? 48 8B 03 48 89 D9 48",
+   "expected_rva": 129793984,
+   "offset": 0,
+   "rip": {
+    "disp_at": 3,
+    "insn_len": 7
+   },
+   "confidence": "high",
+   "provenance": "Created by 0x145bd6a30 (new 0x27c0, ctor 0x141dd1ad0, vtable 0x14631cdd0). streaming.register_file_by_path uses it when GetDevice(path) is not a collection: vt+0x2a8 = 0x1413def20 -> 0x1413def30 registers the path (CityHash64 dedupe map at +0x27b8), reads the RSC8 header through the file's device (vt+0x1a8 = resource.rsc8.read_header), keeps 0x30-byte entries in pages at +0x25a8; type from the extension (vt+0x2c0 -> archive-decoder function), name64 from the stem (vt+0x2b8 -> 0x144f66800). findings/phase3/27_custom_assets.md \u00a73",
+   "unsigned": false
+  },
+  {
    "name": "fs.rds5.enqueue_chunks",
    "kind": "function",
    "signature": "41 57 41 56 41 55 41 54 56 57 55 53 48 81 EC 98 00 00 00 4C 8B B4 24 00 01 00 00 48",
@@ -3763,6 +3777,15 @@
    "unsigned": false
   },
   {
+   "name": "script.store.load",
+   "kind": "function",
+   "signature": "",
+   "expected_rva": 43600544,
+   "confidence": "high",
+   "provenance": "Slot 3 of the ScriptStore vtable 0x146309050 only (no other .rdata qword holds 0x142994aa0). Receives the LoadInfo every store Load gets ({map +0, u32 index +8, name +0x10}, built by 0x145441bc0 and called from 0x142593e8e); root = [map+8] (virtual chunk 0 dest). Builds the datResource (resource.ctor 0x1450f7620), and when the root is set runs the scrProgram placement constructor (script.program.place 0x143e091c0, which relocates the header/record/array pointers and ends in script.program.post_load), writes the chunks back (0x1450f75c0), clears [map] and restores the resource TLS slot (0x1450f7570). On entry the program bytes in the map's chunk buffers are still unplaced. findings/phase4/13_script_store.md \u00a72",
+   "unsigned": true
+  },
+  {
    "name": "script.store.program_by_hash",
    "kind": "function",
    "signature": "89 CA 48 8B 0D ? ? ? ? 4C 8D 05 ? ? ? ? 48",
@@ -4716,6 +4739,42 @@
    "rip": null,
    "confidence": "medium",
    "provenance": "research/03",
+   "unsigned": false
+  },
+  {
+   "name": "streaming.txd.find_slot",
+   "kind": "function",
+   "signature": "4D 8B 48 08 44 8B 99 98 00 00 00 4C 8B 81 90 00 00 00 49 89 D2 31 D2 4C 89 C8 49 F7 F3 B8 FF FF 3F 00 45 8B 04 90 41 83 F8 FF 74 3E",
+   "expected_rva": 35810336,
+   "offset": 0,
+   "rip": null,
+   "confidence": "high",
+   "provenance": "key = u64 [name+8]; head = u32 heads[key % u32 [store+0x98]] with heads [store+0x90]; nodes [store+0x80], 16 bytes {u64 key, u32 slot, u32 next}, -1 ends a chain; result slot & 0x3fffff | ([store+0xc] & 0x3f) << 22, else 0x3fffff. No lock. Shared by the vtables at 0x1461ce820, 0x1461ce930, 0x1461ceb40, 0x1461cf5a0, 0x1461cf7c0, 0x1461d0050, 0x14633c5e0, 0x14633c6f0, 0x14633da60 (slot 2)",
+   "unsigned": false
+  },
+  {
+   "name": "streaming.txd.load",
+   "kind": "function",
+   "signature": "41 56 56 57 53 48 83 EC 48 49 8B 10",
+   "expected_rva": 37508416,
+   "offset": 0,
+   "rip": null,
+   "confidence": "high",
+   "provenance": "Slot 3 of the TxdStore vtable 0x1461cf7c0 only (no other vtable holds 0x1423c5540). Receives the same LoadInfo as MetaDataStore::Load ({map +0, u32 index +8, name +0x10}); map+8 is the root (virtual chunk 0 dest). Builds the datResource (0x1450f7620) from the map, then places the pgDictionary<grcTexture> root and every texture through the pointer fix-ups, so on entry the resource bytes in the map's chunk buffers are still unplaced (pointers in 0x50000000/0x60000000 space). findings/phase3/27_custom_assets.md \u00a72",
+   "unsigned": false
+  },
+  {
+   "name": "streaming.txd.vtable",
+   "kind": "vtable",
+   "signature": "48 8D 05 ? ? ? ? C5 F8 57 C0 48 89 05 ? ? ? ? C5 FC 11 05 ? ? ? ? C5 FC 11 05 ? ? ? ? 48 83 C4 28 C5 F8 77 C3 CC CC CC CC CC CC CC CC CC CC CC CC CC 41",
+   "expected_rva": 102561728,
+   "offset": 0,
+   "rip": {
+    "disp_at": 3,
+    "insn_len": 7
+   },
+   "confidence": "high",
+   "provenance": "Written over the TxdStore module object 0x14ab42e88 by 0x145bc3fc0. Slot 2 (+0x10) = FindSlot 0x142226c20 (u64 keys), slot 3 (+0x18) = Load 0x1423c5540, slot 0x19 (+0xc8) = 0x140004870 (mov al,1: RegisterFile passes the name64 key). findings/phase3/19 \u00a71, 27 \u00a72",
    "unsigned": false
   },
   {

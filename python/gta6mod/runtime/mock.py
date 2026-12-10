@@ -17,13 +17,18 @@ from dataclasses import dataclass, field
 from typing import Callable
 
 from ..joaat import joaat
+from ..model_key import model_key
 from ..types import Vector3
 from .backend import G6_E_NOT_ON_SCRIPT_THREAD, G6_E_UNKNOWN_NATIVE, Backend, BuildInfo, NativeError
 from ..draw import PyDraw
 from ..input import PyInput
+from ..inventory import PyInventory
 from ..vehicle import PyVehicle
+from ..ui_apps import PyUiApps
 from .mock_ui import MockUi
-from .marshal import (ScriptObjects, Vec3Packed, float_slot, read_entity_ptr, read_script_string, read_script_text,
+from . import mock_race
+from .marshal import (MASK64, ScriptObjects, Vec3Packed, float_slot, read_entity_ptr, read_script_string,
+                      read_script_text,
                       slot_float, slot_int,
                       slot_str, slots_entity, slots_vec3, vec3_packed_slots, write_entity_ptr)
 
@@ -44,6 +49,9 @@ MOCK_REGISTRY = {
     0xA001: ("ped", 0x2001), 0xA002: ("vehicle", 0x2002), 0xA003: ("prop", 0x2003), 0xA004: ("pickup", 0x2004),
     0xA005: ("weaponpickup", 0x2005), 0xA006: ("train", 0x2006), 0xA007: ("perschar", 0x2007),
     0xA008: ("volume", 8),
+    # race drivers and their cars (sdk/docs/race.md, "Mock world"): three peds and three vehicles
+    0xA101: ("ped", 0x2101), 0xA102: ("ped", 0x2102), 0xA103: ("ped", 0x2103),
+    0xA111: ("vehicle", 0x2111), 0xA112: ("vehicle", 0x2112), 0xA113: ("vehicle", 0x2113),
 }
 MOCK_REGISTRY_KIND = {"ped": "ped", "perschar": "ped", "vehicle": "vehicle", "train": "vehicle",
                       "prop": "object", "pickup": "object", "weaponpickup": "object"}
@@ -83,7 +91,7 @@ class MockEntity:
 class MockWorld:
     entities: dict[int, MockEntity] = field(default_factory=dict)
     next_handle: int = 0x100
-    loaded_models: dict[int, int] = field(default_factory=dict)  # model -> ms when loaded
+    loaded_models: dict[int, int] = field(default_factory=dict)  # model key (the full slot) -> ms when loaded
     controls_just_pressed: set[tuple[int, int]] = field(default_factory=set)
     controls_held: dict[tuple[int, int], int] = field(default_factory=dict)  # (pad, action) -> release time
     controls_just_released: set[tuple[int, int]] = field(default_factory=set)
@@ -105,6 +113,16 @@ class MockWorld:
     decors: dict[tuple[int, int], int] = field(default_factory=dict)  # DECOR_SET_STRING: (entity, name) -> value
     relationship_groups: set[int] = field(default_factory=set)
     draw_last: dict[str, str] = field(default_factory=dict)  # "rect" / "sprite" -> the last item logged
+    # busy spinner (G-087): slot 8 of the loading-indicator manager; the text the game copied (at most 127 bytes)
+    busy_spinner_on: bool = False
+    busy_spinner_text: str = ""
+    # DATABINDING under ScriptDatastoreRoot (G-121): id -> [parent id, key, kind, value]; kind "container" / "int" /
+    # "float" / "bool". datastore_open False: every add returns 0, as the game's adds do while [0x149e24980] is null.
+    # A second add of an existing (parent, key) returns the existing id: a MOCK ASSUMPTION (the game's behaviour is
+    # not read); gta6mod.datastore never makes one.
+    datastore_open: bool = True
+    datastore: dict[int, list] = field(default_factory=dict)
+    datastore_next_id: int = 1
 
     def objective_displayed(self, now_ms: int) -> bool:
         return bool(self.objective_text) and self.objective_flag and (
@@ -112,12 +130,12 @@ class MockWorld:
 
     def registered_entity(self, reg_id: int) -> int:
         """The entity of a MOCK_REGISTRY id, created (not script-owned) on first use: at the origin, heading 0,
-        model joaat(type tag), health as for spawn()."""
+        model model_key(type tag), health as for spawn()."""
         tag, handle = MOCK_REGISTRY[reg_id]
         if handle not in self.entities:
             kind = MOCK_REGISTRY_KIND[tag]
             hp = 1000 if kind == "vehicle" else 200
-            self.entities[handle] = MockEntity(handle, kind, joaat(tag), Vector3(), 0.0, hp, hp)
+            self.entities[handle] = MockEntity(handle, kind, model_key(tag), Vector3(), 0.0, hp, hp)
         return handle
 
     def spawn(self, kind: str, model: int, pos: Vector3, heading: float = 0.0) -> int:
@@ -144,7 +162,7 @@ class MockBackend(Backend):
         self.quiet = quiet
         self.logs: list[tuple[str, str, str]] = []  # (level, plugin, message)
         self.calls: list[tuple[int, list[int]]] = []
-        self.player_ped = self.world.spawn("ped", joaat("player_zero"), Vector3(-1000.0, -2000.0, 15.0))
+        self.player_ped = self.world.spawn("ped", model_key("player_zero"), Vector3(-1000.0, -2000.0, 15.0))
         self.handlers: dict[int, Handler] = {}
         self.ui = MockUi(self)  # records gta6mod.ui calls; frames run with ui.frame() (scenario.drive does it)
         self.input = PyInput(self)  # gta6mod.input over scripted host state (sdk/docs/input.md, "Offline")
@@ -154,7 +172,13 @@ class MockBackend(Backend):
         self.scenario_car = 0
         self.scenario_heli = 0
         self.draw = PyDraw(lambda: self.ui.in_frame)  # gta6mod.draw: the C mock's engine in Python (draw_engine.py)
+        self.race = mock_race.MockRace()  # waypoint recordings, drive tasks, blips (mock_race.py)
+        # gta6mod.inventory: the C mock's fake inventory in Python (balances, two owned cars; sdk/docs/inventory.md)
+        self.inventory = PyInventory(lambda: self.player_ped, lambda: self.ui.in_frame)
+        # gta6mod.ui_apps over a fake app registry (the C mock's rules; sdk/docs/ui_apps.md "Offline")
+        self.ui_apps = PyUiApps(self.log, lambda: self.ui.in_frame)
         self._install_defaults()
+        mock_race.install(self)
 
     # -- Backend ---------------------------------------------------------------
     def invoke(self, native_hash: int, slots: list[int], string_slots: int = 0, text_slots: int = 0) -> list[int]:
@@ -192,6 +216,7 @@ class MockBackend(Backend):
         self.draw.frame_begin()  # as g6_mock_step: a new draw frame (transcript cleared, budget reset)
         self.input.end_tick()  # after the tick's scripts: page claims and injection, claim disables
         self.vehicle.step(self.clock_ms, elapsed_ms)  # the mock car's physics after the tick's scripts
+        mock_race.step(self, elapsed_ms)  # AI cars on their drive tasks (mock_race.py)
         self.clock_ms += elapsed_ms
         self.input.scripted.after_step(self.clock_ms)
         w = self.world
@@ -231,6 +256,24 @@ class MockBackend(Backend):
     def input_config(self, ini_path: str | None) -> None:
         self.input.configure(ini_path)
 
+    def page_version(self, ext_version: int) -> None:
+        """The simulated page's extension version (2: host keymap and taps, input ABI 1.2)."""
+        self.input.set_page_version(ext_version)
+
+    def page_tap(self, vk: int) -> None:
+        """LarpCity's poll saw `vk` go down (extension 2 keys_pressed)."""
+        self.input.page_tap(vk)
+    # -- phone scenario (sdk/docs/ui_apps.md, "Offline"; the rules of runtime/src/mock_world.cpp) ------------------
+    def phone_event(self, value) -> None:
+        """"open": the phone app active on its own id; "close": inactive; a hash: active on that state."""
+        from ..ui_apps import APP_CELLPHONE
+        if value == "close":
+            self.ui_apps.set_app(APP_CELLPHONE, False)
+        elif value == "open":
+            self.ui_apps.set_app(APP_CELLPHONE, True, True, 0)
+        else:
+            self.ui_apps.set_app(APP_CELLPHONE, True, True, int(value))
+
     # -- vehicle scenario (sdk/docs/vehicle.md, "Mock car"; the rules of runtime/src/mock_world.cpp) ---------------
     def seat_player(self, veh: MockEntity, seat: int) -> None:
         """The player's seat as the vehicle state reports it: -1 = driver (pilot of an aircraft), else passenger."""
@@ -248,7 +291,7 @@ class MockBackend(Backend):
         heli = seat == "pilot"
         h = self.scenario_heli if heli else self.scenario_car
         if not h or h not in self.world.entities:
-            h = self.world.spawn("vehicle", joaat("buzzard" if heli else "adder"), p.pos, p.heading)
+            h = self.world.spawn("vehicle", model_key("buzzard" if heli else "adder"), p.pos, p.heading)
             self.world.entities[h].aircraft = heli
             if heli:
                 self.scenario_heli = h
@@ -328,19 +371,28 @@ class MockBackend(Backend):
             e = ent(s)
             r[0] = e.health if e else 0
 
+        # Models are keyed by the whole slot: a 64-bit model key from the observed natives ('m', G-131), or the 32-bit
+        # value the GTA V seed natives ('u') pass.
         def request_model(b, s, r):
-            m = s[0] & 0xFFFFFFFF
-            w.loaded_models.setdefault(m, b.clock_ms + b.model_load_ms)
+            w.loaded_models.setdefault(s[0] & MASK64, b.clock_ms + b.model_load_ms)
 
         def has_model_loaded(b, s, r):
-            t = w.loaded_models.get(s[0] & 0xFFFFFFFF)
+            t = w.loaded_models.get(s[0] & MASK64)
             r[0] = 1 if t is not None and b.clock_ms >= t else 0
 
         def release_model(b, s, r):
             pass
 
+        def loaded_model_for_seed(slot: int):
+            """CREATE_VEHICLE is the GTA V seed hash with a 32-bit Hash slot (no 1.0.2.1 handler). Mock rule: it takes a
+            model requested with exactly that value, else one requested with a 64-bit key whose low 32 bits are it."""
+            m = slot & 0xFFFFFFFF
+            if m in w.loaded_models:
+                return m
+            return next((k for k in w.loaded_models if k >> 32 and k & 0xFFFFFFFF == m), m)
+
         def create_vehicle(b, s, r):
-            m = s[0] & 0xFFFFFFFF
+            m = loaded_model_for_seed(s[0])
             t = w.loaded_models.get(m)
             if t is None or b.clock_ms < t:
                 r[0] = 0  # game returns 0 when the model is not loaded
@@ -464,7 +516,7 @@ class MockBackend(Backend):
                 e.health = e.max_health
 
         def is_model_valid(b, s, r):
-            r[0] = 1 if s[0] & 0xFFFFFFFF else 0
+            r[0] = 1 if s[0] & MASK64 else 0
 
         def cell(x: float, y: float) -> tuple[int, int]:
             # half away from zero, like std::lround in the Luau runner (Python's round() is half-even)
@@ -560,13 +612,101 @@ class MockBackend(Backend):
             r[0] = 1 if w.objective_displayed(b.clock_ms) else 0
 
         def busyspinner_text(b, s, r):  # _BUSYSPINNER_SET_TEXT ('S>n'): the String read the game's way
-            b.log("INFO", "mock", f"busyspinner: {read_script_string(s[0])}")
+            raw = (read_script_string(s[0]) or "").encode("utf-8")[:127]
+            w.busy_spinner_on = True
+            w.busy_spinner_text = raw.decode("utf-8", "ignore")
+            b.log("INFO", "mock", f"busyspinner: {w.busy_spinner_text}")
 
         def objective_clear(b, s, r):
             if w.objective_text:
                 b.log("INFO", "mock", "objective cleared")
             w.objective_text = ""
             w.objective_flag = False
+
+        # Busy spinner (findings 43 §1): SET turns slot 8 on now and copies at most 127 bytes, dropping a UTF-8
+        # sequence cut at the end (0x144dac8f0 + 0x1454f9210); OFF clears it; IS_ON reads it.
+        def busyspinner_off(b, s, r):
+            if w.busy_spinner_on:
+                b.log("INFO", "mock", "busyspinner off")
+            w.busy_spinner_on = False
+
+        def busyspinner_is_on(b, s, r):
+            r[0] = 1 if w.busy_spinner_on else 0
+
+        # DATABINDING under ScriptDatastoreRoot (findings 37 §G-121, 43 §3): path 0 (None) is the default parent,
+        # every other path object is refused here (the mock has no script uint[] arrays). Adds return 0 while the
+        # store is closed or the parent is not a container.
+        def ds_add(b, parent: int, key: int, kind: str, value) -> int:
+            key &= 0xFFFFFFFF
+            if not w.datastore_open:
+                return 0
+            if parent and (parent not in w.datastore or w.datastore[parent][2] != "container"):
+                b.log("WARN", "mock", f"datastore: add under {parent} refused (not a container)")
+                return 0
+            for i, e in w.datastore.items():
+                if e[0] == parent and e[1] == key:
+                    return i  # mock assumption: an existing key returns its id
+            i = w.datastore_next_id
+            w.datastore_next_id += 1
+            w.datastore[i] = [parent, key, kind, value]
+            b.log("INFO", "mock", f"datastore: add {kind} 0x{key:08X} under {parent or 'root'} = id {i}"
+                  + ("" if kind == "container" else f" ({ds_fmt(kind, value)})"))
+            return i
+
+        def ds_fmt(kind: str, value) -> str:
+            return f"{value:g}" if kind == "float" else ("true" if value else "false") if kind == "bool" else str(value)
+
+        def ds_add_from_path(b, s, r):
+            if s[0]:
+                b.log("WARN", "mock", "datastore: a path object is not modelled; use path 0")
+                r[0] = 0
+                return
+            r[0] = ds_add(b, 0, s[1], "container", None)
+
+        def ds_add_container(b, s, r):
+            r[0] = ds_add(b, s[0] & 0xFFFFFFFF, s[1], "container", None)
+
+        def ds_add_int(b, s, r):
+            r[0] = ds_add(b, s[0] & 0xFFFFFFFF, s[1], "int", slot_int(s[2]))
+
+        def ds_add_float(b, s, r):
+            r[0] = ds_add(b, s[0] & 0xFFFFFFFF, s[1], "float", slot_float(s[2]))
+
+        def ds_add_bool(b, s, r):
+            r[0] = ds_add(b, s[0] & 0xFFFFFFFF, s[1], "bool", bool(s[2] & 0xFF))
+
+        def ds_write(kind: str, conv):
+            def h(b, s, r):
+                i = s[0] & 0xFFFFFFFF
+                e = w.datastore.get(i)
+                if e is None or e[2] != kind:
+                    b.log("WARN", "mock", f"datastore: write {kind} to id {i} ignored (no such {kind} entry)")
+                    return
+                e[3] = conv(s[1])
+                b.log("INFO", "mock", f"datastore: id {i} = {ds_fmt(kind, e[3])}")
+            return h
+
+        def ds_read(kind: str):
+            def h(b, s, r):
+                e = w.datastore.get(s[0] & 0xFFFFFFFF)
+                r[0] = (int(e[3]) & 0xFFFFFFFF) if e is not None and e[2] == kind else 0
+            return h
+
+        def ds_remove(b, s, r):
+            i = s[0] & 0xFFFFFFFF
+            if i not in w.datastore:
+                return
+            gone = {i}
+            changed = True
+            while changed:
+                changed = False
+                for j, e in w.datastore.items():
+                    if j not in gone and e[0] in gone:
+                        gone.add(j)
+                        changed = True
+            for j in gone:
+                del w.datastore[j]
+            b.log("INFO", "mock", f"datastore: removed id {i} ({len(gone)} entries)")
 
         # Script entity registry (_GET_REGISTERED_*, 'u>e' / 'u>i' / 'u>h'): MOCK_REGISTRY ids only, and only for a
         # lookup of the id's type (the game's typed builder returns a null handle otherwise). The ped lookup also
@@ -752,6 +892,19 @@ class MockBackend(Backend):
             0xE9990552DEC71600: objective_print,    # _UILOG_PRINT_CACHED_OBJECTIVE ('q>n')
             0xDFF0D417277B41F8: objective_clear,    # _UILOG_CLEAR_CACHED_OBJECTIVE ('>n')
             0x7F78CD75CC4539E4: busyspinner_text,   # _BUSYSPINNER_SET_TEXT ('S>n')
+            0x58F441B90EA84D06: busyspinner_off,    # BUSYSPINNER_OFF ('>n')
+            0x823BF7B1DF613A21: busyspinner_is_on,  # BUSYSPINNER_IS_ON ('>b')
+            0xD7DB94AB78E8EBE4: ds_add_from_path,   # _DATABINDING_ADD_DATA_CONTAINER_FROM_PATH_BY_HASH ('su>i')
+            0x98BB14345BB68257: ds_add_container,   # _DATABINDING_ADD_DATA_CONTAINER_BY_HASH ('iu>i')
+            0x267F9527F4350ADE: ds_add_int,         # _DATABINDING_ADD_DATA_INT_BY_HASH ('iui>i')
+            0xEEE019373C7A9589: ds_add_float,       # _DATABINDING_ADD_DATA_FLOAT_BY_HASH ('iuf>i')
+            0xBC95D3AE2ECA70D6: ds_add_bool,        # _DATABINDING_ADD_DATA_BOOL_BY_HASH ('iub>i')
+            0x335C3F6B3766B8D9: ds_write("int", slot_int),               # _DATABINDING_WRITE_DATA_INT ('ii>n')
+            0xDF504BECEB15DA93: ds_write("float", slot_float),           # _DATABINDING_WRITE_DATA_FLOAT ('if>n')
+            0xAB888B4B91046770: ds_write("bool", lambda v: bool(v & 0xFF)),  # _DATABINDING_WRITE_DATA_BOOL ('ib>n')
+            0x570784D782597512: ds_read("int"),     # DATABINDING_READ_INT ('i>i')
+            0x5EEFBD4B6D7CD6EB: ds_read("bool"),    # _DATABINDING_READ_DATA_BOOL ('i>i')
+            0x0AE9938D0541F2DA: ds_remove,          # _DATABINDING_REMOVE_DATA_ENTRY ('u>n')
             0xB6969AE552C6E537: objective_displayed,  # _UILOG_IS_CACHED_OBJECTIVE_DISPLAYED ('>b')
             0x4CF27CB4CA538E0D: registered("ped", "perschar"),  # _GET_REGISTERED_PED
             0x756CD37D14B03371: registered("vehicle"),           # _GET_REGISTERED_VEHICLE

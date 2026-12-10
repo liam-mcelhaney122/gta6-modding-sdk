@@ -35,6 +35,8 @@ std::size_t scan_packages(const wchar_t* runtime_dir) noexcept;
 // missing, or mod.json asks for a newer host API than api_major.api_minor. The dependency order of
 // sdk/docs/mod_package.md section 5 is not built yet.
 std::vector<std::wstring> package_plugins(const wchar_t* runtime_dir, unsigned api_major, unsigned api_minor);
+// The "assets" component folders of every enabled package (sdk/docs/assets.md), in package-folder order.
+std::vector<std::wstring> package_assets(const wchar_t* runtime_dir, unsigned api_major, unsigned api_minor);
 
 // ---- pure parts, exposed for the tests
 namespace json {

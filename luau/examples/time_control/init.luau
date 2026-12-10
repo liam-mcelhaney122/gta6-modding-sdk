@@ -5,9 +5,9 @@
 
 local game = require("@gta6/game")
 
--- Config: GTA VI input actions (sdk/docs/api/controls.md). Default GTA VI bindings are not known yet.
-local KEY_SCALE = game.Control.MULTIPLAYER_INFO -- GTA V default key Z
-local KEY_HOUR = game.Control.SPECIAL_ABILITY -- GTA V SPECIAL_ABILITY_SECONDARY (B) does not exist in GTA VI
+-- Config: GTA VI input actions (sdk/docs/api/controls.md). Default pad buttons: sdk/docs/api/control_bindings.md (no keyboard defaults in this build).
+local KEY_SCALE = game.Control.MULTIPLAYER_INFO -- View (PAD_SELECT) in all three layouts
+local KEY_HOUR = game.Control.SPECIAL_ABILITY -- bound only by settings-option sets (LS+RS chord, LS, RS or View by setting)
 local TAP_MS = 300 -- a press up to this long is a tap
 local RESET_HOLD_MS = 1000
 local SCALES = { 1.0, 0.5, 0.2 }

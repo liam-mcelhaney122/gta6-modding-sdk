@@ -1150,6 +1150,7 @@ struct ModJson {
     bool ok = false;
     std::string id, name, version;
     std::vector<std::string> plugin_paths;
+    std::vector<std::string> asset_paths;    // components of type "assets" (sdk/docs/assets.md)
     double api_major = -1, api_minor = -1;   // requires.api; -1 = not given
 };
 ModJson read_mod_json(const std::wstring& dir) {
@@ -1172,6 +1173,7 @@ ModJson read_mod_json(const std::wstring& dir) {
             const Value* t = comp.kind == Kind::object ? comp.get("type") : nullptr;
             const Value* pth = comp.kind == Kind::object ? comp.get("path") : nullptr;
             if (t && pth && t->kind == Kind::string && pth->kind == Kind::string && t->str == "plugin") m.plugin_paths.push_back(pth->str);
+            if (t && pth && t->kind == Kind::string && pth->kind == Kind::string && t->str == "assets") m.asset_paths.push_back(pth->str);
         }
     if (const Value* r2 = v.get("requires"); r2 && r2->kind == Kind::object)
         if (const Value* a = r2->get("api"); a && a->kind == Kind::object) {
@@ -1733,7 +1735,10 @@ std::size_t scan_packages(const wchar_t* runtime_dir) noexcept {
     return n;
 }
 
-std::vector<std::wstring> package_plugins(const wchar_t* runtime_dir, unsigned api_major, unsigned api_minor) {
+namespace {
+// Components of one type of every enabled package, as full paths that stay inside the package folder.
+// assets = false: "plugin" files; true: "assets" folders.
+std::vector<std::wstring> package_components(const wchar_t* runtime_dir, unsigned api_major, unsigned api_minor, bool assets) {
     std::vector<std::wstring> out;
     if (!runtime_dir) return out;
     const std::wstring root = std::wstring(runtime_dir) + L"\\packages";
@@ -1753,11 +1758,13 @@ std::vector<std::wstring> package_plugins(const wchar_t* runtime_dir, unsigned a
         const ModJson m = read_mod_json(dir);
         if (!m.ok) continue;   // read_mod_json logged why
         if (m.api_major >= 0 && (m.api_major != api_major || m.api_minor > api_minor)) {
-            slog(2, "packages: %s needs host API %.0f.%.0f (this runtime is %u.%u); its plugins are not loaded",
-                 to_utf8(dir).c_str(), m.api_major, m.api_minor < 0 ? 0.0 : m.api_minor, api_major, api_minor);
+            slog(2, "packages: %s needs host API %.0f.%.0f (this runtime is %u.%u); its %s are not loaded",
+                 to_utf8(dir).c_str(), m.api_major, m.api_minor < 0 ? 0.0 : m.api_minor, api_major, api_minor,
+                 assets ? "assets" : "plugins");
             continue;
         }
-        for (const std::string& rel : m.plugin_paths) {
+        const char* what = assets ? "assets" : "plugin";
+        for (const std::string& rel : assets ? m.asset_paths : m.plugin_paths) {
             std::wstring wrel, cand;
             if (!to_wide(rel.c_str(), wrel)) continue;
             for (wchar_t& c : wrel)
@@ -1765,17 +1772,28 @@ std::vector<std::wstring> package_plugins(const wchar_t* runtime_dir, unsigned a
             const std::wstring prefix = dir + L"\\";
             if (!full_path(prefix + wrel, cand) || cand.size() <= prefix.size() ||
                 _wcsnicmp(cand.c_str(), prefix.c_str(), prefix.size()) != 0) {
-                slog(2, "packages: %s: plugin path '%s' leaves the package folder; not loaded", to_utf8(dir).c_str(), rel.c_str());
+                slog(2, "packages: %s: %s path '%s' leaves the package folder; not loaded", to_utf8(dir).c_str(), what, rel.c_str());
                 continue;
             }
-            if (!exists_file(cand)) {
-                slog(2, "packages: %s: plugin '%s' is missing; not loaded", to_utf8(dir).c_str(), rel.c_str());
+            const DWORD attr = GetFileAttributesW(cand.c_str());
+            const bool is_dir = attr != INVALID_FILE_ATTRIBUTES && (attr & FILE_ATTRIBUTE_DIRECTORY);
+            if (assets ? !is_dir : !exists_file(cand)) {
+                slog(2, "packages: %s: %s '%s' is missing; not loaded", to_utf8(dir).c_str(), what, rel.c_str());
                 continue;
             }
             out.push_back(cand);
         }
     }
     return out;
+}
+} // namespace
+
+std::vector<std::wstring> package_plugins(const wchar_t* runtime_dir, unsigned api_major, unsigned api_minor) {
+    return package_components(runtime_dir, api_major, api_minor, false);
+}
+
+std::vector<std::wstring> package_assets(const wchar_t* runtime_dir, unsigned api_major, unsigned api_minor) {
+    return package_components(runtime_dir, api_major, api_minor, true);
 }
 
 std::string check_settings_text(std::string_view text) {

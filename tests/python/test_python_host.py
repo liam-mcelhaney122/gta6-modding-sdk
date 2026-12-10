@@ -140,7 +140,7 @@ class TestExamplesThroughHost(HostCase):
 
     def test_vehicle_spawner(self):
         _, logs = self.run_example("vehicle_spawner", 3000, press=["INPUT_CONTEXT_SECONDARY@496"], damage=["150@2000"])
-        self.assertEqual(logs, ["[INFO] vehicle_spawner: spawned adder and seated the player",
+        self.assertEqual(logs, ["[INFO] vehicle_spawner: spawned enduro and seated the player",
                                 "[INFO] vehicle_spawner: repaired vehicle (850 -> 1000)"])
 
     def test_time_control(self):

@@ -15,8 +15,8 @@ Twin of sdk/luau/examples/objective_overlay. Behaviour and log lines: sdk/docs/s
 from gta6mod import ui
 from gta6mod.game import Control, Mod, draw
 
-# Config: GTA VI input action (sdk/docs/api/controls.md). Default GTA VI bindings are not known yet.
-KEY_SHOW = Control.CONTEXT  # GTA V default key E
+# Config: GTA VI input action (sdk/docs/api/controls.md). Default pad buttons: sdk/docs/api/control_bindings.md (no keyboard defaults in this build).
+KEY_SHOW = Control.CONTEXT  # D-pad right (PAD_LRIGHT) in all three layouts
 TEXT = "Reach the marker"
 SHOW_MS = 1000
 BAR = (0.5, 0.08, 0.32, 0.05)  # centre x, centre y, width, height (GTA V screen units, unconfirmed in GTA VI)

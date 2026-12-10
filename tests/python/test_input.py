@@ -334,6 +334,80 @@ class TestClaims(unittest.TestCase):
         self.assertEqual(b.input.caps(), E.CAP_CLAIM_PAGE | E.CAP_INJECT)
 
 
+class TestHostKeymapAndTaps(unittest.TestCase):
+    """Input ABI 1.2 on page extension 2 (docs/larp_input_page_v2.md): claim_flags bit 2 and keys_pressed."""
+
+    def test_engine_flag_follows_the_gate(self):
+        e = E.Engine()
+        f = Frames(e).tick()
+        self.assertEqual(e.keymap_set("kb", True), E.OK)
+        self.assertEqual(e.keymap_set("kb", True), E.OK)                   # again: no change
+        self.assertEqual((e.keymap_held(), e.keymap_held("kb"), e.keymap_held("x")), (1, 1, 0))
+        self.assertEqual(e.keymap_set("Bad Name", True), E.E_INVALID_ARG)
+        for i in range(E.MAX_KEYMAP_HOLDS - 1):
+            self.assertEqual(e.keymap_set(f"k{i}", True), E.OK)
+        self.assertEqual(e.keymap_set("one.more", True), E.E_INTERNAL)
+        for i in range(E.MAX_KEYMAP_HOLDS - 1):
+            e.keymap_set(f"k{i}", False)
+        f.tick()
+        self.assertTrue(e.page_claims())
+        self.assertEqual(e.pc_flags, E.PAGE_HOST_KEYMAP_OFF)
+        e.modal_set("menu", True)                                           # the modal does not suspend it
+        f.tick()
+        e.page_claims()
+        self.assertEqual(e.pc_flags, E.PAGE_HOST_KEYMAP_OFF)
+        e.modal_set("menu", False)
+        f.tick(gate=E.GATE_MENU)                                            # nor the overlay menu
+        e.page_claims()
+        self.assertEqual(e.pc_flags, E.PAGE_HOST_KEYMAP_OFF)
+        for g in (E.GATE_UNFOCUSED, E.GATE_STOPPED):                        # focus loss and stop drop it
+            f.tick(gate=g)
+            self.assertFalse(e.page_claims())
+        e.unregister_owner(None)                                            # a plugin's holds end with it
+        self.assertEqual(e.keymap_held(), 0)
+
+    def test_page_extension_1_never_gets_bit_2(self):
+        rt, _ = fresh()
+        b = rt.backend
+        b.input_event("larp_page", True)
+        self.assertEqual(b.input.caps() & (E.CAP_HOST_KEYMAP | E.CAP_KEY_TAPS), 0)
+        b.input.host_keymap("kb", True)
+        b.step(16)
+        self.assertEqual((b.input.page.claim_flags, b.input.page.claim_heartbeat), (0, 0))
+        b.page_version(2)
+        self.assertEqual(b.input.caps() & (E.CAP_HOST_KEYMAP | E.CAP_KEY_TAPS), E.CAP_HOST_KEYMAP | E.CAP_KEY_TAPS)
+        b.step(16)
+        b.step(16)
+        self.assertEqual((b.input.page.claim_flags, b.input.page.claim_heartbeat), (E.PAGE_HOST_KEYMAP_OFF, 2))
+        b.input.host_keymap("kb", False)
+        b.step(16)
+        b.step(16)
+        self.assertEqual((b.input.page.claim_flags, b.input.page.claim_heartbeat), (0, 2))
+
+    def test_a_tap_reads_down_for_one_frame(self):
+        rt, _ = fresh()
+        b = rt.backend
+        b.input_event("larp_page", True)
+        b.page_version(2)
+        _, g, _ = b.input.engine.register("t.g", E.DIGITAL, "KEY_0x47")
+        b.step(16)
+        b.page_tap(ord("G"))
+        b.page_tap(0x01)                                                    # a mouse button: ignored
+        s = b.input.state(g)
+        self.assertTrue(s.just_pressed and s.pressed)
+        self.assertFalse(b.input.key(0x01))
+        b.step(16)
+        s = b.input.state(g)
+        self.assertTrue(s.just_released and not s.pressed)
+        b.step(16)
+        b.input_event("focus", False)
+        b.page_tap(ord("G"))
+        self.assertFalse(b.input.state(g).pressed)                          # gated: taken and dropped
+        b.step(16)
+        b.input_event("focus", True)
+        self.assertFalse(b.input.state(g).pressed)                          # not replayed
+
+
 class TestInject(unittest.TestCase):
     def test_combine_and_expiry(self):
         e = E.Engine()
@@ -509,6 +583,7 @@ class TestParityWithTheCEngine(unittest.TestCase):
     def trace(self, rt, sched):
         b = rt.backend
         b.input_event("larp_page", True)
+        b.page_version(2)
         m = Mod("p")
         acts = [m.action("up", default=Pad.RB, key=Key["2"]), m.action("chord", bindings="PAD_LB+PAD_RB"),
                 m.action("clutch", default=Pad.LT.at(0.3), analog=True), m.action("a", default=Pad.A)]
@@ -520,10 +595,16 @@ class TestParityWithTheCEngine(unittest.TestCase):
         def record():
             st = [b.input.state(a.id) for a in acts]
             out.append((b.now_ms() - t0, tuple((s.pressed, s.just_pressed, s.just_released, round(s.value, 4), s.held_ms)
-                                               for s in st), b.input.frame()["gate"], b.input.modal_held()))
+                                               for s in st), b.input.frame()["gate"], b.input.modal_held(),
+                        self.page_words(b)[1]))   # claim_flags as written after the last tick
             if 100 <= b.now_ms() - t0 < 200:
                 m.inject(buttons=PadBit.X, lt=0.25)
             b.input.modal("menu", 192 <= b.now_ms() - t0 < 256)   # input ABI 1.1: another owner's modal
+            b.input.host_keymap("kb", 224 <= b.now_ms() - t0 < 520)   # input ABI 1.2: across the modal and focus loss
+            if b.now_ms() - t0 == 336:
+                b.page_tap(ord("2"))   # extension 2: KEY_2 tapped between two snapshots (it is held from 320 anyway)
+            if b.now_ms() - t0 == 688:
+                b.page_tap(ord("2"))   # a lone tap: one frame down
         scenario.drive(sched, b, 720, [scenario.parse(k, s) for k, s in self.SCRIPT])
         m.stop()
         return out
@@ -557,9 +638,10 @@ class TestParityWithTheCEngine(unittest.TestCase):
         # the same numbers as the static_asserts in sdk/tests/c/headers_check.cpp
         self.assertEqual([ctypes.sizeof(t) for t in (G6PadState, G6InputActionDesc, G6InputActionState, G6InputFrame)],
                          [40, 32, 40, 32])
-        self.assertEqual(ctypes.sizeof(G6InputApi), 8 + 16 * 8)   # input ABI 1.1
-        from gta6mod.input import INPUT_API_SIZE_1_0
+        self.assertEqual(ctypes.sizeof(G6InputApi), 8 + 18 * 8)   # input ABI 1.2
+        from gta6mod.input import INPUT_API_SIZE_1_0, INPUT_API_SIZE_1_1
         self.assertEqual(INPUT_API_SIZE_1_0, 8 + 14 * 8)
+        self.assertEqual(INPUT_API_SIZE_1_1, 8 + 16 * 8)
 
     def test_table_sizes_match_the_header(self):
         from gta6mod.input import G6InputApi

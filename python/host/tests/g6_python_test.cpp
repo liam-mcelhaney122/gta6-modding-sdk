@@ -331,7 +331,7 @@ std::vector<Scenario> scenarios() {
     v.push_back({ "vehicle_spawner", { "examples/vehicle_spawner.py" },
                   { { "press", "INPUT_CONTEXT_SECONDARY@496" }, { "damage", "150@2000" } },
                   3000, -1, "", nullptr, [](Run& r) {
-                      r.expect_lines("vehicle_spawner", { "[INFO] vehicle_spawner: spawned adder and seated the player",
+                      r.expect_lines("vehicle_spawner", { "[INFO] vehicle_spawner: spawned enduro and seated the player",
                                                           "[INFO] vehicle_spawner: repaired vehicle (850 -> 1000)" });
                       const auto p = g6mock::player();
                       CHECK(p.vehicle != 0 && p.vehicle_health == 1000, "vehicle 0x%llx health %d",
@@ -385,6 +385,20 @@ std::vector<Scenario> scenarios() {
                             static_cast<unsigned long long>(st.applied_throttle));
                       CHECK(st.live_vehicles == 0, "every target released (%u live)", st.live_vehicles);
                       r.expect_clean();
+                  } });
+    // ---- phone_log: the game's UI apps (API 0.10) from Python in game, through _g6.ui_apps_api and
+    // gta6mod.ui_apps.CUiApps on the C mock registry (sdk/docs/ui_apps.md); the same lines as the Python mock and Luau
+    v.push_back({ "phone_log", { "examples/phone_log.py" },
+                  { { "phone", "open@496" }, { "phone", "contacts_main@1008" }, { "phone", "phone_app_camera@1504" },
+                    { "phone", "close@2000" } },
+                  2500, -1, "", nullptr, [](Run& r) {
+                      r.expect_lines("phonelog", { "[INFO] phonelog: ui apps: read yes, launch yes, close yes; phone registered (why ok)",
+                                                   "[INFO] phonelog: phone opened on cellphone",
+                                                   "[INFO] phonelog: phone screen cellphone -> contacts_main",
+                                                   "[INFO] phonelog: phone screen contacts_main -> phone_app_camera",
+                                                   "[INFO] phonelog: phone closed (last screen phone_app_camera)" });
+                      r.expect_clean();
+                      g6_mock_ui_apps_reset();
                   } });
     // ---- native_menu: the draw layer (API 0.7) from Python in game, through _g6.draw_api and gta6mod.draw.CDraw, and
     // gta6mod.menu over it; the draw log equals the C++ menu's, the Luau run's and the Python mock's

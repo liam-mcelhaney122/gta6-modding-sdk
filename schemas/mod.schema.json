@@ -133,6 +133,13 @@
             "type": { "const": "ui_content" },
             "path": { "$ref": "#/$defs/relPath" }
           }
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "type": { "const": "assets", "description": "Folder with assets.json (parts \"txd\" and \"scripts\") and the built replace/txd, add/txd, replace/script, add/script files (sdk/docs/assets.md)" },
+            "path": { "$ref": "#/$defs/relPath" }
+          }
         }
       ]
     }

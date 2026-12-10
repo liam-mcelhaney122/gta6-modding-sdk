@@ -5,8 +5,8 @@
 
 local game = require("@gta6/game")
 
--- Config: a GTA VI input action (sdk/docs/api/controls.md). Default GTA VI bindings are not known yet.
-local KEY_TELEPORT = game.Control.VEH_DUCK -- GTA V default key X
+-- Config: a GTA VI input action (sdk/docs/api/controls.md). Default pad buttons: sdk/docs/api/control_bindings.md (no keyboard defaults in this build).
+local KEY_TELEPORT = game.Control.VEH_DUCK -- hold X 200 ms in STANDARD_LAYOUT, hold B 200 ms in the experimental layouts
 local GROUND_TIMEOUT_MS = 1500
 
 local m = game.mod("waypoint_teleport")

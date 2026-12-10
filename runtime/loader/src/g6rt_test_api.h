@@ -121,6 +121,16 @@ typedef struct g6rt_test_api {
        engine over a recording backend (no game calls), text through GDI; 1 = passed. */
     int (*draw_resolve)(const uint8_t* base, size_t size, uint32_t rvas[4], char* report, size_t cap);
     int (*draw_engine_test)(char* report, size_t cap);
+    /* Inventory (API 0.9; inventory.hpp, sdk/docs/inventory.md). inventory_wire: the runtime's own wiring over an
+       image laid out at its RVAs (code pins, vtable slots, the three natives in the verified table) with
+       [inventory] enable = `enable`; returns 1 when the table is available, 0 if not (the report and status() say
+       why), -1 headers mismatch, -2 exception. The table's calls still need the script thread. */
+    int (*inventory_wire)(const uint8_t* base, size_t size, int enable, char* report, size_t cap);
+    /* UI apps (ui_apps.hpp; sdk/docs/ui_apps.md). ui_apps_wire: the runtime's own binding over an image laid out at
+       its RVAs (pins, getters, branch targets) -> bit 0 reads bound, bit 1 calls bound; report = the log line.
+       ui_apps_unwire: the teardown path. The host table's ui_apps answers follow both. */
+    int (*ui_apps_wire)(const uint8_t* base, size_t size, char* report, size_t cap);
+    void (*ui_apps_unwire)(void);
 } g6rt_test_api;
 
 typedef const g6rt_test_api* (G6_CALL *g6rt_get_test_api_fn)(void);

@@ -44,6 +44,9 @@ if errorlevel 1 (echo BUILD FAILED: g6trainer.dll & exit /b 1)
 if not exist "%OUT%\drawprobe" mkdir "%OUT%\drawprobe"
 "%CXX%" %FLAGS% %INCS% /LD "%HERE%plugins\g6drawprobe\g6drawprobe.cpp" /Fo"%OUT%\obj\ui\\" /Fd"%OUT%\obj\ui\\" /Fe"%OUT%\drawprobe\g6drawprobe.dll" -fuse-ld=lld /link /DEBUG kernel32.lib
 if errorlevel 1 (echo BUILD FAILED: g6drawprobe.dll & exit /b 1)
+if not exist "%OUT%\livecheck" mkdir "%OUT%\livecheck"
+"%CXX%" %FLAGS% %INCS% /LD "%HERE%plugins\g6livecheck\g6livecheck.cpp" /Fo"%OUT%\obj\ui\\" /Fd"%OUT%\obj\ui\\" /Fe"%OUT%\livecheck\g6livecheck.dll" -fuse-ld=lld /link /DEBUG kernel32.lib
+if errorlevel 1 (echo BUILD FAILED: g6livecheck.dll & exit /b 1)
 if not exist "%OUT%\nativemenu" mkdir "%OUT%\nativemenu"
 "%CXX%" %FLAGS% %INCS% /LD "%HERE%plugins\g6nativemenu\g6nativemenu.cpp" /Fo"%OUT%\obj\ui\\" /Fd"%OUT%\obj\ui\\" /Fe"%OUT%\nativemenu\g6nativemenu.dll" -fuse-ld=lld /link /DEBUG kernel32.lib
 if errorlevel 1 (echo BUILD FAILED: g6nativemenu.dll & exit /b 1)

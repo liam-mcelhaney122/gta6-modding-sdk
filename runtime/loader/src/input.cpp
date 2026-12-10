@@ -56,7 +56,7 @@ std::uintptr_t g_page_addr = static_cast<std::uintptr_t>(G6IE_PAGE_ADDRESS);
 ULONGLONG g_page_next_probe = 0;
 bool g_page_logged_absent = false;
 g6ie_page_writer g_pw{};
-bool g_claims_logged = false, g_inject_logged = false;
+bool g_claims_logged = false, g_inject_logged = false, g_keymap_logged = false;
 g6_pad_state g_page_pad{};                 // the last consistent page read (kept when a read is torn)
 std::uint8_t g_page_keys[256] = {};
 std::uint32_t g_page_torn = 0;
@@ -279,7 +279,9 @@ g6_status G6_CALL a_claim(g6_input_action a, std::int32_t active) { G6IN_READY()
 std::uint32_t G6_CALL a_caps(void) {
     if (!g_started.load(std::memory_order_acquire)) return 0;
     Shared l;
-    return (g_page ? (G6_INPUT_CAP_CLAIM_PAGE | G6_INPUT_CAP_INJECT) : 0u) | (g_e->ncm ? G6_INPUT_CAP_CLAIM_DISABLE : 0u);
+    return (g_page ? (G6_INPUT_CAP_CLAIM_PAGE | G6_INPUT_CAP_INJECT) : 0u) |
+           (g_page && g6ie_page_ext(g_page) >= 2 ? (G6_INPUT_CAP_HOST_KEYMAP | G6_INPUT_CAP_KEY_TAPS) : 0u) |
+           (g_e->ncm ? G6_INPUT_CAP_CLAIM_DISABLE : 0u);
 }
 g6_status G6_CALL a_inject(const char* source, const g6_pad_state* st) {
     G6IN_SCRIPT();
@@ -302,6 +304,21 @@ std::int32_t G6_CALL a_modal_held(const char* owner) {
     return g6ie_modal_held(g_e, owner);
 }
 
+g6_status G6_CALL a_keymap_set(const char* owner, std::int32_t active) {
+    G6IN_READY();
+    void* plugin = g_cfg.owner ? g_cfg.owner() : nullptr;
+    Excl l;
+    const g6_status st = g6ie_keymap_set(g_e, owner, active, plugin);
+    if (st == G6_E_INTERNAL) G6LOG_W("input: host_keymap_set('%s'): %u owners already hold it", owner, G6_INPUT_MAX_KEYMAP_HOLDS);
+    else if (st == G6_OK) G6LOG_D("input: host keymap %s by '%s' (%d holder(s))", active ? "held" : "given back", owner, g6ie_keymap_held(g_e, nullptr));
+    return st;
+}
+std::int32_t G6_CALL a_keymap_held(const char* owner) {
+    if (!g_started.load(std::memory_order_acquire)) return 0;
+    Shared l;
+    return g6ie_keymap_held(g_e, owner);
+}
+
 const g6_input_api g_api = {
     sizeof(g6_input_api), G6_INPUT_ABI_MAJOR, G6_INPUT_ABI_MINOR,
     a_frame_info, a_pad_state, a_key_down,
@@ -309,6 +326,7 @@ const g6_input_api g_api = {
     a_load, a_save,
     a_claim, a_caps, a_inject,
     a_modal_set, a_modal_held,
+    a_keymap_set, a_keymap_held,
 };
 
 // Before start (or when the engine could not be allocated) every call returns G6_E_NOT_IMPLEMENTED (or 0).
@@ -369,6 +387,8 @@ void tick_begin(std::uint64_t game_ms) noexcept {
             G6LOG_D("input: LarpCity page read torn four times; keeping the last snapshot");
         raw.page = g_page_pad;
         std::memcpy(raw.keys, g_page_keys, sizeof raw.keys);
+        // extension 2: a key LarpCity saw go down since the last snapshot reads down for this frame (a tap)
+        g6ie_page_take_taps(g_page, raw.keys);
     } else if (focus) {
         for (int vk = 8; vk < 256; ++vk)
             if (g_interest[vk]) raw.keys[vk] = g_test_keys_on ? g_test_keys[vk] : (GetAsyncKeyState(vk) < 0 ? 1 : 0);
@@ -389,6 +409,11 @@ void tick_end() noexcept {
             if (!had && g_pw.claims_live && !g_claims_logged) {
                 g_claims_logged = true;
                 G6LOG_I("input: first claim written to the LarpCity page (buttons 0x%x, trigger flags 0x%x)", g_e->pc_buttons, g_e->pc_flags);
+            }
+            if ((g_e->pc_flags & G6IE_PAGE_HOST_KEYMAP_OFF) && !g_keymap_logged) {
+                g_keymap_logged = true;
+                if (g6ie_page_ext(g_page) >= 2) G6LOG_I("input: host keymap held off on the LarpCity page (extension 2): LarpCity's key stand-in pad steps aside");
+                else G6LOG_I("input: host keymap held, but the LarpCity page is extension %u (needs 2): LarpCity keeps mapping keys", g6ie_page_ext(g_page));
             }
             g6_pad_state inj{};
             const int active = g6ie_inject_combined(g_e, &inj);
@@ -423,6 +448,7 @@ void stop() noexcept {
     Excl l;
     g_stopped = true;
     g6ie_modal_clear(g_e);
+    g6ie_keymap_clear(g_e);
     g6ie_update(g_e, nullptr, G6_INPUT_GATE_STOPPED, g_last_ms);
     clear_page();
 }

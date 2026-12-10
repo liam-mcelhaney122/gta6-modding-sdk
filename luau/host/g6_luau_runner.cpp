@@ -25,13 +25,18 @@
 //   --axis PAD_LT=FROM:TO@MS[+RAMP]   ramp a trigger or half stick axis (PAD_LS_UP ...) over RAMP ms; =V@MS sets it
 //   --focus 0|1@MS        the game window loses / regains the foreground (input gated while lost)
 //   --input-menu 0|1@MS   the overlay menu takes / gives back the input (gated while it has it)
-//   --larp-page 0|1@MS    the simulated LarpCity input page (claims and injection) goes away / appears
+//   --larp-page 0|1|2@MS  the simulated LarpCity input page (claims and injection) goes away / appears; 2: with
+//                         extension 2 (host keymap, key taps; input ABI 1.2)
 // Vehicle (the mock car; sdk/docs/vehicle.md, "Mock car"):
 //   --vehicle driver|passenger|pilot|exit@MS   the player takes that seat (a car, or a helicopter for pilot) or gets out
 //   --pause 0|1@MS        the game's pause (out of play, the car's physics stopped)
 //   --pedal V@MS          the player's drive input -1..1 from MS on
+// Phone (the mock app registry; sdk/docs/ui_apps.md, "Offline"):
+//   --phone open|close|SCREEN@MS   open the phone (state = its own id), close it, or show SCREEN (a state name hashed
+//                         with joaat, or 0x hex); a screen opens the phone if it is closed
 //   --unload-at MS        raise the host's stop event (g6_luau_stop, what g6_plugin_stop does) at MS; ticks go on
 //   --expect-clean        exit 1 if anything was logged at ERROR (failed script, failed load)
+//   --strict-status       refuse natives that are not verified unless a mod opted in (allow_unverified = 0)
 //   --expect-log TEXT     exit 1 unless some log message contains TEXT (repeatable: all must appear)
 //   --expect-log-count TEXT N   exit 1 unless exactly N log messages contain TEXT
 //   --expect-live N       exit 1 unless exactly N scripts are still live when the run ends
@@ -96,6 +101,7 @@ int main(int argc, char** argv) {
     }
     uint64_t run_ms = 2000;
     bool expect_clean = false;
+    bool strict_status = false;
     bool unload = false;
     uint64_t unload_at = 0;
     int expect_live = -1;
@@ -115,7 +121,7 @@ int main(int argc, char** argv) {
         if ((!std::strcmp(opt, "--press") || !std::strcmp(opt, "--damage") || !std::strcmp(opt, "--wanted") ||
              !std::strcmp(opt, "--waypoint") || !std::strcmp(opt, "--axis") || !std::strcmp(opt, "--focus") ||
              !std::strcmp(opt, "--input-menu") || !std::strcmp(opt, "--larp-page") || !std::strcmp(opt, "--vehicle") ||
-             !std::strcmp(opt, "--pause") || !std::strcmp(opt, "--pedal")) && has_val) {
+             !std::strcmp(opt, "--pause") || !std::strcmp(opt, "--pedal") || !std::strcmp(opt, "--phone")) && has_val) {
             g6mock::Event ev{};
             std::string err;
             if (!g6mock::parse_event(opt + 2, argv[++i], ev, err)) {
@@ -156,6 +162,8 @@ int main(int argc, char** argv) {
             expect_live = std::atoi(argv[++i]);
         } else if (!std::strcmp(opt, "--expect-clean")) {
             expect_clean = true;
+        } else if (!std::strcmp(opt, "--strict-status")) {  // as in game: only verified natives, or a mod's opt-in
+            strict_status = true;
         } else if (!std::strcmp(opt, "--expect-log") && has_val) {
             g_expect.push_back({ argv[++i], false });
         } else if (!std::strcmp(opt, "--expect-log-count") && i + 2 < argc) {
@@ -180,7 +188,8 @@ int main(int argc, char** argv) {
     // &g_api: the world's own log lines (objective shown/cleared) count for --expect-log
     if (!g6mock::install(&g_api)) { std::fprintf(stderr, "mock world: native registration failed\n"); return 1; }
 
-    g6_luau_config cfg = { sizeof(g6_luau_config), argv[1], ".", 1 /* mock: allow unverified */ };
+    // mock: allow unverified natives, unless --strict-status asks for the in-game default (sdk/docs/race.md)
+    g6_luau_config cfg = { sizeof(g6_luau_config), argv[1], ".", strict_status ? 0 : 1 };
     g6_luau_host* host = g6_luau_create(&g_api, &cfg);
     if (!host) { std::fprintf(stderr, "g6_luau_create failed\n"); return 1; }
     if (g6_luau_run_file(host, argv[2]) != 0) { g6_luau_destroy(host); return 1; }

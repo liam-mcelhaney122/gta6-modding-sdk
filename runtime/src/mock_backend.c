@@ -15,6 +15,8 @@
  *   input                  -> XInput, keys and LarpCity's shared page (here: scripted state and a page in memory)
  *   vehicle_state          -> guarded reads of the title's player/vehicle state (here: a scripted seat and pause)
  *   drivetrain             -> physics-substep hooks applying targets (here: the mock car, g6_vehicle_sim.h)
+ *   inventory              -> the title's own balance and owned-car readers (here: a fake inventory, "mock inventory")
+ *   ui_apps                -> guarded reads of the title's UI-app registry, its launch/close (here: a fake registry)
  */
 #define G6_BUILDING_RUNTIME 1
 #include "gta6mod/gta6mod.h"
@@ -709,10 +711,13 @@ static void input_ready(void) {
 static g6ie_vpage* mock_page(void) { return g_page_present ? (g6ie_vpage*)(void*)g_page_mem : NULL; }
 
 static void input_snapshot(void) {
+    g6ie_raw raw;
     input_ready();
     if (g_in_snap_ms == g_clock_ms) return;
     g_in_snap_ms = g_clock_ms;
-    g6ie_update(&g_in, &g_in_raw, g_in_gate, g_clock_ms);
+    raw = g_in_raw;
+    if (mock_page()) (void)g6ie_page_take_taps(mock_page(), raw.keys);   /* extension 2 taps, as the runtime */
+    g6ie_update(&g_in, &raw, g_in_gate, g_clock_ms);
 }
 
 /* After the tick's scripts: claims and injection to the page, the claim fallback's disables. */
@@ -845,7 +850,9 @@ static g6_status G6_CALL in_config_save(void) {
 static g6_status G6_CALL in_claim_set(g6_input_action a, int32_t active) { input_ready(); return g6ie_claim_set(&g_in, a, active); }
 static uint32_t G6_CALL in_caps(void) {
     input_ready();
-    return (mock_page() ? (G6_INPUT_CAP_CLAIM_PAGE | G6_INPUT_CAP_INJECT) : 0u) | (g_in.ncm ? G6_INPUT_CAP_CLAIM_DISABLE : 0u);
+    return (mock_page() ? (G6_INPUT_CAP_CLAIM_PAGE | G6_INPUT_CAP_INJECT) : 0u) |
+           (mock_page() && g6ie_page_ext(mock_page()) >= 2 ? (G6_INPUT_CAP_HOST_KEYMAP | G6_INPUT_CAP_KEY_TAPS) : 0u) |
+           (g_in.ncm ? G6_INPUT_CAP_CLAIM_DISABLE : 0u);
 }
 static g6_status G6_CALL in_inject_set(const char* source, const g6_pad_state* st) {
     g6_status q = input_query_ok();
@@ -859,6 +866,11 @@ static g6_status G6_CALL in_modal_set(const char* owner, int32_t active) {
     return g6ie_modal_set(&g_in, owner, active, NULL);
 }
 static int32_t G6_CALL in_modal_held(const char* owner) { input_ready(); return g6ie_modal_held(&g_in, owner); }
+static g6_status G6_CALL in_keymap_set(const char* owner, int32_t active) {
+    input_ready();
+    return g6ie_keymap_set(&g_in, owner, active, NULL);
+}
+static int32_t G6_CALL in_keymap_held(const char* owner) { input_ready(); return g6ie_keymap_held(&g_in, owner); }
 
 static const g6_input_api g_input_api = {
     sizeof(g6_input_api), G6_INPUT_ABI_MAJOR, G6_INPUT_ABI_MINOR,
@@ -867,6 +879,7 @@ static const g6_input_api g_input_api = {
     in_config_load, in_config_save,
     in_claim_set, in_caps, in_inject_set,
     in_modal_set, in_modal_held,
+    in_keymap_set, in_keymap_held,
 };
 static const g6_input_api* G6_CALL host_input(void) { input_ready(); return &g_input_api; }
 
@@ -914,6 +927,19 @@ G6_EXPORT void G6_CALL g6_mock_input_page(int32_t present) {
     g_page_present = present != 0;
 }
 G6_EXPORT void* G6_CALL g6_mock_input_page_ptr(void) { return g_page_present ? (void*)g_page_mem : NULL; }
+/* The simulated page's extension version (1 by default; 2 adds HOST_KEYMAP_OFF and keys_pressed). */
+G6_EXPORT void G6_CALL g6_mock_input_page_version(uint32_t ext_version) {
+    g6ie_vpage* p = (g6ie_vpage*)(void*)g_page_mem;
+    input_ready();
+    if (g_page_present) p->ext_version = ext_version;
+}
+/* Simulates LarpCity's 8 ms poll seeing `vk` go down (extension 2 keys_pressed): the next snapshot reads it down for
+   one frame even if the scripted key is up by then. */
+G6_EXPORT void G6_CALL g6_mock_input_page_tap(uint32_t vk) {
+    g6ie_vpage* p = (g6ie_vpage*)(void*)g_page_mem;
+    input_ready();
+    if (g_page_present && vk < 256) p->keys_pressed[vk / 32] |= 1u << (vk % 32);
+}
 G6_EXPORT uint32_t G6_CALL g6_mock_input_disables(void) { return g_in_disables; }
 G6_EXPORT void G6_CALL g6_mock_input_reset(void) {
     g_in_ready = 0;
@@ -1351,6 +1377,167 @@ G6_EXPORT void G6_CALL g6_mock_draw_reset(void) {
     draw_ready();
 }
 
+/* ------------------------------------------------------------------ UI apps (API 0.10)
+ * A fake app registry (sdk/docs/ui_apps.md, "Offline"): sorted ids like the game's, each with the answers the real
+ * readers compute (active, running, state, stack depth). The Python twin is gta6mod/ui_apps.py PyUiApps; keep both
+ * rule for rule. */
+#define MOCK_UI_APPS_MAX 64u
+typedef struct mock_ui_app {
+    uint32_t app;
+    int      active, running;
+    uint32_t state;   /* 0 = empty stack (reads answer the app id) */
+} mock_ui_app;
+static mock_ui_app g_apps[MOCK_UI_APPS_MAX];
+static uint32_t    g_apps_n;
+static int         g_apps_ready;
+static int         g_apps_calls = 1;
+
+static mock_ui_app* app_find(uint32_t app) {
+    for (uint32_t i = 0; i < g_apps_n; ++i)
+        if (g_apps[i].app == app) return &g_apps[i];
+    return NULL;
+}
+static mock_ui_app* app_insert(uint32_t app) {   /* keeps the array sorted, as the game's registry */
+    mock_ui_app* a = app_find(app);
+    if (a) return a;
+    if (g_apps_n >= MOCK_UI_APPS_MAX) return NULL;
+    uint32_t at = 0;
+    while (at < g_apps_n && g_apps[at].app < app) ++at;
+    memmove(&g_apps[at + 1], &g_apps[at], (g_apps_n - at) * sizeof g_apps[0]);
+    memset(&g_apps[at], 0, sizeof g_apps[0]);
+    g_apps[at].app = app;
+    ++g_apps_n;
+    return &g_apps[at];
+}
+static void apps_ready(void) {
+    if (g_apps_ready) return;
+    g_apps_ready = 1;
+    g_apps_n = 0;
+    app_insert(G6_APP_CELLPHONE);
+    app_insert(G6_APP_SHOP_MENU);
+}
+static uint32_t G6_CALL ua_caps(void) {
+    return G6_UIAPPS_CAP_READ | (g_apps_calls ? G6_UIAPPS_CAP_LAUNCH | G6_UIAPPS_CAP_CLOSE : 0u);
+}
+static g6_status G6_CALL ua_read(uint32_t app, g6_ui_app_info* out) {
+    uint32_t size;
+    const mock_ui_app* a;
+    apps_ready();
+    if (!out || out->size < sizeof(g6_ui_app_info)) return G6_E_INVALID_ARG;
+    size = out->size;
+    memset(out, 0, sizeof(g6_ui_app_info));
+    out->size = size;
+    out->app = app;
+    out->bound = 1;
+    a = app_find(app);
+    if (!a) { out->why = G6_UIWHY_NOT_REGISTERED; return G6_OK; }
+    out->registered = 1;
+    out->active = (uint8_t)(a->active != 0);
+    out->running = (uint8_t)(a->active && a->running);
+    out->phase = (uint8_t)(a->active ? 2 : 0);
+    out->blocker = (uint16_t)(a->active && !a->running ? 1 : 0);
+    out->stack_depth = a->state ? 1u : 0u;
+    out->state = a->state ? a->state : app;
+    out->why = G6_UIWHY_OK;
+    return G6_OK;
+}
+static int32_t G6_CALL ua_is_active(uint32_t app) {
+    g6_ui_app_info i;
+    i.size = sizeof i;
+    ua_read(app, &i);
+    return i.active;
+}
+static int32_t G6_CALL ua_is_running(uint32_t app) {
+    g6_ui_app_info i;
+    i.size = sizeof i;
+    ua_read(app, &i);
+    return i.running;
+}
+static uint32_t G6_CALL ua_state(uint32_t app) {
+    g6_ui_app_info i;
+    i.size = sizeof i;
+    ua_read(app, &i);
+    return i.state;
+}
+static uint32_t G6_CALL ua_list(uint32_t* out, uint32_t cap) {
+    apps_ready();
+    for (uint32_t i = 0; i < g_apps_n && i < cap && out; ++i) out[i] = g_apps[i].app;
+    return g_apps_n;
+}
+/* The mock's rule for natives: refused inside a UI frame (the render thread in game). Ticks are not checked, because
+   the Luau runner and the Python ctypes backend tick their scripts outside g6_mock_step. */
+static g6_status ua_call_gate(void) {
+    if (g_ui_in_frame) return G6_E_NOT_ON_SCRIPT_THREAD;
+    if (!g_apps_calls) return G6_E_NOT_IMPLEMENTED;
+    return G6_OK;
+}
+static g6_status G6_CALL ua_launch(uint32_t app, uint32_t entry_point, int32_t* result) {
+    char msg[96];
+    mock_ui_app* a;
+    g6_status st;
+    apps_ready();
+    if (result) *result = 0;
+    st = ua_call_gate();
+    if (st != G6_OK) return st;
+    a = app_find(app);
+    if (!a) return G6_E_NOT_FOUND;
+    a->active = 1;
+    a->running = 1;
+    a->state = entry_point;
+    snprintf(msg, sizeof msg, "ui_apps: launch 0x%08X entry 0x%08X", app, entry_point);
+    host_log(G6_LOG_INFO, "mock-ui-apps", msg);
+    return G6_OK;
+}
+static g6_status G6_CALL ua_close(uint32_t app, int32_t flag) {
+    char msg[64];
+    mock_ui_app* a;
+    g6_status st;
+    apps_ready();
+    st = ua_call_gate();
+    if (st != G6_OK) return st;
+    if (flag != 0) return G6_E_NOT_IMPLEMENTED;   /* the runtime's gate: the flag's meaning is unknown */
+    a = app_find(app);
+    if (!a) return G6_E_NOT_FOUND;
+    a->active = 0;
+    a->running = 0;
+    a->state = 0;
+    snprintf(msg, sizeof msg, "ui_apps: close 0x%08X", app);
+    host_log(G6_LOG_INFO, "mock-ui-apps", msg);
+    return G6_OK;
+}
+static const g6_ui_apps_api g_ui_apps_api = {
+    sizeof(g6_ui_apps_api), G6_UI_APPS_ABI_MAJOR, G6_UI_APPS_ABI_MINOR,
+    ua_caps, ua_is_active, ua_is_running, ua_state, ua_read, ua_list, ua_launch, ua_close,
+};
+static const g6_ui_apps_api* G6_CALL host_ui_apps(void) { apps_ready(); return &g_ui_apps_api; }
+
+G6_EXPORT g6_status G6_CALL g6_mock_ui_app_set(uint32_t app, int32_t active, int32_t running, uint32_t state) {
+    mock_ui_app* a;
+    apps_ready();
+    if (app == 0) return G6_E_INVALID_ARG;
+    a = app_insert(app);
+    if (!a) return G6_E_INVALID_ARG;
+    a->active = active != 0;
+    a->running = active != 0 && running != 0;
+    a->state = state == app ? 0u : state;
+    return G6_OK;
+}
+G6_EXPORT g6_status G6_CALL g6_mock_ui_app_remove(uint32_t app) {
+    mock_ui_app* a;
+    apps_ready();
+    a = app_find(app);
+    if (!a) return G6_E_NOT_FOUND;
+    memmove(a, a + 1, (size_t)(&g_apps[g_apps_n] - (a + 1)) * sizeof g_apps[0]);
+    --g_apps_n;
+    return G6_OK;
+}
+G6_EXPORT void G6_CALL g6_mock_ui_apps_calls(int32_t on) { apps_ready(); g_apps_calls = on != 0; }
+G6_EXPORT void G6_CALL g6_mock_ui_apps_reset(void) {
+    g_apps_ready = 0;
+    g_apps_calls = 1;
+    apps_ready();
+}
+
 /* API 0.8 settings. The implementation is C++ (runtime/src/settings_core.cpp): a mock built with G6_MOCK_SETTINGS
    links it through runtime/src/mock_settings.cpp and serves real settings.json files; change events run at the
    start of g6_mock_step. Built without it (this file alone, as plain C), g6_settings_get() is NULL and plugins
@@ -1367,6 +1554,261 @@ static const g6_settings_api* G6_CALL host_settings(void) { return g6_mock_setti
 static const g6_settings_api* G6_CALL host_settings(void) { return NULL; }
 #endif
 
+/* ------------------------------------------------------------ mock inventory (API 0.9, sdk/docs/inventory.md "Mock")
+ * A fake player inventory with balances and a few owned cars, so money and garage code runs offline. Rules:
+ *   - inventories: 0xC0000001 (the local player: G6_INV_LOCAL_PLAYER resolves to it) and 0xC0000002 (another
+ *     character); any other id is G6_E_NOT_FOUND, as the runtime refuses the game lookup's fallback.
+ *   - starting balances (local): cash 1500, stash 250, 545AA73A 10000, the rest 0 -> total 11750; 0xC0000002: cash 320.
+ *     A 0xD0 id added with g6_mock_inventory_set_balance is "special" (total = cash), as in the game.
+ *   - from_ped: the mock world's player ped (handle lo 0x100) -> 0xC0000001; other non-zero handles -> NOT_FOUND.
+ *   - owned cars (local): vehicle ids 101 (not in an estate) and 102 (estate 0x1001, car slot 0x2001); item ids and
+ *     GUIDs are MOCK values (0x4D4F434B "MOCK" + n), never game data. vehicle_id_of answers the decorator set with
+ *     g6_mock_inventory_decorate (0 otherwise).
+ *   - can_store: G6_E_INVALID_ARG for handle 0; otherwise the answer set with g6_mock_inventory_store_answer
+ *     (default: can = 1, reason 0).
+ *   - thread: refused inside a UI frame (G6_E_NOT_ON_SCRIPT_THREAD), like a native. The game runtime is stricter: script
+ *     tick only.
+ *   - g6_mock_inventory_enable(0): every call but status() answers G6_E_NOT_IMPLEMENTED (status says why). */
+#define MOCK_INV_MAX 8
+#define MOCK_INV_CARS 16
+#define MOCK_INV_DECOR 16
+#define MOCK_INV_LOCAL 0xC0000001u
+#define MOCK_INV_PLAYER_PED 0x100u
+typedef struct { uint32_t id; int64_t cash, stash, s545aa73a, s3cc9bcdc, s060676cb, other; uint32_t other_slot; } mock_inv;
+typedef struct { uint64_t lo; uint32_t vehicle_id; } mock_decor;
+static mock_inv g_inv[MOCK_INV_MAX];
+static g6_owned_vehicle g_inv_cars[MOCK_INV_CARS];
+static uint32_t g_inv_ncars;
+static mock_decor g_inv_decor[MOCK_INV_DECOR];
+static int g_inv_ready, g_inv_enabled = 1, g_inv_can = 1, g_inv_reason;
+static uint64_t g_inv_calls;
+
+static void inv_add_car(uint32_t n, uint32_t vehicle_id, uint32_t estate, uint32_t car_slot) {
+    g6_owned_vehicle* c;
+    if (g_inv_ncars >= MOCK_INV_CARS) return;
+    c = &g_inv_cars[g_inv_ncars++];
+    memset(c, 0, sizeof *c);
+    c->guid_lo = 0x4D4F434B00000000ull | n;
+    c->guid_hi = 0x4755494400000000ull | n;   /* "GUID" */
+    c->item_id = 0x4D4F434Bu + n;
+    c->slot = 0x6b5ed08cu;                     /* the container the iterator walks (garage report 2.4) */
+    c->vehicle_id = vehicle_id;
+    c->estate_id = estate;
+    c->car_slot = car_slot;
+    c->flags = G6_OWNED_ITEM_ID | G6_OWNED_COMPONENT;
+}
+
+G6_EXPORT void G6_CALL g6_mock_inventory_reset(void) {
+    memset(g_inv, 0, sizeof g_inv);
+    memset(g_inv_decor, 0, sizeof g_inv_decor);
+    g_inv_ncars = 0;
+    g_inv[0].id = MOCK_INV_LOCAL;
+    g_inv[0].cash = 1500;
+    g_inv[0].stash = 250;
+    g_inv[0].s545aa73a = 10000;
+    g_inv[1].id = 0xC0000002u;
+    g_inv[1].cash = 320;
+    inv_add_car(1, 101, 0, 0);
+    inv_add_car(2, 102, 0x1001, 0x2001);
+    g_inv_enabled = 1;
+    g_inv_can = 1;
+    g_inv_reason = 0;
+    g_inv_calls = 0;
+    g_inv_ready = 1;
+}
+static void inv_ready(void) { if (!g_inv_ready) g6_mock_inventory_reset(); }
+
+static mock_inv* inv_find(uint32_t id, int create) {
+    uint32_t i;
+    if (id == G6_INV_LOCAL_PLAYER) id = MOCK_INV_LOCAL;
+    for (i = 0; i < MOCK_INV_MAX; ++i)
+        if (g_inv[i].id == id) return &g_inv[i];
+    if (!create || id == 0) return NULL;
+    for (i = 0; i < MOCK_INV_MAX; ++i)
+        if (g_inv[i].id == 0) { memset(&g_inv[i], 0, sizeof g_inv[i]); g_inv[i].id = id; return &g_inv[i]; }
+    return NULL;
+}
+static int64_t* inv_slot(mock_inv* v, uint32_t slot) {
+    switch (slot) {
+    case G6_SLOT_CASH: return &v->cash;
+    case G6_SLOT_STASH: return &v->stash;
+    case G6_SLOT_UNNAMED_545AA73A: return &v->s545aa73a;
+    case G6_SLOT_UNNAMED_3CC9BCDC: return &v->s3cc9bcdc;
+    case G6_SLOT_UNNAMED_060676CB: return &v->s060676cb;
+    default: return NULL;
+    }
+}
+static int64_t inv_count(mock_inv* v, uint32_t slot) {
+    const int64_t* p = inv_slot(v, slot);
+    return p ? *p : (v->other_slot == slot ? v->other : 0);
+}
+static int64_t inv_total(const mock_inv* v) {   /* the game's adds wrap at 64 bits (+0xb7caa0) */
+    if ((v->id >> 24) == 0xD0u) return v->cash;
+    return (int64_t)((uint64_t)v->stash + (uint64_t)v->cash + (uint64_t)v->s545aa73a + (uint64_t)v->s3cc9bcdc +
+                     (uint64_t)v->s060676cb);
+}
+
+static g6_status inv_gate(void) {
+    inv_ready();
+    if (g_ui_in_frame) return G6_E_NOT_ON_SCRIPT_THREAD;
+    if (!g_inv_enabled) return G6_E_NOT_IMPLEMENTED;
+    ++g_inv_calls;
+    return G6_OK;
+}
+
+static g6_status G6_CALL inv_status(g6_inventory_status* out) {
+    uint32_t size;
+    inv_ready();
+    if (!out || out->size < sizeof(g6_inventory_status)) return G6_E_INVALID_ARG;
+    size = out->size;
+    memset(out, 0, sizeof *out);
+    out->size = size;
+    out->available = g_inv_enabled ? 1u : 0u;
+    out->money_ok = out->garage_ok = out->natives_ok = 1;
+    out->calls = g_inv_calls;
+    snprintf(out->reason, sizeof out->reason, "%s",
+             g_inv_enabled ? "available (mock inventory)" : "disabled: [inventory] enable=0 (mock: g6_mock_inventory_enable(0))");
+    return G6_OK;
+}
+static g6_status G6_CALL inv_local_player(uint32_t* out_id) {
+    g6_status s = inv_gate();
+    if (s != G6_OK) return s;
+    if (!out_id) return G6_E_INVALID_ARG;
+    *out_id = MOCK_INV_LOCAL;
+    return G6_OK;
+}
+static g6_status G6_CALL inv_from_ped(const g6_entity* ped, uint32_t* out_id) {
+    g6_status s = inv_gate();
+    if (s != G6_OK) return s;
+    if (!ped || !out_id) return G6_E_INVALID_ARG;
+    *out_id = 0;
+    if (ped->lo != MOCK_INV_PLAYER_PED) return G6_E_NOT_FOUND;
+    *out_id = MOCK_INV_LOCAL;
+    return G6_OK;
+}
+static g6_status G6_CALL inv_from_id(uint32_t id) {
+    g6_status s = inv_gate();
+    if (s != G6_OK) return s;
+    return inv_find(id, 0) ? G6_OK : G6_E_NOT_FOUND;
+}
+static g6_status G6_CALL inv_money_get(uint32_t id, uint32_t slot, int64_t* out) {
+    mock_inv* v;
+    g6_status s = inv_gate();
+    if (s != G6_OK) return s;
+    if (!out) return G6_E_INVALID_ARG;
+    *out = 0;
+    if (!(v = inv_find(id, 0))) return G6_E_NOT_FOUND;
+    *out = inv_count(v, slot);
+    return G6_OK;
+}
+static g6_status G6_CALL inv_money_read(uint32_t id, g6_money* out) {
+    mock_inv* v;
+    uint32_t size;
+    g6_status s = inv_gate();
+    if (s != G6_OK) return s;
+    if (!out || out->size < sizeof(g6_money)) return G6_E_INVALID_ARG;
+    size = out->size;
+    memset(out, 0, sizeof *out);
+    out->size = size;
+    if (!(v = inv_find(id, 0))) return G6_E_NOT_FOUND;
+    out->inventory_id = v->id;
+    out->special = (v->id >> 24) == 0xD0u ? 1 : 0;
+    out->cash = v->cash;
+    out->stash = v->stash;
+    out->unnamed_545aa73a = v->s545aa73a;
+    out->unnamed_3cc9bcdc = v->s3cc9bcdc;
+    out->unnamed_060676cb = v->s060676cb;
+    out->total = inv_total(v);
+    return G6_OK;
+}
+static g6_status G6_CALL inv_owned(g6_owned_vehicle* out, uint32_t cap, uint32_t* found) {
+    uint32_t i;
+    g6_status s = inv_gate();
+    if (s != G6_OK) return s;
+    if (!found || (cap && !out)) return G6_E_INVALID_ARG;
+    for (i = 0; i < g_inv_ncars && i < cap; ++i) out[i] = g_inv_cars[i];
+    *found = g_inv_ncars;
+    return G6_OK;
+}
+static uint32_t inv_decor_of(uint64_t lo) {
+    uint32_t i;
+    for (i = 0; i < MOCK_INV_DECOR; ++i)
+        if (g_inv_decor[i].lo == lo && lo) return g_inv_decor[i].vehicle_id;
+    return 0;
+}
+static g6_status G6_CALL inv_vehicle_id_of(const g6_entity* vehicle, uint32_t* out) {
+    g6_status s = inv_gate();
+    if (s != G6_OK) return s;
+    if (!vehicle || !out) return G6_E_INVALID_ARG;
+    *out = 0;
+    if (!vehicle->lo) return G6_E_NOT_FOUND;
+    *out = inv_decor_of(vehicle->lo);
+    return G6_OK;
+}
+static g6_status G6_CALL inv_record_of(const g6_entity* vehicle, g6_owned_vehicle* out) {
+    uint32_t i, vid;
+    g6_status s = inv_gate();
+    if (s != G6_OK) return s;
+    if (!vehicle || !out) return G6_E_INVALID_ARG;
+    memset(out, 0, sizeof *out);
+    if (!vehicle->lo) return G6_E_NOT_FOUND;
+    vid = inv_decor_of(vehicle->lo);
+    if (!vid) return G6_E_NOT_FOUND;
+    for (i = 0; i < g_inv_ncars; ++i)
+        if (g_inv_cars[i].vehicle_id == vid) { *out = g_inv_cars[i]; return G6_OK; }
+    return G6_E_NOT_FOUND;
+}
+static g6_status G6_CALL inv_can_store(const g6_entity* vehicle, uint32_t estate, uint32_t flag, int32_t* can, int32_t* reason) {
+    g6_status s = inv_gate();
+    (void)estate;
+    if (s != G6_OK) return s;
+    if (!vehicle || !can || !reason || flag > 1 || !vehicle->lo) return G6_E_INVALID_ARG;
+    *can = g_inv_can;
+    *reason = g_inv_reason;
+    return G6_OK;
+}
+static const g6_inventory_api g_inventory_api = {
+    sizeof(g6_inventory_api), G6_INVENTORY_ABI_MAJOR, G6_INVENTORY_ABI_MINOR,
+    inv_status, inv_local_player, inv_from_ped, inv_from_id, inv_money_get, inv_money_read,
+    inv_owned, inv_vehicle_id_of, inv_record_of, inv_can_store,
+};
+static const g6_inventory_api* G6_CALL host_inventory(void) { inv_ready(); return &g_inventory_api; }
+
+/* Scenario controls. set_balance creates the inventory when missing; a slot outside the five balance slots is kept
+   as one extra slot per inventory (money_get answers it, the total ignores it). */
+G6_EXPORT g6_status G6_CALL g6_mock_inventory_set_balance(uint32_t id, uint32_t slot, int64_t value) {
+    mock_inv* v;
+    int64_t* p;
+    inv_ready();
+    if (!(v = inv_find(id, 1))) return G6_E_INVALID_ARG;
+    if ((p = inv_slot(v, slot)) != NULL) *p = value;
+    else { v->other_slot = slot; v->other = value; }
+    return G6_OK;
+}
+G6_EXPORT void G6_CALL g6_mock_inventory_clear_cars(void) { inv_ready(); g_inv_ncars = 0; }
+G6_EXPORT g6_status G6_CALL g6_mock_inventory_add_car(uint32_t vehicle_id, uint32_t estate, uint32_t car_slot) {
+    inv_ready();
+    if (g_inv_ncars >= MOCK_INV_CARS || vehicle_id == 0) return G6_E_INVALID_ARG;
+    inv_add_car(g_inv_ncars + 1, vehicle_id, estate, car_slot);
+    return G6_OK;
+}
+G6_EXPORT g6_status G6_CALL g6_mock_inventory_decorate(uint64_t vehicle_lo, uint32_t vehicle_id) {
+    uint32_t i;
+    inv_ready();
+    if (!vehicle_lo) return G6_E_INVALID_ARG;
+    for (i = 0; i < MOCK_INV_DECOR; ++i)
+        if (g_inv_decor[i].lo == vehicle_lo) { g_inv_decor[i].vehicle_id = vehicle_id; return G6_OK; }
+    for (i = 0; i < MOCK_INV_DECOR; ++i)
+        if (!g_inv_decor[i].lo) { g_inv_decor[i].lo = vehicle_lo; g_inv_decor[i].vehicle_id = vehicle_id; return G6_OK; }
+    return G6_E_INTERNAL;
+}
+G6_EXPORT void G6_CALL g6_mock_inventory_store_answer(int32_t can, int32_t reason) {
+    inv_ready();
+    g_inv_can = can != 0;
+    g_inv_reason = reason;
+}
+G6_EXPORT void G6_CALL g6_mock_inventory_enable(int32_t on) { inv_ready(); g_inv_enabled = on != 0; }
+
 static const g6_host_api g_api = {
     sizeof(g6_host_api), G6_API_VERSION_MAJOR, G6_API_VERSION_MINOR,
     host_get_build_info, host_log,
@@ -1380,6 +1822,8 @@ static const g6_host_api g_api = {
     host_drivetrain,
     host_draw,
     host_settings,
+    host_inventory,
+    host_ui_apps,
 };
 
 G6_EXPORT int32_t G6_CALL g6_mock_ui_frame(void) {

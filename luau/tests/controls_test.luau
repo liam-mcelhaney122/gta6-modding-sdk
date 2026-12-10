@@ -25,6 +25,21 @@ assert(controls.GTA5_INDEX_TO_CONTROL[51] == controls.Control.CONTEXT, "GTA V in
 local untypedControl: any = controls.Control
 assert(untypedControl.COUNT == nil, "INPUT_COUNT is the enum sentinel, not a Control member")
 
+-- @gta6/control_bindings (generated, G-096): the game's controller diagram shows JUMP on X in STANDARD_LAYOUT and on
+-- A in the experimental layouts; AIM is bound only through a settings option.
+local bindings = require("@gta6/control_bindings")
+assert(bindings.INITIAL_LAYOUT == "STANDARD_LAYOUT", "initial layout")
+local jumpStd = bindings.defaultPad(controls.Control.JUMP)
+assert(#jumpStd == 1 and jumpStd[1] == "PAD_RLEFT", "JUMP is X in STANDARD_LAYOUT")
+local jumpExp = bindings.defaultPad("INPUT_JUMP", "EXPERIMENTAL_LAYOUT")
+assert(#jumpExp == 1 and jumpExp[1] == "PAD_RDOWN", "JUMP is A in EXPERIMENTAL_LAYOUT")
+assert(#bindings.defaultPad(controls.Control.AIM, "EXPERIMENTAL_LAYOUT") == 0, "AIM has no always-applied binding")
+assert(#bindings.optionBindings(controls.Control.AIM, "EXPERIMENTAL_LAYOUT") > 0, "AIM is bound by an option set")
+assert(string.find(bindings.describe(controls.Control.AIM, "EXPERIMENTAL_LAYOUT"), "settings option: LT", 1, true) == 1,
+	"describe falls back to option sets")
+assert(bindings.describe(0x12345678) == "unbound", "unknown key is unbound")
+assert(not pcall(bindings.defaultPad, controls.Control.JUMP, "NO_SUCH_LAYOUT"), "unknown layout raises")
+
 script.register("controls_test.check", function()
 	local seen = 0
 	while game.now() < 600 do

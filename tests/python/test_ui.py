@@ -273,7 +273,7 @@ class TestCAbiUi(unittest.TestCase):
         # gta6mod.h, x64: checked against the C compiler in sdk/tests/c/headers_check.cpp
         self.assertEqual(ctypes.sizeof(cabi.G6UiFrame), 32)
         self.assertEqual(ctypes.sizeof(cabi.G6UiFrameDesc), 32)
-        self.assertEqual(ctypes.sizeof(cabi.G6HostApi), 8 + 17 * 8)  # API 0.5: + input; 0.6: + vehicle_state, drivetrain; 0.7: + draw; 0.8: + settings
+        self.assertEqual(ctypes.sizeof(cabi.G6HostApi), 8 + 19 * 8)  # API 0.5: + input; 0.6: + vehicle_state, drivetrain; 0.7: + draw; 0.8: + settings; 0.9: + inventory; 0.10: + ui_apps
         self.assertEqual(ctypes.sizeof(cabi.G6UiApi), 8 + 26 * 8)   # UI ABI 1.1: + draw
         self.assertEqual(cabi.UI_API_SIZE_1_0, 8 + 25 * 8)
         self.assertIsNotNone(self.b.ui)

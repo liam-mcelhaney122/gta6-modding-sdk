@@ -26,6 +26,7 @@ manual_transmission/              folder name == mod.json "id"
   python/main.py                  a component of type "python"
   content/...                     a component of type "content" (file overlay)
   ui_content/**/*.zmt             a component of type "ui_content"
+  assets/assets.json + replace/ add/   a component of type "assets" (textures, script programs; sdk/docs/assets.md)
 ```
 
 Only `mod.json` is required. The folder names under it (`bin`, `luau`, ...) are a convention; `mod.json` gives the
@@ -107,6 +108,7 @@ Every `path` is relative to the package folder, uses `/`, and must stay inside i
 | `python` | the entry `.py` file; its folder is added to the module path | `g6_python.dll` | none |
 | `content` | a folder that mirrors a mount point | the runtime's vfs overlay (`[vfs] mode=overlay`) | `mount`: an existing mount point, e.g. `"platform:/"` |
 | `ui_content` | a folder of `.zmt` files laid out as `data/ui/ui_content/**` | the runtime (`[ui] content_overrides=1`) | none |
+| `assets` | a folder with `assets.json` and the built `replace/txd/*.#td`, `add/txd/*.#td`, `replace/script/*.#script`, `add/script/*.#script` (`sdk/docs/assets.md`) | the runtime (`[assets] replace=1`, `add_new=1`, `scripts=1`, `scripts_add=1`) | none |
 
 Not allowed in a package: plain native `.dll`/`.asi` mods that LarpCity loads itself. Those are not SDK mods
 (`mods_built_only_on_sdk` rule); they stay loose files as today.

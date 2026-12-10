@@ -103,4 +103,21 @@ function input.modalHeld(owner: string?): number
 	error("type stub")
 end
 
+-- Input ABI 1.2 (sdk/docs/input.md, "Host keymap"): false on an older runtime (setHostKeymap then errors,
+-- hostKeymapHeld returns 0).
+function input.hasHostKeymap(): boolean
+	error("type stub")
+end
+
+-- owner: a name ([a-z0-9_.-]{1,63}). While any owner holds it, the host (LarpCity, page extension 2) builds its keyboard
+-- stand-in pad without keys; a mod that injects pad input from keys holds it. caps() bit 8 says it reaches the host.
+function input.setHostKeymap(owner: string, active: boolean): boolean
+	error("type stub")
+end
+
+-- nil: how many owners hold it; otherwise 1 when that owner holds it, else 0.
+function input.hostKeymapHeld(owner: string?): number
+	error("type stub")
+end
+
 return input

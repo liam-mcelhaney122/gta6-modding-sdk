@@ -148,7 +148,7 @@ inline constexpr std::uint8_t kVehicle = 2;
 
 // Argument layouts of the second-entity natives (probe_natives.hpp), 1.0.2.1 handlers. Slot = 8 bytes.
 //   GET_PLAYERS_LAST_VEHICLE ">e"  handler 0x144501530: no argument; 16-byte return (re-db arity: ret extent 16).
-//   GET_CLOSEST_VEHICLE "wfui>e"   handler 0x144a824c0, core 0x144ab3780. re-db vector_params raw_reads
+//   GET_CLOSEST_VEHICLE "wfmi>e"   handler 0x144a824c0, core 0x144ab3780. re-db vector_params raw_reads
 //     [0,16 xmm16][16,4 float][24,8 gpr][32,4 gpr]: slots 0-1 packed position, 2 radius (f32), 3 model hash
 //     (0 = any: the core skips the model lookup when it is 0), 4 flags (bits 12..14 pick vehicle kinds; with none
 //     set only kinds 0, 3, 7 of CVehicle+0xfa pass; other bits not decoded). 16-byte return, zero when none.

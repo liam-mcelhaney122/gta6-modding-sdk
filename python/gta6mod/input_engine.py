@@ -23,7 +23,8 @@ NAME_MAX = 63
 
 GATE_UNFOCUSED, GATE_MENU, GATE_STOPPED, GATE_MODAL = 0x1, 0x2, 0x4, 0x8
 MAX_MODALS = 8
-CAP_CLAIM_PAGE, CAP_CLAIM_DISABLE, CAP_INJECT = 0x1, 0x2, 0x4
+MAX_KEYMAP_HOLDS = 8   # input ABI 1.2
+CAP_CLAIM_PAGE, CAP_CLAIM_DISABLE, CAP_INJECT, CAP_HOST_KEYMAP, CAP_KEY_TAPS = 0x1, 0x2, 0x4, 0x8, 0x10
 
 IN_BUTTON, IN_AXIS, IN_KEY = 1, 2, 3
 SLOT_ANY = 0xFF
@@ -51,6 +52,7 @@ _KEY_BY_CODE = {v: k for k, v in KEY_NAMES.items()}
 GI_BITS = {"START": 0x1, "BACK": 0x2, "A": 0x4, "B": 0x8, "X": 0x10, "Y": 0x20, "UP": 0x40, "DOWN": 0x80,
            "LEFT": 0x100, "RIGHT": 0x200, "LB": 0x400, "RB": 0x800, "LS": 0x1000, "RS": 0x2000}
 PAGE_CLAIM_LT, PAGE_CLAIM_RT = 0x1, 0x2
+PAGE_HOST_KEYMAP_OFF = 0x4   # extension 2: LarpCity's key-to-pad mapping steps aside
 
 
 def f32(v: float) -> float:
@@ -342,6 +344,7 @@ class Engine:
         self.pc_keys: set[int] = set()
         self.injectors: dict[str, tuple[Pad, int]] = {}
         self.modals: dict[str, object] = {}   # input ABI 1.1: owner -> the plugin that took it (insertion order)
+        self.keymap: dict[str, object] = {}   # input ABI 1.2: owners holding the host keymap off
 
     # ids: gen << 9 | index + 1
     def _id(self, i: int) -> int:
@@ -413,6 +416,8 @@ class Engine:
                 n += 1
         for name in [k for k, v in self.modals.items() if v is owner]:
             del self.modals[name]
+        for name in [k for k, v in self.keymap.items() if v is owner]:
+            del self.keymap[name]
         return n
 
     # -- the input modal (input ABI 1.1; g6_input_engine.h g6ie_modal_*)
@@ -436,6 +441,28 @@ class Engine:
 
     def modal_held(self, owner: str | None = None) -> int:
         return len(self.modals) if owner is None else int(owner in self.modals)
+
+    # -- the host keymap (input ABI 1.2; g6_input_engine.h g6ie_keymap_*)
+    def keymap_set(self, owner: str, active: bool, plugin=None) -> int:
+        if not valid_name(owner):
+            return E_INVALID_ARG
+        if owner in self.keymap:
+            if not active:
+                del self.keymap[owner]
+            return OK
+        if not active:
+            return OK
+        if len(self.keymap) >= MAX_KEYMAP_HOLDS:
+            return E_INTERNAL
+        self.keymap[owner] = plugin
+        return OK
+
+    def keymap_held(self, owner: str | None = None) -> int:
+        return len(self.keymap) if owner is None else int(owner in self.keymap)
+
+    def keymap_live(self) -> bool:
+        """Held, and the gate is not UNFOCUSED or STOPPED (the overlay menu and the modal keep it)."""
+        return bool(self.keymap) and not self.gate & (GATE_UNFOCUSED | GATE_STOPPED)
 
     def find(self, name: str) -> int:
         for i, a in enumerate(self.slots):
@@ -624,6 +651,8 @@ class Engine:
             if self.pc_flags & PAGE_CLAIM_RT and rt >= f32(TRIGGER_THRESHOLD):
                 flags |= PAGE_CLAIM_RT
             keys |= {k for k in self.pc_keys if k in self.phys.keys}
+        if self.keymap_live():
+            flags |= PAGE_HOST_KEYMAP_OFF   # not sticky: the hold itself is the state
         keys = {k for k in keys if k >= 8}
         self.pc_buttons, self.pc_flags, self.pc_keys = buttons, flags, keys
         return bool(buttons or flags or keys)

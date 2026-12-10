@@ -26,10 +26,11 @@ from . import input_engine as E
 from .input_engine import ActionState, Pad as PadState
 
 __all__ = ["Pad", "Key", "PadBit", "Token", "chord", "threshold", "ActionState", "PadState", "PyInput", "CInput",
-           "Scripted", "InputError", "CAP_CLAIM_PAGE", "CAP_CLAIM_DISABLE", "CAP_INJECT", "GATE_UNFOCUSED",
-           "GATE_MENU", "GATE_STOPPED", "GATE_MODAL"]
+           "Scripted", "InputError", "CAP_CLAIM_PAGE", "CAP_CLAIM_DISABLE", "CAP_INJECT", "CAP_HOST_KEYMAP",
+           "CAP_KEY_TAPS", "GATE_UNFOCUSED", "GATE_MENU", "GATE_STOPPED", "GATE_MODAL"]
 
 CAP_CLAIM_PAGE, CAP_CLAIM_DISABLE, CAP_INJECT = E.CAP_CLAIM_PAGE, E.CAP_CLAIM_DISABLE, E.CAP_INJECT
+CAP_HOST_KEYMAP, CAP_KEY_TAPS = E.CAP_HOST_KEYMAP, E.CAP_KEY_TAPS
 GATE_UNFOCUSED, GATE_MENU, GATE_STOPPED, GATE_MODAL = E.GATE_UNFOCUSED, E.GATE_MENU, E.GATE_STOPPED, E.GATE_MODAL
 
 
@@ -184,12 +185,22 @@ class PageSim:
     inject_slot: int = 0
     claims_live: bool = False
     inject_live: bool = False
+    ext_version: int = 1                                   # 2: HOST_KEYMAP_OFF and keys_pressed (input ABI 1.2)
+    keys_pressed: set[int] = field(default_factory=set)    # 0x100: what LarpCity's poll saw go down (taps)
+
+    def take_taps(self) -> set[int]:
+        """The runtime's side of keys_pressed: taken (and cleared) once per snapshot; mouse buttons are ignored."""
+        if self.ext_version < 2:
+            return set()
+        taps, self.keys_pressed = {k for k in self.keys_pressed if k >= 8}, set()
+        return taps
 
     def write_claims(self, e: E.Engine) -> None:
-        any_ = bool(e.pc_buttons or e.pc_flags or e.pc_keys)
+        flags = e.pc_flags if self.ext_version >= 2 else e.pc_flags & ~E.PAGE_HOST_KEYMAP_OFF
+        any_ = bool(e.pc_buttons or flags or e.pc_keys)
         if not any_ and not self.claims_live:
             return
-        self.claim_buttons, self.claim_flags, self.claim_keys = e.pc_buttons, e.pc_flags, set(e.pc_keys)
+        self.claim_buttons, self.claim_flags, self.claim_keys = e.pc_buttons, flags, set(e.pc_keys)
         if any_:
             self.claim_heartbeat = (self.claim_heartbeat + 1) & 0xFFFFFFFF
         self.claims_live = any_
@@ -229,6 +240,8 @@ class PyInput:
         for s, p in enumerate(self.scripted.pads()):
             r.pads[s] = p if p is not None else PadState()
         r.keys = self.scripted.keys()
+        if self.page is not None:
+            r.keys |= self.page.take_taps()   # extension 2: a tap reads down for one frame, as the runtime
         return r
 
     def ensure(self) -> None:
@@ -262,6 +275,7 @@ class PyInput:
     # -- API (the g6_input_api methods)
     def caps(self) -> int:
         return (E.CAP_CLAIM_PAGE | E.CAP_INJECT if self.page is not None else 0) | (
+            E.CAP_HOST_KEYMAP | E.CAP_KEY_TAPS if self.page is not None and self.page.ext_version >= 2 else 0) | (
             E.CAP_CLAIM_DISABLE if self.engine.claim_map else 0)
 
     def register(self, name: str, kind: int, bindings: str, label: str | None = None) -> int:
@@ -347,12 +361,30 @@ class PyInput:
     def modal_held(self, owner: str | None = None) -> int:
         return self.engine.modal_held(owner)
 
+    # input ABI 1.2: the host keymap (sdk/docs/input.md, "Host keymap")
+    has_host_keymap = True
+
+    def host_keymap(self, owner: str, active: bool) -> bool:
+        return self.engine.keymap_set(owner, bool(active)) == E.OK
+
+    def host_keymap_held(self, owner: str | None = None) -> int:
+        return self.engine.keymap_held(owner)
+
     # -- offline controls
     def set_page(self, present: bool) -> None:
         if present and self.page is None:
             self.page = PageSim()
         elif not present:
             self.page = None
+
+    def set_page_version(self, ext_version: int) -> None:
+        if self.page is not None:
+            self.page.ext_version = int(ext_version)
+
+    def page_tap(self, vk: int) -> None:
+        """LarpCity's poll saw `vk` go down (extension 2 keys_pressed)."""
+        if self.page is not None and 0 <= vk < 256:
+            self.page.keys_pressed.add(vk)
 
     def configure(self, ini_path: str | None) -> None:
         self.ini_path = ini_path
@@ -407,10 +439,14 @@ class G6InputApi(ctypes.Structure):
         # input ABI 1.1
         ("modal_set", ctypes.CFUNCTYPE(_st, ctypes.c_char_p, ctypes.c_int32)),
         ("modal_held", ctypes.CFUNCTYPE(ctypes.c_int32, ctypes.c_char_p)),
+        # input ABI 1.2
+        ("host_keymap_set", ctypes.CFUNCTYPE(_st, ctypes.c_char_p, ctypes.c_int32)),
+        ("host_keymap_held", ctypes.CFUNCTYPE(ctypes.c_int32, ctypes.c_char_p)),
     ]
 
 
 INPUT_API_SIZE_1_0 = G6InputApi.modal_set.offset   # what an input ABI 1.0 runtime has
+INPUT_API_SIZE_1_1 = G6InputApi.host_keymap_set.offset   # what an input ABI 1.1 runtime has
 
 
 INPUT_ABI_MAJOR = 1
@@ -502,7 +538,7 @@ class CInput:
     @property
     def has_modal(self) -> bool:
         """Input ABI 1.1 (the modal calls); False on an older runtime."""
-        return self.t.size >= ctypes.sizeof(G6InputApi) and bool(self.t.modal_set) and bool(self.t.modal_held)
+        return self.t.size >= INPUT_API_SIZE_1_1 and bool(self.t.modal_set) and bool(self.t.modal_held)
 
     def modal(self, owner: str, active: bool) -> bool:
         if not self.has_modal:
@@ -513,3 +549,18 @@ class CInput:
         if not self.has_modal:
             return 0
         return int(self.t.modal_held(owner.encode() if owner is not None else None))
+
+    @property
+    def has_host_keymap(self) -> bool:
+        """Input ABI 1.2 (the host keymap calls); False on an older runtime."""
+        return self.t.size >= ctypes.sizeof(G6InputApi) and bool(self.t.host_keymap_set) and bool(self.t.host_keymap_held)
+
+    def host_keymap(self, owner: str, active: bool) -> bool:
+        if not self.has_host_keymap:
+            raise InputError("host keymap: the runtime predates input ABI 1.2")
+        return self.t.host_keymap_set(owner.encode(), 1 if active else 0) == 0
+
+    def host_keymap_held(self, owner: str | None = None) -> int:
+        if not self.has_host_keymap:
+            return 0
+        return int(self.t.host_keymap_held(owner.encode() if owner is not None else None))

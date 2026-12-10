@@ -682,17 +682,10 @@ void read_near(Json& j, Json& calls, const Snap& s) {
     vec3_slots(s.coords, pos);
     const std::uint64_t radius = float_slot(static_cast<float>(g_cfg.near_radius_m));
 
-    j.key("closest_vehicle").obj();
-    {
-        const std::uint64_t a[5] = { pos[0], pos[1], radius, NR::kClosestVehicleModelAny, NR::kClosestVehicleFlags };
-        const CallOut c = call(calls, N::get_closest_vehicle, a, 5);
-        j.key("rc").i64(c.rc);
-        if (c.ok()) {
-            json_handle_info(j, calls, c.ret[0], c.ret[1], s);
-            if (!handle_null(c.ret[0], c.ret[1])) j.key("ptr_why").str(kNoObjectPath);
-        }
-    }
-    j.end_obj();
+    // GET_CLOSEST_VEHICLE is not called (0.2.1): live run lc2 (2026-12-09) faulted inside it on the probe's first
+    // sample with exactly these arguments (model 0, flags 0, radius 50) during the loading screen, the game's script
+    // threads stopped and the run had to be killed (gap.md G-185). It stays in the bound native table.
+    j.key("closest_vehicle").obj().key("skipped").str("GET_CLOSEST_VEHICLE faults in game (gap.md G-185); not called").end_obj();
 
     j.key("closest_ped").obj();
     {

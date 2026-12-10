@@ -54,6 +54,43 @@ expectError("number for a 16-byte handle", "expected a 16-byte handle buffer",
 	function() N.TASK.DOES_SCENARIO_POINT_EXIST(7 :: any) end)
 expectError("short 16-byte handle", "must be 16 bytes", function() N.TASK.DOES_SCENARIO_POINT_EXIST(buffer.create(8)) end)
 
+-- ------------------------------------------------------------------ raw 64-bit slots ('q')
+-- The runner's test-only echo (hash "G6ECHO" and two zero bytes, not a game native) returns its first slot as the low qword of a
+-- 16-byte result, so the exact 64 bits the host packed can be read back. A negative number travels as its 64-bit
+-- two's complement; a number outside [-2^63, 2^64) or NaN is an error.
+local echo = native.resolve("47364543484F0000", "q>e", "G6_TEST_ECHO", "verified")
+local function slot(v: number?): (number, number)
+	local b = native.call(echo, v)
+	return buffer.readu32(b, 0), buffer.readu32(b, 4)
+end
+local function expectSlot(v: number?, lo: number, hi: number)
+	local l, h = slot(v)
+	assert(l == lo and h == hi, string.format("q slot for %s: got %08X%08X, want %08X%08X", tostring(v), h, l, hi, lo))
+end
+expectSlot(-1, 0xFFFFFFFF, 0xFFFFFFFF)
+expectSlot(-2, 0xFFFFFFFE, 0xFFFFFFFF)
+expectSlot(-2 ^ 31, 0x80000000, 0xFFFFFFFF)
+expectSlot(-(2 ^ 32), 0, 0xFFFFFFFF)
+expectSlot(-(2 ^ 53), 0, 0xFFE00000)
+expectSlot(-(2 ^ 63), 0, 0x80000000)
+expectSlot(0, 0, 0)
+expectSlot(nil, 0, 0)  -- a 'q' slot defaults to 0
+expectSlot(0xFFFFFFFF, 0xFFFFFFFF, 0)
+expectSlot(2 ^ 53 - 1, 0xFFFFFFFF, 0x001FFFFF)
+expectSlot(2 ^ 53, 0, 0x00200000)
+expectSlot(2 ^ 53 + 2, 2, 0x00200000)
+expectSlot(2 ^ 63, 0, 0x80000000)
+expectSlot(2 ^ 64 - 2048, 0xFFFFF800, 0xFFFFFFFF)  -- the largest double below 2^64
+expectSlot(-1.75, 0xFFFFFFFF, 0xFFFFFFFF)          -- the fraction is cut toward zero
+expectError("2^64 in a q slot", "outside the 64-bit range", function() slot(2 ^ 64) end)
+expectError("below -2^63 in a q slot", "outside the 64-bit range", function() slot(-(2 ^ 63) - 4096) end)
+expectError("NaN in a q slot", "outside the 64-bit range", function() slot(0 / 0) end)
+expectError("inf in a q slot", "outside the 64-bit range", function() slot(math.huge) end)
+-- the generic u64 wrapper (no signature) packs its arguments the same way; its raw return is a double
+local echoRaw = native.resolve("47364543484F0000", "", "G6_TEST_ECHO", "verified")
+assert(native.call(echoRaw, -1) == 2 ^ 64, "raw -1 is 0xFFFFFFFFFFFFFFFF (2^64 as a double)")
+assert(native.call(echoRaw, 2 ^ 53) == 2 ^ 53, "raw 2^53")
+
 -- ------------------------------------------------------------------ packed Vector3 return and parameter
 local p = N.ENTITY.GET_ENTITY_COORDS(ped, true)
 assert(type(p) == "vector", "GET_ENTITY_COORDS returns a vector")

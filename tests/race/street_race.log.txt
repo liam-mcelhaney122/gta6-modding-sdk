@@ -1,0 +1,35 @@
+[INFO] street_race: observed natives allowed for this mod: 39
+[INFO] street_race: route 31 points, 300 m
+[INFO] street_race: countdown 3
+[INFO] street_race: countdown 2
+[INFO] street_race: countdown 1
+[INFO] street_race: go
+[INFO] street_race: ai3 checkpoint 1 lap 1 at 4960 ms
+[INFO] street_race: ai2 checkpoint 1 lap 1 at 5273 ms
+[INFO] street_race: ai1 checkpoint 1 lap 1 at 5400 ms
+[INFO] street_race: ai3 checkpoint 2 lap 1 at 8960 ms
+[INFO] street_race: ai2 checkpoint 2 lap 1 at 9818 ms
+[INFO] street_race: ai1 checkpoint 2 lap 1 at 10400 ms
+[INFO] street_race: ai3 checkpoint 3 lap 1 at 12960 ms
+[INFO] street_race: ai3 lap 1 in 12960 ms
+[INFO] street_race: ai2 checkpoint 3 lap 1 at 14368 ms
+[INFO] street_race: ai2 lap 1 in 14368 ms
+[INFO] street_race: ai1 checkpoint 3 lap 1 at 15408 ms
+[INFO] street_race: ai1 lap 1 in 15408 ms
+[INFO] street_race: ai3 checkpoint 1 lap 2 at 16960 ms
+[INFO] street_race: ai2 checkpoint 1 lap 2 at 18913 ms
+[INFO] street_race: ai1 checkpoint 1 lap 2 at 20408 ms
+[INFO] street_race: ai3 checkpoint 2 lap 2 at 20960 ms
+[INFO] street_race: ai2 checkpoint 2 lap 2 at 23459 ms
+[INFO] street_race: ai3 checkpoint 3 lap 2 at 24960 ms
+[INFO] street_race: ai3 lap 2 in 12000 ms
+[INFO] street_race: ai3 finished 1 at 24960 ms
+[INFO] street_race: ai1 checkpoint 2 lap 2 at 25408 ms
+[INFO] street_race: ai2 checkpoint 3 lap 2 at 28016 ms
+[INFO] street_race: ai2 lap 2 in 13648 ms
+[INFO] street_race: ai2 finished 2 at 28016 ms
+[INFO] street_race: ai1 checkpoint 3 lap 2 at 30416 ms
+[INFO] street_race: ai1 lap 2 in 15008 ms
+[INFO] street_race: ai1 finished 3 at 30416 ms
+[INFO] street_race: you did not finish
+[INFO] street_race: standings: ai3, ai2, ai1, you

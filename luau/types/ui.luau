@@ -217,6 +217,24 @@ function ui.objectiveDisplayed(): boolean
 	error("type stub")
 end
 
+-- The game's busy spinner (the "saving" indicator) with text; it stays until ui.busySpinnerOff(). _BUSYSPINNER_SET_TEXT
+-- turns slot 8 of the loading-indicator manager on at once and copies at most 127 bytes (a UTF-8 sequence cut at the
+-- end is dropped); a second call replaces the text (findings/phase5/43 §1). A native: call from a script, not a frame.
+-- UNVERIFIED LIVE (G-087): whether and where it is drawn is not confirmed; observed (allow_unverified in game).
+function ui.busySpinner(text: string): ()
+	error("type stub")
+end
+
+-- BUSYSPINNER_OFF: clears slot 8. Unverified live.
+function ui.busySpinnerOff(): ()
+	error("type stub")
+end
+
+-- BUSYSPINNER_IS_ON: slot 8's bit. Unverified live.
+function ui.busySpinnerIsOn(): boolean
+	error("type stub")
+end
+
 -- ui.draw: HUD drawing over g6_ui_draw_api (sdk/docs/ui_draw.md). Pixels of the back buffer (frame.width x
 -- frame.height), origin top-left, y down. Angles in radians: 0 points right, a growing angle turns clockwise on screen
 -- (pi/2 points down). Colors: draw.rgba(r, g, b [, a]) (bytes) or { r, g, b [, a] } floats 0..1. Each frame function
@@ -336,5 +354,65 @@ function draw.text(x: number, y: number, text: string, opts: TextOptions?): bool
 end
 
 ui.draw = draw
+
+-- ---------------------------------------------------------------- the game's own UI apps (API 0.10, sdk/docs/ui_apps.md)
+-- An app or state is a joaat hash or a name (hashed by the host). Reads work anywhere (no natives). appLaunch /
+-- appClose: from a script only; in game only with [runtime] mode=full and [ui_apps] calls=1. @gta6/phone turns the
+-- reads into opened / closed / screen events.
+export type AppId = number | string
+export type AppInfo = {
+	app: number,
+	bound: boolean,
+	registered: boolean,
+	active: boolean, -- the game's IsActive: appInfo("cellphone").active is true while the phone is open
+	running: boolean,
+	state: number, -- top of the app's flow-state stack; the app id when the stack is empty; 0 = unknown
+	stackDepth: number,
+	flags: number,
+	blocker: number,
+	phase: number,
+	why: string, -- "ok" | "unbound" | "no_registry" | "not_registered" | "bad_registry" | "unknown_layout" | "bad_app"
+}
+
+function ui.appsAvailable(): boolean
+	error("type stub")
+end
+
+-- 1 = reads bound, 2 = launch allowed now, 4 = close allowed now.
+function ui.appCaps(): number
+	error("type stub")
+end
+
+function ui.appInfo(app: AppId): AppInfo
+	error("type stub")
+end
+
+function ui.appIsActive(app: AppId): boolean
+	error("type stub")
+end
+
+function ui.appIsRunning(app: AppId): boolean
+	error("type stub")
+end
+
+function ui.appState(app: AppId): number
+	error("type stub")
+end
+
+-- Registered app ids, ascending.
+function ui.appList(): { number }
+	error("type stub")
+end
+
+-- Launch at a flow entry point (nil / 0 = the app's default). Returns ok, status, the game's answer (0 launched,
+-- 3 not found, 1 queued from a thread that does not own the registry).
+function ui.appLaunch(app: AppId, entry: AppId?): (boolean, string, number)
+	error("type stub")
+end
+
+-- The game's close message with flag 0; a true / non-zero flag is refused (its meaning is unknown).
+function ui.appClose(app: AppId, flag: (boolean | number)?): (boolean, string)
+	error("type stub")
+end
 
 return ui

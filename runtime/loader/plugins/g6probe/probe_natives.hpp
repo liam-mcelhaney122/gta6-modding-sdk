@@ -50,7 +50,7 @@ inline constexpr NativeSpec kNatives[] = {
     // Second entities for G-003 (read-only). Argument layouts from the handlers in the 1.0.2.1 image, see
     // probe_layout.hpp namespace nearby: re-db natives/script-vm.vector_params.json raw_reads plus disassembly.
     { N::get_players_last_vehicle,  "GET_PLAYERS_LAST_VEHICLE",  0x2F96E7720B0B19EAull, ">e",        false },
-    { N::get_closest_vehicle,       "GET_CLOSEST_VEHICLE",       0x52F45D033645181Bull, "wfui>e",    false },
+    { N::get_closest_vehicle,       "GET_CLOSEST_VEHICLE",       0x52F45D033645181Bull, "wfmi>e",    false },
     { N::get_closest_ped,           "GET_CLOSEST_PED",           0xC33AB876A77F8164ull, "wfbbEbbbi>b", false },
     { N::set_entity_coords,         "SET_ENTITY_COORDS",         0x06843DA7060A026Bull, "ewbbbbf>n", true  },
     { N::set_entity_health,         "SET_ENTITY_HEALTH",         0xAC2767ED8BDFAB15ull, "eieqq>n",   true  },

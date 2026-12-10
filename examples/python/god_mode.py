@@ -9,8 +9,8 @@ Twin of sdk/luau/examples/god_mode. Behaviour and log lines: sdk/docs/script_lay
 """
 from gta6mod.game import Control, Mod, player
 
-# Config: a GTA VI input action (sdk/docs/api/controls.md). Default GTA VI bindings are not known yet.
-KEY_TOGGLE = Control.DETONATE  # GTA V default key G
+# Config: a GTA VI input action (sdk/docs/api/controls.md). Default pad buttons: sdk/docs/api/control_bindings.md (no keyboard defaults in this build).
+KEY_TOGGLE = Control.DETONATE  # D-pad right (PAD_LRIGHT) in all three layouts; INPUT_CONTEXT is on D-pad right too
 CHECK_MS = 250
 
 m = Mod("god_mode")

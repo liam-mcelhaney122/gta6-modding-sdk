@@ -130,6 +130,7 @@ objects whose addresses go into slots, but no native call goes through ctypes.
 | `on_script_thread()` | true inside a plugin tick/stop/unload entry on this thread |
 | `input_api()` | address of the runtime's `g6_input_api` table (API 0.5), else 0 (`gta6mod.input.CInput` binds it) |
 | `draw_api()` | address of the runtime's `g6_draw_api` table (API 0.7), else 0 (`gta6mod.draw.CDraw` binds it; docs/draw_python_luau.md) |
+| `ui_apps_api()` | address of the runtime's `g6_ui_apps_api` table (API 0.10), else 0 (`gta6mod.ui_apps.CUiApps` binds it; docs/ui_apps.md) |
 | `watch(on[, budget_ms])`, `set_budget_exception(cls)` | watchdog control, used by `host.py` |
 
 A status other than 0 raises `NativeError`; `G6_E_ONLINE_SESSION` raises its subclass `GuardClosed`.

@@ -1,0 +1,28 @@
+{
+  "format": 1,
+  "id": "keyboard",
+  "name": "Keyboard",
+  "version": "0.1.0",
+  "authors": [
+    "VXNQR"
+  ],
+  "description": "LarpCity's keyboard-to-controller mapping rebuilt on the SDK: Classic PC keys, keyboard driving, pilot-seat keys, all rebindable.",
+  "license": "MIT",
+  "game": {
+    "builds": [
+      "1.0.2.1"
+    ]
+  },
+  "requires": {
+    "api": {
+      "major": 0,
+      "minor": 8
+    }
+  },
+  "components": [
+    {
+      "type": "plugin",
+      "path": "bin/keyboard.dll"
+    }
+  ]
+}

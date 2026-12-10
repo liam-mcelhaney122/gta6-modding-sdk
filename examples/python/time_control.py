@@ -10,9 +10,9 @@ Twin of sdk/luau/examples/time_control. Behaviour and log lines: sdk/docs/script
 """
 from gta6mod.game import Control, Mod, clock, world
 
-# Config: GTA VI input actions (sdk/docs/api/controls.md). Default GTA VI bindings are not known yet.
-KEY_TIME_SCALE = Control.MULTIPLAYER_INFO  # GTA V default key Z
-KEY_HOUR = Control.SPECIAL_ABILITY  # GTA V SPECIAL_ABILITY_SECONDARY (B) does not exist in GTA VI
+# Config: GTA VI input actions (sdk/docs/api/controls.md). Default pad buttons: sdk/docs/api/control_bindings.md (no keyboard defaults in this build).
+KEY_TIME_SCALE = Control.MULTIPLAYER_INFO  # View (PAD_SELECT) in all three layouts
+KEY_HOUR = Control.SPECIAL_ABILITY  # bound only by settings-option sets (LS+RS chord, LS, RS or View by setting)
 TAP_MS = 300  # a press up to this long is a tap
 RESET_HOLD_MS = 1000
 SCALES = (1.0, 0.5, 0.2)

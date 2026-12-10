@@ -45,7 +45,7 @@ For lower-level scheduling, `gta6mod.script.register(name)` decorates a function
 
 `Ped` adds `set_can_ragdoll(on)`, `in_vehicle()`, `vehicle()` and `put_into(vehicle, seat=SEAT_DRIVER)`. The default driver seat `-1` is confirmed from the handler and story-script call sites, not yet in game. `Vehicle.repair()` repairs a vehicle. `Vehicle.spawn(model, position, heading=0.0, timeout_ms=2000)` is a generator: use `vehicle = yield from Vehicle.spawn(...)`; it returns a `Vehicle` or `None`. Its create-vehicle native is unverified.
 
-`Vector3` holds `x`, `y`, and `z`. `models.hash_of(model)` hashes a name or converts an integer to a 32-bit hash; `models.is_valid(model)` checks it. `yield from models.request(model, timeout_ms=2000)` returns a boolean and releases the request on timeout or cancellation. On success call `models.release(model)` when finished. The spawn helper handles release after creation.
+`Vector3` holds `x`, `y`, and `z`. `models.hash_of(model)` (also `models.key`) turns a name into its 64-bit GTA VI model key (`gta6mod.model_key`, MurmurHash3 h1 of the lower-cased name, G-131) or takes an integer key unchanged; `models.is_valid(model)` checks it. `yield from models.request(model, timeout_ms=2000)` returns a boolean and releases the request on timeout or cancellation. On success call `models.release(model)` when finished. The spawn helper handles release after creation.
 
 ## World, clock and controls
 
@@ -61,7 +61,7 @@ For lower-level scheduling, `gta6mod.script.register(name)` decorates a function
 | `controls.just_pressed(action, pad=0)`, `pressed`, `just_released`, `released`, `normal` | Query control state (`normal` is the analogue value). |
 | `controls.disable(action, pad=0)`, `enable(action, pad=0)` | Disable (or enable) the action for the current frame; call each tick to keep it disabled. |
 
-An `action` is a `Control` member, a script key (int) or an `"INPUT_*"` name; `pad` is a `ControlGroup` (default `PLAYER_CONTROL`, 0). The 858 actions of this build are listed in [the controls reference](../api/controls.md); which button triggers each one in game is not known yet. Hotkey rules (chords, taps, holds) are in the [script layer design](../script_layer.md). Mock control and world behavior is described in the [script layer design](../script_layer.md#mock-world-offline).
+An `action` is a `Control` member, a script key (int) or an `"INPUT_*"` name; `pad` is a `ControlGroup` (default `PLAYER_CONTROL`, 0). The 858 actions of this build are listed in [the controls reference](../api/controls.md); the default pad button of each one, per controller layout, is in [control_bindings.md](../api/control_bindings.md) (`gta6mod.control_bindings`; no keyboard defaults exist in this build). Hotkey rules (chords, taps, holds) are in the [script layer design](../script_layer.md). Mock control and world behavior is described in the [script layer design](../script_layer.md#mock-world-offline).
 
 ## Runtime and native calls
 

@@ -287,6 +287,109 @@ int main(void) {
         CHECK(in->action_unregister(nav) == G6_OK);
     }
 
+    /* ---- input ABI 1.2: the host keymap and key taps (page extension 2, docs/larp_input_page_v2.md) */
+    {
+        g6_input_api v11;
+        g6_input_frame f;
+        g6_input_action_desc kd = { sizeof kd, G6_INPUT_DIGITAL, "t.tap", "KEY_0x47", NULL };   /* G */
+        g6_input_action tap = 0;
+        uint32_t hb2;
+        CHECK(g6_input_has_host_keymap(in) && in->abi_minor >= 2);
+        v11 = *in;
+        v11.size = (uint32_t)G6_INPUT_API_SIZE_1_1;                             /* an input ABI 1.1 table */
+        CHECK(!g6_input_has_host_keymap(&v11) && g6_input_has_modal(&v11));
+        /* extension 1: no capability; a hold is kept but bit 2 is never written */
+        CHECK((in->caps() & (G6_INPUT_CAP_HOST_KEYMAP | G6_INPUT_CAP_KEY_TAPS)) == 0);
+        CHECK(in->host_keymap_set("kb", 1) == G6_OK && in->host_keymap_held("kb") == 1 && in->host_keymap_held(NULL) == 1);
+        g6_mock_step(16);
+        CHECK((u32_at(page, P_CLAIM_FLAGS) & 0x4u) == 0);
+        /* extension 2 */
+        g6_mock_input_page_version(2);
+        CHECK((in->caps() & (G6_INPUT_CAP_HOST_KEYMAP | G6_INPUT_CAP_KEY_TAPS)) == (G6_INPUT_CAP_HOST_KEYMAP | G6_INPUT_CAP_KEY_TAPS));
+        g6_mock_step(16);
+        CHECK(u32_at(page, P_CLAIM_FLAGS) == 0x4u && u32_at(page, P_CLAIM_BUTTONS) == 0);
+        hb = u32_at(page, P_CLAIM_HB);
+        g6_mock_step(16);
+        CHECK(u32_at(page, P_CLAIM_HB) == hb + 1);                              /* the hold keeps the heartbeat */
+        CHECK(in->host_keymap_set("kb", 1) == G6_OK && in->host_keymap_held(NULL) == 1);   /* again: no change */
+        CHECK(in->host_keymap_set("Bad Name", 1) == G6_E_INVALID_ARG && in->host_keymap_set(NULL, 1) == G6_E_INVALID_ARG);
+        CHECK(in->host_keymap_set("nobody", 0) == G6_OK && in->host_keymap_held(NULL) == 1);
+        /* a claim beside it: both in the words */
+        CHECK(in->claim_set(up, 1) == G6_OK);
+        g6_mock_step(16);
+        CHECK(u32_at(page, P_CLAIM_FLAGS) == 0x4u && u32_at(page, P_CLAIM_BUTTONS) == GI_RB);
+        CHECK(in->claim_set(up, 0) == G6_OK);
+        g6_mock_step(16);
+        CHECK(u32_at(page, P_CLAIM_FLAGS) == 0x4u && u32_at(page, P_CLAIM_BUTTONS) == 0);
+        /* the modal does not suspend it; the overlay menu keeps it; focus loss drops it */
+        CHECK(in->modal_set("menu", 1) == G6_OK);
+        g6_mock_step(16);
+        CHECK(u32_at(page, P_CLAIM_FLAGS) == 0x4u);
+        CHECK(in->modal_set("menu", 0) == G6_OK);
+        g6_mock_input_set_gate(G6_INPUT_GATE_MENU);
+        g6_mock_step(16);
+        CHECK(u32_at(page, P_CLAIM_FLAGS) == 0x4u);
+        g6_mock_input_set_gate(G6_INPUT_GATE_UNFOCUSED);
+        g6_mock_step(16);
+        CHECK(u32_at(page, P_CLAIM_FLAGS) == 0);
+        hb2 = u32_at(page, P_CLAIM_HB);
+        g6_mock_step(16);
+        CHECK(u32_at(page, P_CLAIM_HB) == hb2);                                 /* nothing to hold: no heartbeat */
+        g6_mock_input_set_gate(0);
+        g6_mock_step(16);
+        CHECK(u32_at(page, P_CLAIM_FLAGS) == 0x4u && u32_at(page, P_CLAIM_HB) == hb2 + 1);
+        /* given back: zeros once, then the heartbeat stops */
+        CHECK(in->host_keymap_set("kb", 0) == G6_OK && in->host_keymap_held(NULL) == 0);
+        g6_mock_step(16);
+        CHECK(u32_at(page, P_CLAIM_FLAGS) == 0);
+        hb2 = u32_at(page, P_CLAIM_HB);
+        g6_mock_step(16);
+        CHECK(u32_at(page, P_CLAIM_HB) == hb2);
+
+        /* taps: a key LarpCity saw go down between two snapshots reads down for exactly one frame */
+        CHECK(in->action_register(&kd, &tap) == G6_OK);
+        state_of(in, tap);
+        g6_mock_step(16);
+        g6_mock_input_page_tap('G');
+        s = state_of(in, tap);
+        CHECK(s.just_pressed && s.pressed);
+        CHECK(in->key_down('G') == 1);
+        CHECK(u32_at(page, 0x100 + 4 * ('G' / 32)) == 0);                       /* taken: the word is 0 again */
+        g6_mock_step(16);
+        s = state_of(in, tap);
+        CHECK(!s.pressed && s.just_released);
+        CHECK(in->key_down('G') == 0);
+        /* a tap while held changes nothing; a tap while gated is dropped */
+        CHECK(g6_mock_input_set_key('G', 1) == G6_OK);
+        g6_mock_step(16);
+        CHECK(state_of(in, tap).just_pressed);
+        g6_mock_input_page_tap('G');
+        g6_mock_step(16);
+        s = state_of(in, tap);
+        CHECK(s.pressed && !s.just_pressed);
+        CHECK(g6_mock_input_set_key('G', 0) == G6_OK);
+        g6_mock_step(16);
+        state_of(in, tap);
+        g6_mock_step(16);
+        g6_mock_input_set_gate(G6_INPUT_GATE_UNFOCUSED);
+        g6_mock_input_page_tap('G');
+        CHECK(!state_of(in, tap).pressed);
+        g6_mock_step(16);
+        g6_mock_input_set_gate(0);
+        CHECK(!state_of(in, tap).pressed);                                       /* not replayed after the gate */
+        /* mouse buttons in the tap words are ignored (and still taken) */
+        g6_mock_step(16);
+        g6_mock_input_page_tap(0x01);
+        CHECK(in->key_down(0x01) == 0);
+        CHECK(u32_at(page, 0x100) == 0);
+        g6_mock_step(16);
+        memset(&f, 0, sizeof f);
+        f.size = sizeof f;
+        CHECK(in->frame_info(&f) == G6_OK && f.gate == 0);
+        CHECK(in->action_unregister(tap) == G6_OK);
+        g6_mock_input_page_version(1);
+    }
+
     /* ---- unregister: stale ids are refused */
     CHECK(in->action_unregister(up) == G6_OK);
     memset(&s, 0, sizeof s);

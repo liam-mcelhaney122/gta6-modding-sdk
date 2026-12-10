@@ -12,8 +12,8 @@ Twin of sdk/luau/examples/waypoint_teleport. Behaviour and log lines: sdk/docs/s
 """
 from gta6mod.game import Control, Mod, Vector3, player, world
 
-# Config: a GTA VI input action (sdk/docs/api/controls.md). Default GTA VI bindings are not known yet.
-KEY_TELEPORT = Control.VEH_DUCK  # GTA V default key X
+# Config: a GTA VI input action (sdk/docs/api/controls.md). Default pad buttons: sdk/docs/api/control_bindings.md (no keyboard defaults in this build).
+KEY_TELEPORT = Control.VEH_DUCK  # hold X 200 ms in STANDARD_LAYOUT, hold B 200 ms in the experimental layouts
 GROUND_TIMEOUT_MS = 1500
 LIFT = 1.0  # metres above the ground
 

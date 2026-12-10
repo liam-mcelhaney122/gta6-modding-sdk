@@ -8,6 +8,7 @@ from __future__ import annotations
 import math
 from typing import Generator
 
+from ..model_key import as_model_key
 from ..types import Vector3
 from . import names as n
 from .core import hash_of, now, wait
@@ -92,6 +93,8 @@ class Entity:
 
     @property
     def model(self) -> int:
+        """GET_ENTITY_MODEL: the 64-bit model key (the handler returns the qword at model info +0x60, G-131); compare
+        it with ``models.hash_of(name)``. 0 when the entity has none."""
         return n.entity.get_model(self.handle)
 
     @property
@@ -225,7 +228,9 @@ class Vehicle(Entity):
         if not (yield from models.request(h, timeout_ms)):
             return None
         p = _vec(position)
-        veh = Vehicle(n.vehicle.create(h, p.x, p.y, p.z, float(heading), False, False, False))
+        # CREATE_VEHICLE is still the GTA V seed hash (no 1.0.2.1 handler; the game's creator A721084C169B6AD6 is
+        # Task-based and not wrapped, G-082). Its seed slot is a 32-bit Hash, so it gets the key's low 32 bits.
+        veh = Vehicle(n.vehicle.create(h & 0xFFFFFFFF, p.x, p.y, p.z, float(heading), False, False, False))
         models.release(h)
         return veh if veh else None
 
@@ -245,17 +250,24 @@ decor = _Decor()
 
 
 class _Models:
-    """Model streaming. Models are names (hashed with joaat) or hashes."""
+    """Model streaming. A model is a name or its 64-bit GTA VI model key (G-131, ``gta6mod.model_key``): the
+    MurmurHash3 h1 of the lower-cased name, not GTA V's 32-bit joaat. REQUEST_MODEL, HAS_MODEL_LOADED,
+    IS_MODEL_VALID and SET_MODEL_AS_NO_LONGER_NEEDED (the observed hashes) compare the full qword
+    (re-db script-vm.model_keys.json)."""
 
     @staticmethod
     def hash_of(model) -> int:
-        return hash_of(model) if isinstance(model, str) else int(model) & 0xFFFFFFFF
+        """The 64-bit model key of a name, or an int key unchanged (a negative int as its two's complement); an
+        int outside the 64-bit range is an error, never cut."""
+        return as_model_key(model)
+
+    key = hash_of
 
     def is_valid(self, model) -> bool:
         return n.streaming.is_model_valid(self.hash_of(model))
 
     def request(self, model, timeout_ms: int = 2000) -> Generator[object, None, bool]:
-        """Request a model and wait until it is loaded. ``ok = yield from models.request("adder")``."""
+        """Request a model and wait until it is loaded. ``ok = yield from models.request("enduro")``."""
         h = self.hash_of(model)
         n.streaming.request_model(h, False)
         loaded = False
