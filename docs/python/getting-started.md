@@ -18,7 +18,7 @@ Alternatively, install the SDK into an environment with `python -m pip install -
 python -m gta6mod run sdk\examples\python\god_mode.py --ms 2000 --press INPUT_DETONATE@496
 ```
 
-The output includes a `god mode ON` log and a final summary of native calls, live scripts and errors. `INPUT_DETONATE` is a GTA VI input action (its script key, `joaat("input_detonate")`); which button triggers it in game is not known yet. Mock events fire on matching ticks; the default frame interval is 16 ms, so use multiples of 16 for event times.
+The output includes a `god mode ON` log and a final summary of native calls, live scripts and errors. `INPUT_DETONATE` is a GTA VI input action (its script key, `joaat("input_detonate")`); its default pad button is D-pad right in all three controller layouts ([control_bindings.md](../api/control_bindings.md)). Mock events fire on matching ticks; the default frame interval is 16 ms, so use multiples of 16 for event times.
 
 ## Create a mod
 

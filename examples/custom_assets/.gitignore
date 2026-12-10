@@ -1,0 +1,4 @@
+# built by build.cmd (rsc8go txdbuild); the replacement is built against the player's own dump
+assets/replace/
+assets/add/
+build/

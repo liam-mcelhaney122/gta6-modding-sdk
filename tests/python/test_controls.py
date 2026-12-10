@@ -69,6 +69,48 @@ class TestGenerated(unittest.TestCase):
         self.assertEqual([int(g) for g in controls.ControlGroup], [0, 1, 2])
 
 
+class TestDefaultBindings(unittest.TestCase):
+    """gta6mod.control_bindings (G-096). Expected pads are the game's own controller diagram (data/settings), an
+    independent file from the decoded data/control/common: JUMP is X in STANDARD_LAYOUT and A in the experimental
+    layouts; the left-handed layout swaps the triggers."""
+
+    def setUp(self):
+        from gta6mod import control_bindings
+        self.b = control_bindings
+
+    def test_layouts(self):
+        self.assertEqual(set(self.b.LAYOUTS),
+                         {"STANDARD_LAYOUT", "EXPERIMENTAL_LAYOUT", "EXPERIMENTAL_LEFT_HANDED_LAYOUT"})
+        self.assertEqual(self.b.INITIAL_LAYOUT, "STANDARD_LAYOUT")
+        with self.assertRaises(ValueError):
+            self.b.default_pad(controls.Control.JUMP, "NO_SUCH_LAYOUT")
+
+    def test_diagram_agreement(self):
+        C = controls.Control
+        self.assertEqual(self.b.default_pad(C.JUMP, "STANDARD_LAYOUT"), ("PAD_RLEFT",))
+        self.assertEqual(self.b.default_pad(C.JUMP, "EXPERIMENTAL_LAYOUT"), ("PAD_RDOWN",))
+        self.assertEqual(self.b.default_pad(C.ATTACK, "EXPERIMENTAL_LAYOUT"), ("PAD_R2",))
+        self.assertEqual(self.b.default_pad(C.ATTACK, "EXPERIMENTAL_LEFT_HANDED_LAYOUT"), ("PAD_L2",))
+        self.assertEqual(self.b.default_pad("INPUT_JUMP"), ("PAD_RLEFT",))     # string, initial layout
+
+    def test_option_only_actions(self):
+        C = controls.Control
+        self.assertEqual(self.b.default_pad(C.AIM, "EXPERIMENTAL_LAYOUT"), ())
+        self.assertTrue(self.b.option_bindings(C.AIM, "EXPERIMENTAL_LAYOUT"))
+        self.assertTrue(self.b.describe(C.AIM, "EXPERIMENTAL_LAYOUT").startswith("settings option: LT (PAD_L2)"))
+        self.assertEqual(self.b.describe(0x12345678), "unbound")
+
+    def test_rows_are_actions_or_flagged(self):
+        sources = set(self.b.PAD_LABEL) | {"#413ee74c", "#32bfca4e"}
+        for lay, rows in list(self.b.BINDINGS.items()) + [(k, [r[2:] for r in v])
+                                                          for k, v in self.b.OPTION_BINDINGS.items()]:
+            for key, pads, _reading, _set in rows:
+                for p in pads:
+                    self.assertIn(p.split("[")[0], sources, (lay, hex(key)))
+        named = sum(1 for k, *_ in self.b.BINDINGS["STANDARD_LAYOUT"] if controls.is_action(k))
+        self.assertGreater(named, 500)
+
+
 class TestScriptLayer(unittest.TestCase):
     def test_scenario_press_spec(self):
         self.assertEqual(scenario.parse("press", "INPUT_CONTEXT@16").value, controls.Control.CONTEXT)

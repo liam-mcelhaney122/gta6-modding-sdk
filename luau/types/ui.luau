@@ -217,6 +217,24 @@ function ui.objectiveDisplayed(): boolean
 	error("type stub")
 end
 
+-- The game's busy spinner (the "saving" indicator) with text; it stays until ui.busySpinnerOff(). _BUSYSPINNER_SET_TEXT
+-- turns slot 8 of the loading-indicator manager on at once and copies at most 127 bytes (a UTF-8 sequence cut at the
+-- end is dropped); a second call replaces the text (findings/phase5/43 §1). A native: call from a script, not a frame.
+-- UNVERIFIED LIVE (G-087): whether and where it is drawn is not confirmed; observed (allow_unverified in game).
+function ui.busySpinner(text: string): ()
+	error("type stub")
+end
+
+-- BUSYSPINNER_OFF: clears slot 8. Unverified live.
+function ui.busySpinnerOff(): ()
+	error("type stub")
+end
+
+-- BUSYSPINNER_IS_ON: slot 8's bit. Unverified live.
+function ui.busySpinnerIsOn(): boolean
+	error("type stub")
+end
+
 -- ui.draw: HUD drawing over g6_ui_draw_api (sdk/docs/ui_draw.md). Pixels of the back buffer (frame.width x
 -- frame.height), origin top-left, y down. Angles in radians: 0 points right, a growing angle turns clockwise on screen
 -- (pi/2 points down). Colors: draw.rgba(r, g, b [, a]) (bytes) or { r, g, b [, a] } floats 0..1. Each frame function

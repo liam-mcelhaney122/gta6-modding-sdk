@@ -132,6 +132,7 @@ Python: `from gta6mod import natives as N`. Luau: `local N = require("@gta6/nati
 - C: `int G6_ENTITY_DOES_ENTITY_EXIST(const g6_host_api* api, g6_entity entity)`
 - Python: `N.ENTITY.DOES_ENTITY_EXIST(entity: int) -> bool`
 - Luau: `N.ENTITY.DOES_ENTITY_EXIST(entity: buffer | number): boolean`
+- note: GTA V hash, absent in 1.0.2.1 (no wrapper carries its self-id). The GTA VI native is ENTITY.DOES_ENTITY_EXIST_1677 (0xD42BD6EB2E0F1677, handler 0x143c07510, signature e>b).
 
 ### DOES_ENTITY_EXIST_1677
 
@@ -232,6 +233,7 @@ Python: `from gta6mod import natives as N`. Luau: `local N = require("@gta6/nati
 - C: `g6_vec3 G6_ENTITY_GET_ENTITY_COORDS(const g6_host_api* api, g6_entity entity, int alive)`
 - Python: `N.ENTITY.GET_ENTITY_COORDS(entity: int, alive: bool) -> Vector3`
 - Luau: `N.ENTITY.GET_ENTITY_COORDS(entity: buffer | number, alive: boolean): vector`
+- note: GTA V hash, absent in 1.0.2.1 (no wrapper carries its self-id). The GTA VI native is ENTITY.GET_ENTITY_COORDS_F44D (0xA86D5F069399F44D, handler 0x143c09d00, signature ebb>w).
 
 ### GET_ENTITY_COORDS_F44D
 
@@ -259,6 +261,7 @@ Python: `from gta6mod import natives as N`. Luau: `local N = require("@gta6/nati
 - C: `float G6_ENTITY_GET_ENTITY_HEADING(const g6_host_api* api, g6_entity entity)`
 - Python: `N.ENTITY.GET_ENTITY_HEADING(entity: int) -> float`
 - Luau: `N.ENTITY.GET_ENTITY_HEADING(entity: buffer | number): number`
+- note: GTA V hash, absent in 1.0.2.1 (no wrapper carries its self-id). The GTA VI native is ENTITY.GET_ENTITY_HEADING_5507 (0xC230DD956E2F5507, handler 0x143c09ed0, signature e>f).
 
 ### GET_ENTITY_HEADING_5507
 
@@ -277,6 +280,7 @@ Python: `from gta6mod import natives as N`. Luau: `local N = require("@gta6/nati
 - C: `int32_t G6_ENTITY_GET_ENTITY_HEALTH(const g6_host_api* api, g6_entity entity)`
 - Python: `N.ENTITY.GET_ENTITY_HEALTH(entity: int) -> int`
 - Luau: `N.ENTITY.GET_ENTITY_HEALTH(entity: buffer | number): number`
+- note: GTA V hash, absent in 1.0.2.1 (no wrapper carries its self-id). The GTA VI native is ENTITY.GET_ENTITY_HEALTH_C0F7 (0x82368787EA73C0F7, handler 0x143c09f50, signature e>i).
 
 ### GET_ENTITY_HEALTH_C0F7
 

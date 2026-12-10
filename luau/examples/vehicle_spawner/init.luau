@@ -5,8 +5,8 @@
 
 local game = require("@gta6/game")
 
--- Config: a GTA VI input action (sdk/docs/api/controls.md). Default GTA VI bindings are not known yet.
-local KEY_SPAWN = game.Control.CONTEXT_SECONDARY -- GTA V default key Q
+-- Config: a GTA VI input action (sdk/docs/api/controls.md). Default pad buttons: sdk/docs/api/control_bindings.md (no keyboard defaults in this build).
+local KEY_SPAWN = game.Control.CONTEXT_SECONDARY -- D-pad left (PAD_LLEFT) in all three layouts
 -- A GTA VI vehicle model with script evidence (tier A, findings/phase5/42_spawning.md §7): the `native` script
 -- library compares GET_ENTITY_MODEL with its 64-bit key 0xC63881012176A9D4 (G-131).
 local MODEL = "enduro"

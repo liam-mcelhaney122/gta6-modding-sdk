@@ -16,4 +16,4 @@ Python: `from gta6mod import natives as N`. Luau: `local N = require("@gta6/nati
 - C: `void G6_SYSTEM_WAIT(const g6_host_api* api, int32_t ms)`
 - Python: `N.SYSTEM.WAIT(ms: int) -> None`
 - Luau: `N.SYSTEM.WAIT(ms: number): ()`
-- note: Yields the current script. In this SDK use script.wait()/runtime.wait(); the runtime maps it to its scheduler.
+- note: Yields the current script. In this SDK use script.wait()/runtime.wait(); the runtime maps it to its scheduler. GTA V hash, absent in 1.0.2.1: not a native in GTA VI: no handler, no builtin; the interpreter has no yield and scripts wait through async Task objects (findings/phase5/26 section 2); the SDK runtime maps script.wait() to its scheduler.

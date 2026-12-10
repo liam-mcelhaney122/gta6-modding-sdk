@@ -4,7 +4,7 @@
 
 [API index](../index.md) · [ABI and marshalling](../abi.md)
 
-389 natives in re-db namespace `VEHICLE`: 149 named, 240 unnamed, 1 **unverified** seed guesses. Confidence: high 148, low 240, none 1.
+390 natives in re-db namespace `VEHICLE`: 150 named, 240 unnamed, 1 **unverified** seed guesses. Confidence: high 148, low 240, medium 1, none 1.
 
 Unnamed natives have no cross-title name. The bindings expose them as `N.RAW.N_<hash>` (C `G6_N_<hash>`), and the namespace shown here is the re-db namespace, inferred from handler clustering where the provenance says `cluster:`. Their parameters are synthesised from the observed slot reads (`Any` = an untyped 8-byte slot, `float` where a 32-bit float load was seen).
 
@@ -38,6 +38,7 @@ Python: `from gta6mod import natives as N`. Luau: `local N = require("@gta6/nati
 - C: `g6_entity G6_VEHICLE_CREATE_VEHICLE(const g6_host_api* api, uint32_t modelHash, float x, float y, float z, float heading, int isNetwork, int bScriptHostVeh, int p7)`
 - Python: `N.VEHICLE.CREATE_VEHICLE(modelHash: int | str, x: float, y: float, z: float, heading: float, isNetwork: bool, bScriptHostVeh: bool, p7: bool) -> int`
 - Luau: `N.VEHICLE.CREATE_VEHICLE(modelHash: number | string, x: number, y: number, z: number, heading: number, isNetwork: boolean, bScriptHostVeh: boolean, p7: boolean): buffer`
+- note: GTA V hash, absent in 1.0.2.1: no GTA VI handler; the game's vehicle creator is the async A721084C169B6AD6 (handler 0x144a80260): one 0x60-byte spawn descriptor in, a Task object out, the handle read after the await (findings/phase5/42); not wrapped by the SDK. Vehicle.spawn keeps this seed and is refused on a real backend unless allow_unverified.
 
 ### DELETE_ALL_TRAINS
 
@@ -77,14 +78,14 @@ Python: `from gta6mod import natives as N`. Luau: `local N = require("@gta6/nati
 
 ### GET_CLOSEST_VEHICLE
 
-`0x52F45D033645181B` · sig `wfui>e` · params 4, argc_inferred 5, arg slots 5 · returns `Vehicle` · name: nativedb hash match (rdr3) · confidence **high** · status observed · handler RVA `0x4A824C0`
+`0x52F45D033645181B` · sig `wfmi>e` · params 4, argc_inferred 5, arg slots 5 · returns `Vehicle` · name: nativedb hash match (rdr3) · confidence **high** · status observed · handler RVA `0x4A824C0`
 
 - vector params: packed 16-byte Vector3 (`w`, 2 slots), measured in the handler: `coords` = nativedb x, y, z
 
 - nativedb form: `Vehicle GET_CLOSEST_VEHICLE(float x, float y, float z, float radius, Hash modelHash, int flags)`
-- C: `g6_entity G6_VEHICLE_GET_CLOSEST_VEHICLE(const g6_host_api* api, g6_vec3 coords, float radius, uint32_t modelHash, int32_t flags)`
+- C: `g6_entity G6_VEHICLE_GET_CLOSEST_VEHICLE(const g6_host_api* api, g6_vec3 coords, float radius, uint64_t modelHash, int32_t flags)`
 - Python: `N.VEHICLE.GET_CLOSEST_VEHICLE(coords: Vector3, radius: float, modelHash: int | str, flags: int) -> int`
-- Luau: `N.VEHICLE.GET_CLOSEST_VEHICLE(coords: vector, radius: number, modelHash: number | string, flags: number): buffer`
+- Luau: `N.VEHICLE.GET_CLOSEST_VEHICLE(coords: vector, radius: number, modelHash: string | number, flags: number): buffer`
 
 ### GET_DRIVER_OF_VEHICLE
 
@@ -3363,6 +3364,16 @@ Python: `from gta6mod import natives as N`. Luau: `local N = require("@gta6/nati
 - C: `void G6_VEHICLE__0xFFFE15B433300B8C(const g6_host_api* api, int32_t p0, int32_t p1, int32_t p2, uint64_t a3, uint64_t a4)`
 - Python: `N.VEHICLE._0xFFFE15B433300B8C(p0: int, p1: int, p2: int, a3: int = 0, a4: int = 0) -> None`
 - Luau: `N.VEHICLE._0xFFFE15B433300B8C(p0: number, p1: number, p2: number, a3: number?, a4: number?): ()`
+
+### _CREATE_VEHICLE_ASYNC
+
+`0xA721084C169B6AD6` · sig `iiiiiiiiiiiiii>i` · params 14, argc_inferred 14, arg slots 14 · returns `int` · name: behaviour-descriptive (not a nativedb name) · confidence **medium** · status observed · handler RVA `0x4A80260`
+
+- nativedb form: `int _CREATE_VEHICLE_ASYNC(Any, Any, Any, Any, Any, Any, Any, Any, Any, Any, Any, Any, Any, Any)`
+- C: `int32_t G6_VEHICLE__CREATE_VEHICLE_ASYNC(const g6_host_api* api, int32_t p0, int32_t p1, int32_t p2, int32_t p3, int32_t p4, int32_t p5, int32_t p6, int32_t p7, int32_t p8, int32_t p9, int32_t p10, int32_t p11, int32_t p12, int32_t p13)`
+- Python: `N.VEHICLE._CREATE_VEHICLE_ASYNC(p0: int, p1: int, p2: int, p3: int, p4: int, p5: int, p6: int, p7: int, p8: int, p9: int, p10: int, p11: int, p12: int, p13: int) -> int`
+- Luau: `N.VEHICLE._CREATE_VEHICLE_ASYNC(p0: number, p1: number, p2: number, p3: number, p4: number, p5: number, p6: number, p7: number, p8: number, p9: number, p10: number, p11: number, p12: number, p13: number): number`
+- provenance: method=observed-behaviour; slots 0-11: one 0x60-byte spawn struct by value (model key +0x0, packed position +0x20, heading +0x30; script-vm.spawn.observed.json), slot 12 a CancellationToken, slot 13 the Task type id; returns a script Task (0x14192d3c0) whose result (task+0x28) is the 16-byte vehicle handle; the model info must be a vehicle ((mi+0x99 & 7) == 5), failures set Task status 7 (0x1413a52c0); chain 0x144a80260 -> 0x144ab82c0 -> 0x144ab8800; call sites: 6 in 3 programs; findings/phase5/42_spawning.md
 
 ### _GET_NUM_CARS_FROM_TRAIN_CONFIG
 

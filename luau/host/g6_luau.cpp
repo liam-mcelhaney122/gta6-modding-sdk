@@ -651,15 +651,16 @@ static int l_ui_available(lua_State* L) {
 // verification policy and the 'T' marshalling are the usual ones). Natives: call from a script, not a frame.
 static int l_require(lua_State* L);
 
-static void push_uilog(lua_State* L, const char* fn) {
+static void push_named_native(lua_State* L, const char* ns, const char* fn) {
     lua_pushcfunction(L, l_require, "require");
     lua_pushstring(L, "@gta6/natives");
     lua_call(L, 1, 1);
-    lua_getfield(L, -1, "UILOG");
+    lua_getfield(L, -1, ns);
     lua_getfield(L, -1, fn);
     lua_remove(L, -2);
     lua_remove(L, -2);
 }
+static void push_uilog(lua_State* L, const char* fn) { push_named_native(L, "UILOG", fn); }
 
 static int l_ui_objective(lua_State* L) {
     g6_luau_host* h = host_of(L);
@@ -689,6 +690,27 @@ static int l_ui_clear_objective(lua_State* L) {
 // flag is set and its cached text is not empty; false once PRINT's display time has run out, or after CLEAR.
 static int l_ui_objective_displayed(lua_State* L) {
     push_uilog(L, "_UILOG_IS_CACHED_OBJECTIVE_DISPLAYED");
+    lua_call(L, 0, 1);
+    return 1;
+}
+
+// ui.busySpinner(text) / ui.busySpinnerOff() / ui.busySpinnerIsOn(): the game's busy spinner (findings/phase5/43 §1):
+// _BUSYSPINNER_SET_TEXT turns slot 8 of the loading-indicator manager on and copies at most 127 bytes of the String;
+// BUSYSPINNER_OFF clears it; BUSYSPINNER_IS_ON reads its bit. Natives: call from a script, not a frame. Unverified live.
+static int l_ui_busy_spinner(lua_State* L) {
+    const char* text = luaL_checkstring(L, 1);
+    push_named_native(L, "HUD", "_BUSYSPINNER_SET_TEXT");
+    lua_pushstring(L, text);
+    lua_call(L, 1, 0);
+    return 0;
+}
+static int l_ui_busy_spinner_off(lua_State* L) {
+    push_named_native(L, "HUD", "BUSYSPINNER_OFF");
+    lua_call(L, 0, 0);
+    return 0;
+}
+static int l_ui_busy_spinner_is_on(lua_State* L) {
+    push_named_native(L, "HUD", "BUSYSPINNER_IS_ON");
     lua_call(L, 0, 1);
     return 1;
 }
@@ -1438,6 +1460,8 @@ static const luaL_Reg kUiLib[] = {
     { "colorEdit", l_ui_color_edit }, { "plotLines", l_ui_plot_lines },
     { "objective", l_ui_objective }, { "clearObjective", l_ui_clear_objective },
     { "objectiveDisplayed", l_ui_objective_displayed },
+    { "busySpinner", l_ui_busy_spinner }, { "busySpinnerOff", l_ui_busy_spinner_off },
+    { "busySpinnerIsOn", l_ui_busy_spinner_is_on },
     { "appsAvailable", l_ui_apps_available }, { "appCaps", l_ui_app_caps }, { "appInfo", l_ui_app_info },
     { "appIsActive", l_ui_app_is_active }, { "appIsRunning", l_ui_app_is_running }, { "appState", l_ui_app_state },
     { "appList", l_ui_app_list }, { "appLaunch", l_ui_app_launch }, { "appClose", l_ui_app_close },

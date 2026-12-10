@@ -4,7 +4,7 @@
 
 [API index](../index.md) · [ABI and marshalling](../abi.md)
 
-158 natives in re-db namespace `CAMERA`: 68 named, 90 unnamed. Confidence: high 68, low 90.
+158 natives in re-db namespace `CAMERA`: 70 named, 88 unnamed. Confidence: high 68, low 88, medium 2.
 
 Unnamed natives have no cross-title name. The bindings expose them as `N.RAW.N_<hash>` (C `G6_N_<hash>`), and the namespace shown here is the re-db namespace, inferred from handler clustering where the provenance says `cluster:`. Their parameters are synthesised from the observed slot reads (`Any` = an untyped 8-byte slot, `float` where a 32-bit float load was seen).
 
@@ -837,15 +837,6 @@ Python: `from gta6mod import natives as N`. Luau: `local N = require("@gta6/nati
 - Luau: `N.RAW.N_8EC5D91A9BED112B(p0: number): number`
 - provenance: cluster:3nn_unanimous+argc
 
-### N_903759AF062760A6
-
-`0x903759AF062760A6` · sig `iiiiiiii>n` · params 8, argc_inferred 8, arg slots 8 · returns `void` · name: unnamed · confidence **low** · status observed · handler RVA `0x3CD38F0`
-
-- C: `void G6_N_903759AF062760A6(const g6_host_api* api, int32_t p0, int32_t p1, int32_t p2, int32_t p3, int32_t p4, int32_t p5, int32_t p6, int32_t p7)`
-- Python: `N.RAW.N_903759AF062760A6(p0: int, p1: int, p2: int, p3: int, p4: int, p5: int, p6: int, p7: int) -> None`
-- Luau: `N.RAW.N_903759AF062760A6(p0: number, p1: number, p2: number, p3: number, p4: number, p5: number, p6: number, p7: number): ()`
-- provenance: cluster:3nn_unanimous
-
 ### N_92AEF09350C8C18E
 
 `0x92AEF09350C8C18E` · sig `iii>i` · params 3, argc_inferred 3, arg slots 3 · returns `int` · name: unnamed · confidence **low** · status observed · handler RVA `0x3CD97B0`
@@ -971,15 +962,6 @@ Python: `from gta6mod import natives as N`. Luau: `local N = require("@gta6/nati
 - Python: `N.RAW.N_AEB41EF9A3B3C10C(p0: int, p1: float) -> None`
 - Luau: `N.RAW.N_AEB41EF9A3B3C10C(p0: number, p1: number): ()`
 - provenance: cluster:3nn_unanimous+argc
-
-### N_B55EF9FBB311233D
-
-`0xB55EF9FBB311233D` · sig `iii>n` · params 3, argc_inferred 3, arg slots 3 · returns `void` · name: unnamed · confidence **low** · status observed · handler RVA `0x3CD6350`
-
-- C: `void G6_N_B55EF9FBB311233D(const g6_host_api* api, int32_t p0, int32_t p1, int32_t p2)`
-- Python: `N.RAW.N_B55EF9FBB311233D(p0: int, p1: int, p2: int) -> None`
-- Luau: `N.RAW.N_B55EF9FBB311233D(p0: number, p1: number, p2: number): ()`
-- provenance: cluster:3nn_unanimous
 
 ### N_B6C53C81B84BB0C2
 
@@ -1401,6 +1383,26 @@ Python: `from gta6mod import natives as N`. Luau: `local N = require("@gta6/nati
 - Luau: `N.CAMERA._0xFEFDDC6E8FDF8A75(shakeName: number | string, intensity: number): ()`
 - provenance: nativedb hash match (rdr3); param 0 typed Hash (nativedb const char*) from handler evidence: slot 0 read as 32 bits (0x143cd7576), compared as a 32-bit key (0x1406c4a46); script-vm.param_types.observed.json (G-114)
 
+### _DO_SCREEN_FADE_IN
+
+`0xB55EF9FBB311233D` · sig `iii>n` · params 3, argc_inferred 3, arg slots 3 · returns `void` · name: behaviour-descriptive (not a nativedb name) · confidence **medium** · status observed · handler RVA `0x3CD6350`
+
+- nativedb form: `void _DO_SCREEN_FADE_IN(int p0, int duration, int p2)`
+- C: `void G6_CAMERA__DO_SCREEN_FADE_IN(const g6_host_api* api, int32_t p0, int32_t duration, int32_t p2)`
+- Python: `N.CAMERA._DO_SCREEN_FADE_IN(p0: int, duration: int, p2: int) -> None`
+- Luau: `N.CAMERA._DO_SCREEN_FADE_IN(p0: number, duration: number, p2: number): ()`
+- provenance: method=observed-behaviour; slot 0 [meaning unknown] is the same manager key as in _DO_SCREEN_FADE_OUT; slot 1 goes to +0x8 of the fade-parameter object (time, ms [derived]), slot 2 to +0x20; colour and flag are 0. The manager [0x14a9ec928] stops effect type 3 (0x141dc5300 -> 0x142afcec0 -> 0x142afd0e0 with r8b 0 -> table [mgr+0x70][7+3]), which is 0x142b1c9c0: the fade helper 0x142b1cbb0 with 0 -> the fade-in request 0x141d87eb0 -> 0x143238bb0; chain 0x143cd6350 -> 0x143cdee60 -> 0x143cdef00 -> 0x141dc5300 -> 0x142afcec0 -> 0x142afd0e0 -> 0x1459d4a30; call sites: 248 in 80 programs; findings/phase5/44_natives_round4.md
+
+### _DO_SCREEN_FADE_OUT
+
+`0x903759AF062760A6` · sig `iiiiibii>n` · params 8, argc_inferred 8, arg slots 8 · returns `void` · name: behaviour-descriptive (not a nativedb name) · confidence **medium** · status observed · handler RVA `0x3CD38F0`
+
+- nativedb form: `void _DO_SCREEN_FADE_OUT(int p0, int duration, int red, int green, int blue, BOOL p5, int p6, int p7)`
+- C: `void G6_CAMERA__DO_SCREEN_FADE_OUT(const g6_host_api* api, int32_t p0, int32_t duration, int32_t red, int32_t green, int32_t blue, int p5, int32_t p6, int32_t p7)`
+- Python: `N.CAMERA._DO_SCREEN_FADE_OUT(p0: int, duration: int, red: int, green: int, blue: int, p5: bool, p6: int, p7: int) -> None`
+- Luau: `N.CAMERA._DO_SCREEN_FADE_OUT(p0: number, duration: number, red: number, green: number, blue: number, p5: boolean, p6: number, p7: number): ()`
+- provenance: method=observed-behaviour; slot 0 [meaning unknown] goes to the screen-effect manager [0x14a9ec928] as the request key; slots 1-7 fill a fade-parameter object (class 0x146540c58: slot 1 at +0x8, slots 2-4 at +0xc/+0x10/+0x14, slot 5 as a byte at +0x18, slots 6-7 at +0x1c/+0x20); the manager starts effect type 3 (0x141dc53d0 -> 0x142afd0e0 with r8b 1 -> table [mgr+0x70][3]); the table (0x145ba94b0) holds 0x142b1c950 there, which runs the fade helper 0x142b1cbb0: slots 2-4 clamped to 0..255 and packed 0xff000000 \| s4<<16 \| s3<<8 \| s2, then the fade-out request 0x143ddc2b0 -> 0x143238bb0 (slot 1 = time, ms [derived]); its state byte 0x1498c1444 is what IS_SCREEN_FADING_OUT / IS_SCREEN_FADED_OUT read. Which byte is red is [assumption]; chain 0x143cd38f0 -> 0x143ce15f0 -> 0x143cdef00 -> 0x141dc53d0 -> 0x142afd0e0 -> 0x1459eb3d0; call sites: 244 in 69 programs; findings/phase5/44_natives_round4.md
+
 ### _IS_CAM_DATA_DICT_LOADED
 
 `0xDD0B7C5AE58F721D` · sig `u>b` · params 1, argc_inferred 1, arg slots 1 · returns `BOOL` · name: nativedb hash match (rdr3) · confidence **high** · status observed · handler RVA `0x3CD3C60`
@@ -1432,12 +1434,13 @@ Python: `from gta6mod import natives as N`. Luau: `local N = require("@gta6/nati
 
 ### _SET_CAM_DOF_PARAMS
 
-`0xE4B7945EF4F1BFB2` · sig `iI>n` · params 2, argc_inferred 2, arg slots 2 · returns `void` · name: nativedb hash match (rdr3) · confidence **high** · status observed · handler RVA `0x3CD6B10`
+`0xE4B7945EF4F1BFB2` · sig `iq>n` · params 2, argc_inferred 2, arg slots 2 · returns `void` · name: nativedb hash match (rdr3) · confidence **high** · status observed · handler RVA `0x3CD6B10`
 
-- nativedb form: `void _SET_CAM_DOF_PARAMS(Cam cam, Any* args)`
-- C: `void G6_CAMERA__SET_CAM_DOF_PARAMS(const g6_host_api* api, int32_t cam, int64_t* args)`
-- Python: `N.CAMERA._SET_CAM_DOF_PARAMS(cam: int) -> tuple[int]`
-- Luau: `N.CAMERA._SET_CAM_DOF_PARAMS(cam: number): number`
+- nativedb form: `void _SET_CAM_DOF_PARAMS(Cam cam, uint64_t args)`
+- C: `void G6_CAMERA__SET_CAM_DOF_PARAMS(const g6_host_api* api, int32_t cam, uint64_t args)`
+- Python: `N.CAMERA._SET_CAM_DOF_PARAMS(cam: int, args: int) -> None`
+- Luau: `N.CAMERA._SET_CAM_DOF_PARAMS(cam: number, args: number?): ()`
+- provenance: nativedb hash match (rdr3); param 1 is the address of a script struct the caller fills (nativedb Any*, not a one-value out-param): the handler reads +0x4 (8 bytes, 0x143cde54b: vmovsd xmm0, qword ptr [rbx + 4]) before any write; args block read before any write; script-vm.struct_params.json (G-150)
 
 ### _SET_CAM_FOCUS_DISTANCE
 

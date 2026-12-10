@@ -17,7 +17,8 @@
 
 namespace g6probe {
 
-inline constexpr const char* kVersion = "0.2.0";   // 0.2.0: sample records carry "near" (G-003)
+inline constexpr const char* kVersion = "0.2.1";   // 0.2.0: sample records carry "near" (G-003);
+                                                    // 0.2.1: GET_CLOSEST_VEHICLE no longer called (G-185)
 
 // ------------------------------------------------------------------ small helpers
 inline std::string_view trim(std::string_view s) noexcept {

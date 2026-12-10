@@ -103,7 +103,7 @@ void G6_CALL n_last_vehicle(g6_native_call* c, void*) {
     need(c, 0);
     if (g_w.had_vehicle) { c->ret[0] = kVehLo; c->ret[1] = kVehHi; }
 }
-// GET_CLOSEST_VEHICLE "wfui>e": packed position in slots 0-1, radius slot 2, model 3 (0 = any), flags 4.
+// GET_CLOSEST_VEHICLE "wfmi>e": packed position in slots 0-1, radius slot 2, model 3 (0 = any), flags 4.
 void G6_CALL n_closest_vehicle(g6_native_call* c, void*) {
     need(c, 5);
     if (c->argc != 5 || c->args[3] != 0) return;
@@ -432,12 +432,12 @@ void scenario_stage3() {
     CHECK(s && s->find("\"closest_ped\":{\"rc\":0,\"found\":true,\"out_written\":true,\"out_tail_intact\":true,\"lo\":\"0x00000003000000b1\","
                        "\"hi\":\"0x7f3c00000000d00d\",\"valid\":true,\"same_as_player\":false,\"coords\":{\"ok\":true,\"v\":[103,200,30]},\"dist_m\":3,") != std::string::npos,
           "closest ped: the second ped's handle, 3 m away, the 16 bytes after the handle untouched");
-    CHECK(s && s->find("\"closest_vehicle\":{\"rc\":0,\"lo\":\"0x0000000200000077\",\"hi\":\"0x7f3c00000000cafe\",\"valid\":true,"
-                       "\"same_as_player\":false,\"coords\":{\"ok\":true,\"v\":[105,200,30]},\"dist_m\":5,\"ptr_why\":\"gated: no anchor") != std::string::npos,
-          "closest vehicle: handle, 5 m away, object pointer gated");
+    CHECK(s && s->find("\"closest_vehicle\":{\"skipped\":\"GET_CLOSEST_VEHICLE faults in game (gap.md G-185); not called\"}") != std::string::npos,
+          "closest vehicle: not called (faulted in game, G-185)");
     CHECK(s && s->find("\"radius_m\":50") != std::string::npos, "search radius logged");
-    for (const char* n : { "GET_PLAYERS_LAST_VEHICLE", "GET_CLOSEST_VEHICLE", "GET_CLOSEST_PED" })
+    for (const char* n : { "GET_PLAYERS_LAST_VEHICLE", "GET_CLOSEST_PED" })
         CHECK(s && s->find(std::string("\"n\":\"") + n + "\"") != std::string::npos, "sample logs the call to %s", n);
+    CHECK(s && s->find("\"n\":\"GET_CLOSEST_VEHICLE\"") == std::string::npos, "GET_CLOSEST_VEHICLE is never called (G-185)");
     const std::string* sv = find_line(lines, "\"in_vehicle\":true");
     CHECK(sv && sv->find("\"last_vehicle\":{\"rc\":0,\"lo\":\"0x0000000200000077\",\"hi\":\"0x7f3c00000000cafe\",\"valid\":true,"
                          "\"same_as_player\":false,\"same_as_vehicle_using\":true,") != std::string::npos,

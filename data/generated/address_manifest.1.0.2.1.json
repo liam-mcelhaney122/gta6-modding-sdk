@@ -1,7 +1,7 @@
 {
  "game_build": "1.0.2.1",
  "exe_sha256": "e95020b2fa4a721db3df59fdecf75621730ac559d8835252f6c3b658d5a08993",
- "generated_on": "2026-12-09",
+ "generated_on": "2026-12-10",
  "image": {
   "image_base": "0x140000000",
   "entry_rva": "0x56a1ec8",
@@ -1022,6 +1022,11 @@
   "fs.packfile.source.vtable": {
    "rva": "62fd890",
    "pattern": "48 8D 05 ? ? ? ? 48 89 54 24 28",
+   "confidence": "high"
+  },
+  "fs.rawstreamer.instance": {
+   "rva": "7bc7fc0",
+   "pattern": "48 8B 1D ? ? ? ? 48 8B 03 48 89 D9 48",
    "confidence": "high"
   },
   "fs.rds5.enqueue_chunks": {
@@ -2273,6 +2278,21 @@
    "pattern": "55 41 57 41 56 41 55 41 54 56 57 53 48 83 EC 68 48 8D 6C 24 60 8B",
    "confidence": "medium"
   },
+  "streaming.txd.find_slot": {
+   "rva": "2226c20",
+   "pattern": "4D 8B 48 08 44 8B 99 98 00 00 00 4C 8B 81 90 00 00 00 49 89 D2 31 D2 4C 89 C8 49 F7 F3 B8 FF FF 3F 00 45 8B 04 90 41 83 F8 FF 74 3E",
+   "confidence": "high"
+  },
+  "streaming.txd.load": {
+   "rva": "23c5540",
+   "pattern": "41 56 56 57 53 48 83 EC 48 49 8B 10",
+   "confidence": "high"
+  },
+  "streaming.txd.vtable": {
+   "rva": "61cf7c0",
+   "pattern": "48 8D 05 ? ? ? ? C5 F8 57 C0 48 89 05 ? ? ? ? C5 FC 11 05 ? ? ? ? C5 FC 11 05 ? ? ? ? 48 83 C4 28 C5 F8 77 C3 CC CC CC CC CC CC CC CC CC CC CC CC CC 41",
+   "confidence": "high"
+  },
   "tls.alloc_current.read": {
    "rva": "3a40",
    "pattern": null,
@@ -3318,6 +3338,16 @@
    "name": "_0xFEFDDC6E8FDF8A75",
    "namespace": "CAMERA",
    "handler_rva": "3cd7550"
+  },
+  "0xB55EF9FBB311233D": {
+   "name": "_DO_SCREEN_FADE_IN",
+   "namespace": "CAMERA",
+   "handler_rva": "3cd6350"
+  },
+  "0x903759AF062760A6": {
+   "name": "_DO_SCREEN_FADE_OUT",
+   "namespace": "CAMERA",
+   "handler_rva": "3cd38f0"
   },
   "0xDD0B7C5AE58F721D": {
    "name": "_IS_CAM_DATA_DICT_LOADED",
@@ -8848,6 +8878,11 @@
    "name": "_COMPUTE_PED_MOVE_BLEND_RATIO_FOR_MAX_SPEED",
    "namespace": "PED",
    "handler_rva": "4bd3050"
+  },
+  "0xC837C5FF3C57FE70": {
+   "name": "_CREATE_PED_ASYNC",
+   "namespace": "PED",
+   "handler_rva": "4bc8dc0"
   },
   "0x19C975B81BE53C28": {
    "name": "_DETACH_VOLUME_FROM_ENTITY",
@@ -23069,11 +23104,6 @@
    "namespace": "RAW",
    "handler_rva": "3c15940"
   },
-  "0x903759AF062760A6": {
-   "name": "N_903759AF062760A6",
-   "namespace": "RAW",
-   "handler_rva": "3cd38f0"
-  },
   "0x904433D84AF74989": {
    "name": "N_904433D84AF74989",
    "namespace": "RAW",
@@ -25349,11 +25379,6 @@
    "namespace": "RAW",
    "handler_rva": "4bda030"
   },
-  "0xA721084C169B6AD6": {
-   "name": "N_A721084C169B6AD6",
-   "namespace": "RAW",
-   "handler_rva": "4a80260"
-  },
   "0xA743F70940CBAD4E": {
    "name": "N_A743F70940CBAD4E",
    "namespace": "RAW",
@@ -26524,11 +26549,6 @@
    "namespace": "RAW",
    "handler_rva": "3e91f20"
   },
-  "0xB55EF9FBB311233D": {
-   "name": "N_B55EF9FBB311233D",
-   "namespace": "RAW",
-   "handler_rva": "3cd6350"
-  },
   "0xB57228DBB41B4BD6": {
    "name": "N_B57228DBB41B4BD6",
    "namespace": "RAW",
@@ -27374,11 +27394,6 @@
    "namespace": "RAW",
    "handler_rva": "4bc7340"
   },
-  "0xBEF24E6135374C01": {
-   "name": "N_BEF24E6135374C01",
-   "namespace": "RAW",
-   "handler_rva": "4a87e00"
-  },
   "0xBF05D53A2C884FC4": {
    "name": "N_BF05D53A2C884FC4",
    "namespace": "RAW",
@@ -28208,11 +28223,6 @@
    "name": "N_C81DF2BF487DF512",
    "namespace": "RAW",
    "handler_rva": "4a93f60"
-  },
-  "0xC837C5FF3C57FE70": {
-   "name": "N_C837C5FF3C57FE70",
-   "namespace": "RAW",
-   "handler_rva": "4bc8dc0"
   },
   "0xC83D2BE45F48436D": {
    "name": "N_C83D2BE45F48436D",
@@ -36109,6 +36119,11 @@
    "namespace": "VEHICLE",
    "handler_rva": "4a8c180"
   },
+  "0xA721084C169B6AD6": {
+   "name": "_CREATE_VEHICLE_ASYNC",
+   "namespace": "VEHICLE",
+   "handler_rva": "4a80260"
+  },
   "0x635423D55CA84FC8": {
    "name": "_GET_NUM_CARS_FROM_TRAIN_CONFIG",
    "namespace": "VEHICLE",
@@ -36589,6 +36604,11 @@
    "namespace": "WEAPON",
    "handler_rva": "4a87ea0"
   },
+  "0xBEF24E6135374C01": {
+   "name": "_GIVE_WEAPON_COLLECTION_TO_PED_ASYNC",
+   "namespace": "WEAPON",
+   "handler_rva": "4a87e00"
+  },
   "0xFCCC886EDE3C63EC": {
    "name": "_HIDE_PED_WEAPONS",
    "namespace": "WEAPON",
@@ -36681,7 +36701,7 @@
   }
  },
  "counts": {
-  "anchors": 421,
+  "anchors": 425,
   "chains": 18,
   "natives": 6829,
   "failed": 0

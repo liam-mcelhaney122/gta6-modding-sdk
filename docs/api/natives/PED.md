@@ -4,7 +4,7 @@
 
 [API index](../index.md) · [ABI and marshalling](../abi.md)
 
-659 natives in re-db namespace `PED`: 402 named, 257 unnamed. Confidence: high 398, low 257, medium 4.
+660 natives in re-db namespace `PED`: 403 named, 257 unnamed. Confidence: high 398, low 257, medium 5.
 
 Unnamed natives have no cross-title name. The bindings expose them as `N.RAW.N_<hash>` (C `G6_N_<hash>`), and the namespace shown here is the re-db namespace, inferred from handler clustering where the provenance says `cluster:`. Their parameters are synthesised from the observed slot reads (`Any` = an untyped 8-byte slot, `float` where a 32-bit float load was seen).
 
@@ -4529,12 +4529,13 @@ Python: `from gta6mod import natives as N`. Luau: `local N = require("@gta6/nati
 
 ### _0x34EDDD59364AD74A
 
-`0x34EDDD59364AD74A` · sig `eI>n` · params 2, argc_inferred 3, arg slots 3 · returns `void` · name: nativedb hash match (rdr3) · confidence **high** · status observed · handler RVA `0x4BD59E0`
+`0x34EDDD59364AD74A` · sig `eq>n` · params 2, argc_inferred 3, arg slots 3 · returns `void` · name: nativedb hash match (rdr3) · confidence **high** · status observed · handler RVA `0x4BD59E0`
 
-- nativedb form: `void _0x34EDDD59364AD74A(Ped ped, Any* p1)`
-- C: `void G6_PED__0x34EDDD59364AD74A(const g6_host_api* api, g6_entity ped, int64_t* p1)`
-- Python: `N.PED._0x34EDDD59364AD74A(ped: int) -> tuple[int]`
-- Luau: `N.PED._0x34EDDD59364AD74A(ped: buffer | number): number`
+- nativedb form: `void _0x34EDDD59364AD74A(Ped ped, uint64_t p1)`
+- C: `void G6_PED__0x34EDDD59364AD74A(const g6_host_api* api, g6_entity ped, uint64_t p1)`
+- Python: `N.PED._0x34EDDD59364AD74A(ped: int, p1: int) -> None`
+- Luau: `N.PED._0x34EDDD59364AD74A(ped: buffer | number, p1: number?): ()`
+- provenance: nativedb hash match (rdr3); param 1 is the address of a script struct the caller fills (nativedb Any*, not a one-value out-param): the handler reads +0x8 (4 bytes, 0x144be3b6e: mov ebx, dword ptr [rdx + 8]) before any write; args block read before any write; script-vm.struct_params.json (G-150)
 
 ### _0x3C529A827998F9B3
 
@@ -4954,6 +4955,16 @@ Python: `from gta6mod import natives as N`. Luau: `local N = require("@gta6/nati
 - C: `float G6_PED__COMPUTE_PED_MOVE_BLEND_RATIO_FOR_MAX_SPEED(const g6_host_api* api, g6_entity ped, float maxMoveBlendRatio)`
 - Python: `N.PED._COMPUTE_PED_MOVE_BLEND_RATIO_FOR_MAX_SPEED(ped: int, maxMoveBlendRatio: float) -> float`
 - Luau: `N.PED._COMPUTE_PED_MOVE_BLEND_RATIO_FOR_MAX_SPEED(ped: buffer | number, maxMoveBlendRatio: number): number`
+
+### _CREATE_PED_ASYNC
+
+`0xC837C5FF3C57FE70` · sig `miifiiiiiiiii>i` · params 13, argc_inferred 13, arg slots 13 · returns `int` · name: behaviour-descriptive (not a nativedb name) · confidence **medium** · status observed · handler RVA `0x4BC8DC0`
+
+- nativedb form: `int _CREATE_PED_ASYNC(Any, Any, Any, float, Any, Any, Any, Any, Any, Any, Any, Any, Any)`
+- C: `int32_t G6_PED__CREATE_PED_ASYNC(const g6_host_api* api, uint64_t p0, int32_t p1, int32_t p2, float p3, int32_t p4, int32_t p5, int32_t p6, int32_t p7, int32_t p8, int32_t p9, int32_t p10, int32_t p11, int32_t p12)`
+- Python: `N.PED._CREATE_PED_ASYNC(p0: int | str, p1: int, p2: int, p3: float, p4: int, p5: int, p6: int, p7: int, p8: int, p9: int, p10: int, p11: int, p12: int) -> int`
+- Luau: `N.PED._CREATE_PED_ASYNC(p0: string | number, p1: number, p2: number, p3: number, p4: number, p5: number, p6: number, p7: number, p8: number, p9: number, p10: number, p11: number, p12: number): number`
+- provenance: method=observed-behaviour; slot 0 the 64-bit model key, slots 1-2 packed position, slot 3 heading, then flags, a 12-byte value (slots 7-8), a CancellationToken and the Task type id (slot 12; script-vm.spawn.observed.json); returns a script Task whose result is the 16-byte ped handle; the model info must be a ped ((mi+0x99 & 7) == 6), the request is queued by 0x140c4ff40; chain 0x144bc8dc0 -> 0x142145cf0 -> 0x14115b2f0 -> 0x144bed600; call sites: 3 in 1 programs; findings/phase5/42_spawning.md
 
 ### _DETACH_VOLUME_FROM_ENTITY
 

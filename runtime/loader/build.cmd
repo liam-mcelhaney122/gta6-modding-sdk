@@ -26,7 +26,7 @@ if not exist "%OUT%\obj" mkdir "%OUT%\obj"
 set FLAGS=/nologo /std:c++20 /O2 /W4 /WX /EHsc /MT /GS /Zi /DG6_BUILDING_RUNTIME=1 /DWIN32_LEAN_AND_MEAN /DNOMINMAX /DUNICODE /D_UNICODE
 set INCS=/I"%HERE%..\..\include" /I"%HERE%src" /I"%HERE%ui" /I"%HERE%..\src"
 
-"%CXX%" %FLAGS% %INCS% /LD "%HERE%src\runtime.cpp" "%HERE%src\hook.cpp" "%HERE%src\x64_decode.cpp" "%HERE%src\pattern_scan.cpp" "%HERE%src\identity.cpp" "%HERE%src\natives.cpp" "%HERE%src\script_objects.cpp" "%HERE%src\scheduler.cpp" "%HERE%src\log.cpp" "%HERE%src\game_clock.cpp" "%HERE%src\vfs.cpp" "%HERE%src\guard.cpp" "%HERE%src\binder.cpp" "%HERE%src\ui_content.cpp" "%HERE%src\input.cpp" "%HERE%src\vehicle_state.cpp" "%HERE%src\inventory.cpp" "%HERE%src\ui_apps.cpp" "%HERE%src\drivetrain.cpp" "%HERE%src\draw.cpp" "%HERE%..\src\ui_retained.cpp" "%HERE%..\src\settings_core.cpp" /Fo"%OUT%\obj\\" /Fd"%OUT%\obj\\" /Fe"%OUT%\gta6mod_runtime.dll" -fuse-ld=lld /link /DEBUG /OPT:REF /OPT:ICF bcrypt.lib iphlpapi.lib kernel32.lib user32.lib
+"%CXX%" %FLAGS% %INCS% /LD "%HERE%src\runtime.cpp" "%HERE%src\hook.cpp" "%HERE%src\x64_decode.cpp" "%HERE%src\pattern_scan.cpp" "%HERE%src\identity.cpp" "%HERE%src\natives.cpp" "%HERE%src\script_objects.cpp" "%HERE%src\scheduler.cpp" "%HERE%src\log.cpp" "%HERE%src\game_clock.cpp" "%HERE%src\vfs.cpp" "%HERE%src\guard.cpp" "%HERE%src\binder.cpp" "%HERE%src\ui_content.cpp" "%HERE%src\assets.cpp" "%HERE%src\input.cpp" "%HERE%src\vehicle_state.cpp" "%HERE%src\inventory.cpp" "%HERE%src\ui_apps.cpp" "%HERE%src\drivetrain.cpp" "%HERE%src\draw.cpp" "%HERE%..\src\ui_retained.cpp" "%HERE%..\src\settings_core.cpp" /Fo"%OUT%\obj\\" /Fd"%OUT%\obj\\" /Fe"%OUT%\gta6mod_runtime.dll" -fuse-ld=lld /link /DEBUG /OPT:REF /OPT:ICF bcrypt.lib iphlpapi.lib kernel32.lib user32.lib
 if errorlevel 1 (echo BUILD FAILED: gta6mod_runtime.dll & exit /b 1)
 
 "%CXX%" /nologo /std:c++20 /O1 /W4 /WX /EHsc /MT /DWIN32_LEAN_AND_MEAN /DNOMINMAX %INCS% "%HERE%tests\loader_selftest.cpp" /Fo"%OUT%\obj\\" /Fe"%OUT%\loader_selftest.exe" -fuse-ld=lld
@@ -44,6 +44,11 @@ rem ui_apps.cpp likewise (sdk\docs\ui_apps.md): a fake image holding the pinned 
 if not exist "%OUT%\obj\uiapps" mkdir "%OUT%\obj\uiapps"
 "%CXX%" /nologo /std:c++20 /O1 /W4 /WX /EHsc /MT /DWIN32_LEAN_AND_MEAN /DNOMINMAX %INCS% "%HERE%tests\ui_apps_test.cpp" "%HERE%src\ui_apps.cpp" /Fo"%OUT%\obj\uiapps\\" /Fe"%OUT%\ui_apps_test.exe" -fuse-ld=lld
 if errorlevel 1 (echo BUILD FAILED: ui_apps_test.exe & exit /b 1)
+rem assets.cpp likewise (sdk\docs\assets.md): fake maps and stores, a real hook on a fake TxdStore Load; G6_DUMP adds the
+rem pins against the exe file.
+if not exist "%OUT%\obj\assets" mkdir "%OUT%\obj\assets"
+"%CXX%" /nologo /std:c++20 /O1 /W4 /WX /EHsc /MT /DWIN32_LEAN_AND_MEAN /DNOMINMAX %INCS% "%HERE%tests\assets_test.cpp" "%HERE%src\assets.cpp" "%HERE%src\hook.cpp" "%HERE%src\x64_decode.cpp" "%HERE%src\identity.cpp" "%HERE%src\log.cpp" "%HERE%src\vfs.cpp" /Fo"%OUT%\obj\assets\\" /Fe"%OUT%\assets_test.exe" -fuse-ld=lld /link bcrypt.lib
+if errorlevel 1 (echo BUILD FAILED: assets_test.exe & exit /b 1)
 if not exist "%OUT%\settings_test" mkdir "%OUT%\settings_test"
 if not exist "%OUT%\obj\settings" mkdir "%OUT%\obj\settings"
 "%CXX%" /nologo /std:c++20 /O1 /W4 /WX /EHsc /MT /DWIN32_LEAN_AND_MEAN /DNOMINMAX /DUNICODE /D_UNICODE /I"%HERE%..\..\include" /I"%HERE%..\src" "%HERE%tests\settings_test.cpp" "%HERE%..\src\settings_core.cpp" /Fo"%OUT%\obj\settings\\" /Fe"%OUT%\settings_test\settings_test.exe" -fuse-ld=lld
@@ -80,6 +85,9 @@ if not errorlevel 0 (echo TEST FAILED: inventory_test.exe crashed & exit /b 1)
 "%OUT%\ui_apps_test.exe"
 if errorlevel 1 (echo TEST FAILED: ui_apps_test.exe & exit /b 1)
 if not errorlevel 0 (echo TEST FAILED: ui_apps_test.exe crashed & exit /b 1)
+"%OUT%\assets_test.exe"
+if errorlevel 1 (echo TEST FAILED: assets_test.exe & exit /b 1)
+if not errorlevel 0 (echo TEST FAILED: assets_test.exe crashed & exit /b 1)
 "%OUT%\settings_test\settings_test.exe" "%HERE%..\.." "%OUT%\settings_test\work"
 if errorlevel 1 (echo TEST FAILED: settings_test.exe & exit /b 1)
 "%OUT%\inject_test\inject_test.exe" "%OUT%\g6inject.exe"

@@ -73,6 +73,8 @@ so a re-db update that verifies or renames a native changes nothing here.
 | registry | `registry.ped(id)`, `.vehicle`, `.train`, `.prop`, `.pickup`, `.weapon_pickup`, `.perschar_ped`, `.perschar`, `.volume`, `.scenario_point` (below) | `game.registry.ped(id)`, `.vehicle`, `.train`, `.prop`, `.pickup`, `.weaponPickup`, `.perscharPed`, `.perschar`, `.volume`, `.scenarioPoint` |
 | 2D drawing | `draw.rect(x, y, w, h, color, heading=0.0, p0=0)`, `draw.sprite_with_uv(dict_raw, name_raw, x, y, w, h, color, uv, heading=0.0)` | `game.draw.rect(x, y, w, h, color, heading?, p0?)`, `game.draw.spriteWithUv(...)` |
 | objective (HUD) | `ui.objective(text, ms)`, `ui.clear_objective()`, `ui.objective_displayed()` (`gta6mod.ui`) | `ui.objective`, `ui.clearObjective`, `ui.objectiveDisplayed` (`@gta6/ui`) |
+| busy spinner (HUD) | `ui.busy_spinner(text)`, `ui.busy_spinner_off()`, `ui.busy_spinner_is_on()` | `ui.busySpinner`, `ui.busySpinnerOff`, `ui.busySpinnerIsOn` |
+| UI values ([datastore.md](datastore.md)) | `gta6mod.datastore`: `container(name)`, `.add_int/add_float/add_bool`, `entry.set(v)`, `.remove()` | `@gta6/datastore`: `container(name)`, `:addInt/addFloat/addBool`, `entry:set(v)`, `:remove()` |
 | hashed names | `hash_of(name_or_hash)`, `Ped.set_blackboard_hash(var, value, remove_timer)`, `Ped.task_react(to, coords, reaction, p6, p7, p8)`, `Entity.decor_set_string(name, value)`, `decor.register(name, type)`, `player.set_wanted(n)`, `world.add_relationship_group(name)`, `world.remove_relationship_group(group)` | `game.hashOf`, `ped:setBlackboardHash`, `ped:taskReact`, `ent:decorSetString`, `game.decor.register`, `player.setWanted`, `world.addRelationshipGroup`, `world.removeRelationshipGroup` |
 | input | `controls.just_pressed(action, pad)`, `.pressed`, `.just_released`, `.released`, `.normal`, `.disable`, `.enable`; actions `Control.*`, groups `ControlGroup.*` (`gta6mod.controls`, [reference](api/controls.md)) | same; tables in `@gta6/controls`, re-exported as `game.Control` / `game.ControlGroup` |
 | mod input ([input.md](input.md)) | `a = m.action(name, default=Pad.RB, key=Key["2"], analog=)`, `@m.on_action(a, on=, ms=, repeat_ms=, max_ms=)`, `m.claim(*actions, when=)`, `m.inject(buttons=, lt=, ...)`; tokens `Pad`, `Key`, `chord`, `threshold`, `PadBit` | `m.action(name, opts)`, `m.onAction(a, fn, opts)`, `m.claim(list, opts)`, `m.inject(state)`; `game.Pad`, `game.Key`, `game.chord`, `game.threshold`, `game.PadBit`, `game.input` |
@@ -138,6 +140,8 @@ lower-cased like GET_HASH_KEY, a number is the hash itself (pass the number for 
 | `draw.rect` / `game.draw.rect` | `_DRAW_RECT` | medium | Centre x/y, width, height and four 0..255 colour ints reach the 2D draw builder `0x143c34710`; items come from a per-frame buffer (draw every tick). Unknown: coordinate units, the `heading` float's effect, the colour order (nativedb's), and `p0` (mapped through an 8-entry table, stored only when non-zero; default 0). |
 | `draw.sprite_with_uv` / `game.draw.spriteWithUv` | `_DRAW_SPRITE_WITH_UV` | medium | As `rect`, plus two UV pairs (u1, v1, u2, v2). The two 64-bit texture arguments are passed raw: whether they are string objects or keys is not established, so no name-based form exists yet. |
 | `ui.objective_displayed` / `ui.objectiveDisplayed` | `_UILOG_IS_CACHED_OBJECTIVE_DISPLAYED` | medium | True while the objective manager's flag is set and its text is not empty; the flag clears when PRINT's display time runs out (per-frame countdown) or on CLEAR. Whether the text is drawn is G-087. `ui.objective` / `clear_objective` (G-120) are unchanged. |
+| `ui.busy_spinner` / `ui.busySpinner`, `busy_spinner_off`, `busy_spinner_is_on` | `_BUSYSPINNER_SET_TEXT`, `BUSYSPINNER_OFF`, `BUSYSPINNER_IS_ON` | read in the handlers (findings 43 §1) | SET turns slot 8 of the loading-indicator manager `[0x1478aef10]` on at once and copies at most 127 bytes of the String (a cut UTF-8 sequence is dropped); OFF clears the slot; IS_ON reads its bit. Whether and where it is drawn is G-087. |
+| `datastore.*` / `@gta6/datastore` | `_DATABINDING_ADD_DATA_*`, `_DATABINDING_WRITE_DATA_*`, `_DATABINDING_REMOVE_DATA_ENTRY` | medium | Case-sensitive keys, path 0 for top-level containers, adds cached per key; adds return 0 while the script datastore is closed. Live display unproven (G-121, [datastore.md](datastore.md)). |
 | `player.set_wanted` / `player.setWanted` | `SET_PLAYER_WANTED_LEVEL` | medium | Takes the player ped (G-090), requests the level with three fixed flags of unknown meaning; 0 takes the clear path. Same-frame application and the max-level cap are not established. |
 | `Ped.set_blackboard_hash` / `ped:setBlackboardHash` | `_SET_PED_BLACKBOARD_HASH` | param: script evidence | Same handler code as the int setter, key tagged bit 33; the value is a hash (203 wrapped constants). No getter: `_GET_PED_BLACKBOARD_HASH`'s tag was not decoded. `remove_timer` raw. |
 | `Entity.decor_set_string` / `ent:decorSetString`, `decor.register` / `game.decor.register` | `DECOR_SET_STRING`, `DECOR_REGISTER` | keys compare-proven, value script evidence | The value is stored only into a decorator entry of type 4; which `decor_type` makes that entry is not established. |
@@ -321,20 +325,20 @@ Logs use the mod name as the source (`[INFO] god_mode: god mode ON`). Floats use
 Each mod exists in Python (`sdk/examples/python/<mod>.py`) and Luau (`sdk/luau/examples/<mod>/init.luau`),
 with the same behaviour and the same log lines.
 
-| Mod | Actions (GTA VI script keys; GTA V default key in brackets, GTA VI bindings unknown) | Shows |
+| Mod | Actions (GTA VI script keys; default pad button in brackets, [control_bindings.md](api/control_bindings.md)) | Shows |
 |---|---|---|
-| `god_mode` | `INPUT_DETONATE` (G) toggle | toggles, `every`, reapply when the player ped changes, clean disable |
-| `never_wanted` | `INPUT_VEH_HEADLIGHT` (H) toggle | saving and restoring game state, periodic clearing |
-| `waypoint_teleport` | `INPUT_VEH_DUCK` (X) teleport | waypoint read, collision request, ground probe with retry and timeout, teleport with vehicle |
-| `vehicle_spawner` | `INPUT_CONTEXT_SECONDARY` (Q) spawn | model streaming, offsets, seating the player, auto-repair loop |
-| `objective_overlay` | `INPUT_CONTEXT` (E) show | `ui.objective` / `objective_displayed`, `draw.rect` every tick (all medium, unverified live) |
-| `time_control` | `INPUT_MULTIPLAYER_INFO` (Z) tap: cycle time scale, hold 1 s: reset it; `INPUT_SPECIAL_ABILITY` +1 hour (GTA V's `SPECIAL_ABILITY_SECONDARY` does not exist in GTA VI) | tap and hold on one key, clock and time scale, restore on stop |
+| `god_mode` | `INPUT_DETONATE` (D-pad right) toggle | toggles, `every`, reapply when the player ped changes, clean disable |
+| `never_wanted` | `INPUT_VEH_HEADLIGHT` (D-pad right) toggle | saving and restoring game state, periodic clearing |
+| `waypoint_teleport` | `INPUT_VEH_DUCK` (hold X 200 ms in STANDARD_LAYOUT, hold B in the experimental layouts) teleport | waypoint read, collision request, ground probe with retry and timeout, teleport with vehicle |
+| `vehicle_spawner` | `INPUT_CONTEXT_SECONDARY` (D-pad left) spawn | model streaming, offsets, seating the player, auto-repair loop |
+| `objective_overlay` | `INPUT_CONTEXT` (D-pad right) show | `ui.objective` / `objective_displayed`, `draw.rect` every tick (all medium, unverified live) |
+| `time_control` | `INPUT_MULTIPLAYER_INFO` (View) tap: cycle time scale, hold 1 s: reset it; `INPUT_SPECIAL_ABILITY` +1 hour (bound only by settings-option sets; GTA V's `SPECIAL_ABILITY_SECONDARY` does not exist in GTA VI) | tap and hold on one key, clock and time scale, restore on stop |
 
 ## Unknowns (kept visible, not guessed)
 
 | Unknown | Where it shows | How to resolve |
 |---|---|---|
-| Default bindings of the actions. The action keys are confirmed statically (`findings/phase5/31_controls.md`; every example action is in the build's action table), but which button or key triggers each one in GTA VI is not known, and no press has been logged in game. | every mod's `KEY_*` | Log `IS_CONTROL_JUST_PRESSED` for the example actions in game (after G-002), or decode the control mapping data files (PSO structures that use `rage__InputType`). |
+| Live confirmation of the bindings. The action keys are confirmed statically (`findings/phase5/31_controls.md`; every example action is in the build's action table) and the default pad buttons are decoded from the game's control-scheme file ([control_bindings.md](api/control_bindings.md), G-096), but no press has been logged in game. There are no keyboard defaults in this build (PC keys reach the game as pad buttons). | every mod's `KEY_*` | Log `IS_CONTROL_JUST_PRESSED` for the example actions in game (G-080 live check in `gap.md`). |
 | Model names and keys (G-131). A GTA VI model key is the 64-bit MurmurHash3 h1 of the lower-cased name (the archive name64), not joaat; `models.hash_of` / `models.hashOf` compute it and the model natives whose handler compares the full qword take it (code `m`, `re-db/.../script-vm.model_keys.json`). `vehicle_spawner` uses `enduro`, one of eight names whose key the `native` script library compares with `GET_ENTITY_MODEL` (`findings/phase5/42_spawning.md` §7). The story scripts pass no constant to the model natives (`findings/phase5/30_script_layer_evidence.md`). | `vehicle_spawner`, `models` | `IS_MODEL_VALID` / `IS_MODEL_IN_CDIMAGE` on `models.hash_of("enduro")` live, and `GET_ENTITY_MODEL` of a spawned enduro equal to that key. |
 | `CREATE_VEHICLE` exists only as a GTA V seed hash (`unverified`). No handler of the 6,829 has its GTA VI shape (model, packed position, heading float, 16-byte handle return), and no call site passes it a constant model (`findings/phase5/30_script_layer_evidence.md`). | `Vehicle.spawn` | Trace the script runtime's spawn path (class methods, report 26) or a live call; until then `Vehicle.spawn` keeps the seed native, which real backends refuse. |
 | Driver seat `-1` (`SEAT_DRIVER`) is statically confirmed: the `SET_PED_INTO_VEHICLE` handler maps seat `s >= -1` to internal seat `s + 1` (`-2` = any free seat), and scripts pass `-1` at 197 of the 203 sites that seat the player ped (`findings/phase5/30_script_layer_evidence.md`). | `Ped.put_into` | One logged seating in game. |
@@ -350,8 +354,8 @@ with the same behaviour and the same log lines.
   (`Mod.allow_observed` / `m.allowObserved`, [race.md](race.md) "Status opt-in"); the global policy is unchanged.
 - **Unload hook** (resolved, G-086): the stop event above. It is offline-tested only (mocks, `plugin_check`,
   the runtime self-test with fake plugins); no unload has run in game.
-- **On-screen output is unverified.** The only script text path is the objective line (`ui.objective`, G-087/G-120)
-  and the only draw natives are `_DRAW_RECT` / `_DRAW_SPRITE_WITH_UV` (medium); none has been seen on screen. Mod
+- **On-screen output is unverified.** The script text paths are the objective line (`ui.objective`, G-087/G-120)
+  and the busy spinner (`ui.busy_spinner`, G-087), and the only draw natives are `_DRAW_RECT` / `_DRAW_SPRITE_WITH_UV` (medium); none has been seen on screen. Mod
   feedback still goes to `log` first.
 
 ## Phases

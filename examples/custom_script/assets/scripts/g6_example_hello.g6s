@@ -1,0 +1,14 @@
+; g6_example_hello: the smallest useful program, written by hand for the SDK example (no game code).
+; It asks the game for its own name hash (GET_HASH_OF_THIS_SCRIPT_NAME, 0 arguments, 1 result), drops the result and
+; returns from its only function, which ends the thread.
+;
+; Entry: {hash 0, code offset 0, 0 arguments} (g6script new --entry-args 0), so START_NEW_SCRIPT_WITH_NAME_HASH
+; starts it without an argument block. ENTER's operand is args << 4 | locals (findings/phase3/09, ISA table): 0 here.
+; The native's name in braces is replaced by the build step with the native's handler RVA from
+; sdk/data/generated/natives.index.json (status "observed" only), the operand NATIVE takes.
+.code
+F_000000:
+    ENTER 0
+    NATIVE {GET_HASH_OF_THIS_SCRIPT_NAME}, 0, 1
+    DROP
+    LEAVE

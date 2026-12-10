@@ -250,12 +250,13 @@ Python: `from gta6mod import natives as N`. Luau: `local N = require("@gta6/nati
 
 ### _CREATE_SHOCKING_EVENT
 
-`0xCA1315C33B9A2847` · sig `I>i` · params 1, argc_inferred 1, arg slots 1 · returns `ScrHandle` · name: nativedb hash match (rdr3) · confidence **high** · status observed · handler RVA `0x3C06CA0`
+`0xCA1315C33B9A2847` · sig `q>i` · params 1, argc_inferred 1, arg slots 1 · returns `ScrHandle` · name: nativedb hash match (rdr3) · confidence **high** · status observed · handler RVA `0x3C06CA0`
 
-- nativedb form: `ScrHandle _CREATE_SHOCKING_EVENT(Any* args)`
-- C: `int32_t G6_EVENT__CREATE_SHOCKING_EVENT(const g6_host_api* api, int64_t* args)`
-- Python: `N.EVENT._CREATE_SHOCKING_EVENT() -> tuple[int, int]`
-- Luau: `N.EVENT._CREATE_SHOCKING_EVENT(): (number, number)`
+- nativedb form: `ScrHandle _CREATE_SHOCKING_EVENT(uint64_t args)`
+- C: `int32_t G6_EVENT__CREATE_SHOCKING_EVENT(const g6_host_api* api, uint64_t args)`
+- Python: `N.EVENT._CREATE_SHOCKING_EVENT(args: int) -> int`
+- Luau: `N.EVENT._CREATE_SHOCKING_EVENT(args: number?): number`
+- provenance: nativedb hash match (rdr3); param 0 is the address of a script struct the caller fills (nativedb Any*, not a one-value out-param): the handler reads +0x14 (16 bytes, 0x143c35645: vmovdqu xmm6, xmmword ptr [rsi + 0x14]) before any write; args block read before any write; script-vm.struct_params.json (G-150)
 
 ### _EVENT_FLUSH_ALL_EVENT_TRACKERS
 

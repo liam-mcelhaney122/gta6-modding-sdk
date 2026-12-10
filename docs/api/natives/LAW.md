@@ -117,12 +117,13 @@ Python: `from gta6mod import natives as N`. Luau: `local N = require("@gta6/nati
 
 ### _0x018F30D762E62DF8
 
-`0x018F30D762E62DF8` · sig `eI>i` · params 2, argc_inferred 3, arg slots 3 · returns `Any` · name: nativedb hash match (rdr3) · confidence **high** · status observed · handler RVA `0x3E8E5D0`
+`0x018F30D762E62DF8` · sig `eq>i` · params 2, argc_inferred 3, arg slots 3 · returns `Any` · name: nativedb hash match (rdr3) · confidence **high** · status observed · handler RVA `0x3E8E5D0`
 
-- nativedb form: `Any _0x018F30D762E62DF8(Ped ped, Any* p1)`
-- C: `int32_t G6_LAW__0x018F30D762E62DF8(const g6_host_api* api, g6_entity ped, int64_t* p1)`
-- Python: `N.LAW._0x018F30D762E62DF8(ped: int) -> tuple[int, int]`
-- Luau: `N.LAW._0x018F30D762E62DF8(ped: buffer | number): (number, number)`
+- nativedb form: `Any _0x018F30D762E62DF8(Ped ped, uint64_t p1)`
+- C: `int32_t G6_LAW__0x018F30D762E62DF8(const g6_host_api* api, g6_entity ped, uint64_t p1)`
+- Python: `N.LAW._0x018F30D762E62DF8(ped: int, p1: int) -> int`
+- Luau: `N.LAW._0x018F30D762E62DF8(ped: buffer | number, p1: number?): number`
+- provenance: nativedb hash match (rdr3); param 1 is the address of a script struct the caller fills (nativedb Any*, not a one-value out-param): the handler reads +0x94 (1 bytes, 0x143e9a62b: mov dl, byte ptr [rsi + 0x94]) before any write; args block read before any write; script-vm.struct_params.json (G-150)
 
 ### _0x0C392DB374655176
 
@@ -166,12 +167,13 @@ Python: `from gta6mod import natives as N`. Luau: `local N = require("@gta6/nati
 
 ### _0x21213B833EF4DAE7
 
-`0x21213B833EF4DAE7` · sig `ieV>n` · params 3, argc_inferred 3, arg slots 4 · returns `void` · name: nativedb hash match (rdr3) · confidence **high** · status observed · handler RVA `0x3E88B70`
+`0x21213B833EF4DAE7` · sig `eq>n` · params 2, argc_inferred 3, arg slots 3 · returns `void` · name: nativedb hash match (rdr3) · confidence **high** · status observed · handler RVA `0x3E88B70`
 
-- nativedb form: `void _0x21213B833EF4DAE7(Player player, Ped ped, Vector3* outCoords)`
-- C: `void G6_LAW__0x21213B833EF4DAE7(const g6_host_api* api, int32_t player, g6_entity ped, g6_vec3_packed* outCoords)`
-- Python: `N.LAW._0x21213B833EF4DAE7(player: int, ped: int) -> tuple[Vector3]`
-- Luau: `N.LAW._0x21213B833EF4DAE7(player: number, ped: buffer | number): vector`
+- nativedb form: `void _0x21213B833EF4DAE7(Ped ped, uint64_t outData)`
+- C: `void G6_LAW__0x21213B833EF4DAE7(const g6_host_api* api, g6_entity ped, uint64_t outData)`
+- Python: `N.LAW._0x21213B833EF4DAE7(ped: int, outData: int) -> None`
+- Luau: `N.LAW._0x21213B833EF4DAE7(ped: buffer | number, outData: number?): ()`
+- provenance: nativedb hash match (rdr3); GTA VI prototype from handler and call-site evidence: all 15 call sites (2 programs) pass 3 slots and the handler reads 3; nativedb params not taken: player, outCoords; outData (uint64_t, slot 2): pointer to a script struct the game fills, not a Vector3: the handler reads slots 0-1 as one 16-byte ped handle (0x143e88b96) and passes slot 2 to 0x143eaef00, which resolves the ped and tail-calls 0x143014460 with slot 2 + 8 (0x143eaef66); that writes fields up to +0x92 of it (struct + 0x9a), including a 16-byte vmovaps at +0x10 (0x14301448e), so the buffer needs at least 0xa0 bytes with buffer + 0x18 16-byte aligned; nothing is written when the ped or its record is not found; script-vm.prototypes.observed.json (G-021)
 
 ### _0x26934083D3F2579C
 

@@ -62,6 +62,7 @@ __all__ = [
     "text", "text_colored", "button", "checkbox", "slider_int", "slider_float", "input_text", "combo",
     "separator", "same_line", "tree", "tree_node", "tree_pop", "tab_bar", "tab", "begin_tab_bar", "end_tab_bar",
     "begin_tab_item", "end_tab_item", "color_edit", "plot_lines", "objective", "clear_objective", "objective_displayed",
+    "busy_spinner", "busy_spinner_off", "busy_spinner_is_on", "BUSY_SPINNER_MAX_BYTES",
     "APP_CELLPHONE", "APP_SHOP_MENU", "PHONE_STATE_CAMERA", "apps_available", "app_caps", "app_info", "app_is_active",
     "app_is_running", "app_state", "app_list", "app_launch", "app_close", "app_state_name",
 ]
@@ -509,6 +510,38 @@ def objective_displayed() -> bool:
     """
     from . import natives as N  # noqa: N812
     return N.UILOG._UILOG_IS_CACHED_OBJECTIVE_DISPLAYED()
+
+
+BUSY_SPINNER_MAX_BYTES = 127  # the game copies at most 0x80 bytes with the NUL (0x144dac8f0)
+
+
+def busy_spinner(text: str) -> None:
+    """Show the game's busy spinner (the "saving" indicator) with ``text``; it stays until ``busy_spinner_off()``.
+
+    ``_BUSYSPINNER_SET_TEXT(text)`` (handler ``0x1444bcd00``, findings/phase5/43 §1): turns slot 8 of the
+    loading-indicator manager ``[0x1478aef10]`` on at once and copies the text into the slot (at most 127 bytes;
+    a UTF-8 sequence cut at the end is dropped). The text reaches the game as an SDK-built script String (``S``).
+    A call while the spinner is on replaces the text. A native: call from a script tick, not a frame function.
+
+    UNVERIFIED LIVE (G-087): whether and where the spinner is drawn is not confirmed in game. ``observed``:
+    real backends need ``allow_unverified``.
+    """
+    from . import natives as N  # noqa: N812
+    if not isinstance(text, str):
+        raise TypeError(f"busy_spinner text must be str, got {type(text).__name__}")
+    N.HUD._BUSYSPINNER_SET_TEXT(text)
+
+
+def busy_spinner_off() -> None:
+    """``BUSYSPINNER_OFF``: clears slot 8 (handler ``0x1444bccc0``). Unverified live, like ``busy_spinner``."""
+    from . import natives as N  # noqa: N812
+    N.HUD.BUSYSPINNER_OFF()
+
+
+def busy_spinner_is_on() -> bool:
+    """``BUSYSPINNER_IS_ON``: bit 8 of the manager's slot mask (handler ``0x1444c0070``). Unverified live."""
+    from . import natives as N  # noqa: N812
+    return bool(N.HUD.BUSYSPINNER_IS_ON())
 
 
 # -- the game's own UI apps (API 0.10; gta6mod/ui_apps.py, sdk/docs/ui_apps.md) ------------------------------------

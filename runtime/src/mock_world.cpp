@@ -71,6 +71,15 @@ std::map<uint32_t, int32_t> g_decor_types;                       // DECOR_REGIST
 std::map<std::pair<uint64_t, uint32_t>, uint32_t> g_decors;      // DECOR_SET_STRING: (entity, name) -> value
 std::set<uint32_t>   g_relationship_groups;
 std::string          g_draw_last_rect, g_draw_last_sprite;  // the last draw item of each kind logged
+// busy spinner (G-087): slot 8 of the loading-indicator manager; the text the game copied (at most 127 bytes)
+bool                 g_spinner_on = false;
+std::string          g_spinner_text;
+// DATABINDING under ScriptDatastoreRoot (G-121): id -> entry. kind 0 container, 1 int, 2 float, 3 bool. A second add
+// of an existing (parent, key) returns its id: a MOCK ASSUMPTION (the game's behaviour is not read).
+struct DsEntry { uint32_t parent, key; int kind; int32_t i; float f; };
+std::map<uint32_t, DsEntry> g_ds;
+uint32_t             g_ds_next = 1;
+bool                 g_ds_open = true;
 // host input (sdk/docs/input.md, "Offline"): held pad buttons / keys / trigger presses until their release time,
 // axis ramps, the gate bits; pushed into gta6mod_mock.dll (g6_mock_input_*) whenever they change
 struct HeldIn { g6ie_input in; uint64_t until; };
@@ -409,14 +418,107 @@ void G6_CALL n_objective_print(g6_native_call* c, void*) {
 }
 void G6_CALL n_objective_displayed(g6_native_call* c, void*) { c->ret[0] = objective_displayed() ? 1 : 0; }
 // _BUSYSPINNER_SET_TEXT ('S>n'): logs "busyspinner: TEXT" with the text read from the String the game's way.
+// SET turns slot 8 on at once and copies at most 127 bytes, dropping a UTF-8 sequence cut at the end (0x144dac8f0 +
+// 0x1454f9210, findings 43 §1).
 void G6_CALL n_busyspinner_text(g6_native_call* c, void*) {
     const char* t = g6_script_string_text(reinterpret_cast<const void*>(static_cast<uintptr_t>(c->args[0])));
-    world_log(std::string("busyspinner: ") + (t ? t : "(null)"));
+    std::string s = t ? std::string(t, std::min<size_t>(std::strlen(t), 127)) : std::string();
+    if (!s.empty() && (unsigned char)s.back() >= 0x80) {          // the game's trim of a cut sequence
+        size_t i = s.size();
+        unsigned char lead = 0;
+        while (i > 0) { lead = (unsigned char)s[--i]; if ((lead & 0xC0) == 0xC0 || i == 0) break; }
+        const size_t n = s.size() - i;
+        const bool whole = ((lead & 0xE0) == 0xC0 && n == 2) || ((lead & 0xF0) == 0xE0 && n == 3) || ((lead & 0xF8) == 0xF0 && n == 4);
+        if (!whole) s.resize(i);
+    }
+    g_spinner_on = true;
+    g_spinner_text = s;
+    world_log("busyspinner: " + (t ? s : std::string("(null)")));
 }
 void G6_CALL n_objective_clear(g6_native_call*, void*) {
     if (!g_objective.empty()) world_log("objective cleared");
     g_objective.clear();
     g_objective_flag = false;
+}
+// BUSYSPINNER_OFF ('>n') / BUSYSPINNER_IS_ON ('>b'): slot 8 off / its bit (findings 43 §1).
+void G6_CALL n_busyspinner_off(g6_native_call*, void*) {
+    if (g_spinner_on) world_log("busyspinner off");
+    g_spinner_on = false;
+}
+void G6_CALL n_busyspinner_is_on(g6_native_call* c, void*) { c->ret[0] = g_spinner_on ? 1 : 0; }
+
+// ---- DATABINDING under ScriptDatastoreRoot (findings 37 §G-121, 43 §3): path 0 is the default parent; every other
+// path object is refused (no script uint[] arrays here). Adds return 0 while the store is closed or the parent is not
+// a container. Log lines are the Python mock's.
+const char* const kDsKind[] = { "container", "int", "float", "bool" };
+std::string ds_value(const DsEntry& e) {
+    char b[64];
+    if (e.kind == 1) std::snprintf(b, sizeof b, "%d", e.i);
+    else if (e.kind == 2) std::snprintf(b, sizeof b, "%g", (double)e.f);
+    else std::snprintf(b, sizeof b, "%s", e.i ? "true" : "false");
+    return b;
+}
+uint32_t ds_add(uint32_t parent, uint32_t key, int kind, int32_t i, float fv) {
+    if (!g_ds_open) return 0;
+    if (parent) {
+        auto it = g_ds.find(parent);
+        if (it == g_ds.end() || it->second.kind != 0) {
+            world_log("datastore: add under " + std::to_string(parent) + " refused (not a container)");
+            return 0;
+        }
+    }
+    for (const auto& [id, e] : g_ds) if (e.parent == parent && e.key == key) return id;  // mock assumption
+    const uint32_t id = g_ds_next++;
+    const DsEntry e{ parent, key, kind, i, fv };
+    g_ds[id] = e;
+    char k[16];
+    std::snprintf(k, sizeof k, "0x%08X", key);
+    world_log(std::string("datastore: add ") + kDsKind[kind] + " " + k + " under " +
+              (parent ? std::to_string(parent) : std::string("root")) + " = id " + std::to_string(id) +
+              (kind ? " (" + ds_value(e) + ")" : std::string()));
+    return id;
+}
+void G6_CALL n_ds_add_from_path(g6_native_call* c, void*) {
+    if (c->args[0]) { world_log("datastore: a path object is not modelled; use path 0"); c->ret[0] = 0; return; }
+    c->ret[0] = ds_add(0, (uint32_t)c->args[1], 0, 0, 0.f);
+}
+void G6_CALL n_ds_add_container(g6_native_call* c, void*) { c->ret[0] = ds_add((uint32_t)c->args[0], (uint32_t)c->args[1], 0, 0, 0.f); }
+void G6_CALL n_ds_add_int(g6_native_call* c, void*) { c->ret[0] = ds_add((uint32_t)c->args[0], (uint32_t)c->args[1], 1, i32(c->args[2]), 0.f); }
+void G6_CALL n_ds_add_float(g6_native_call* c, void*) { c->ret[0] = ds_add((uint32_t)c->args[0], (uint32_t)c->args[1], 2, 0, f(c->args[2])); }
+void G6_CALL n_ds_add_bool(g6_native_call* c, void*) { c->ret[0] = ds_add((uint32_t)c->args[0], (uint32_t)c->args[1], 3, (c->args[2] & 0xFF) ? 1 : 0, 0.f); }
+void ds_write(g6_native_call* c, int kind) {
+    const uint32_t id = (uint32_t)c->args[0];
+    auto it = g_ds.find(id);
+    if (it == g_ds.end() || it->second.kind != kind) {
+        world_log(std::string("datastore: write ") + kDsKind[kind] + " to id " + std::to_string(id) + " ignored (no such " +
+                  kDsKind[kind] + " entry)");
+        return;
+    }
+    if (kind == 1) it->second.i = i32(c->args[1]);
+    else if (kind == 2) it->second.f = f(c->args[1]);
+    else it->second.i = (c->args[1] & 0xFF) ? 1 : 0;
+    world_log("datastore: id " + std::to_string(id) + " = " + ds_value(it->second));
+}
+void G6_CALL n_ds_write_int(g6_native_call* c, void*) { ds_write(c, 1); }
+void G6_CALL n_ds_write_float(g6_native_call* c, void*) { ds_write(c, 2); }
+void G6_CALL n_ds_write_bool(g6_native_call* c, void*) { ds_write(c, 3); }
+void ds_read(g6_native_call* c, int kind) {
+    auto it = g_ds.find((uint32_t)c->args[0]);
+    c->ret[0] = (it != g_ds.end() && it->second.kind == kind) ? (uint64_t)(uint32_t)it->second.i : 0;
+}
+void G6_CALL n_ds_read_int(g6_native_call* c, void*) { ds_read(c, 1); }
+void G6_CALL n_ds_read_bool(g6_native_call* c, void*) { ds_read(c, 3); }
+void G6_CALL n_ds_remove(g6_native_call* c, void*) {
+    const uint32_t id = (uint32_t)c->args[0];
+    if (!g_ds.count(id)) return;
+    std::set<uint32_t> gone{ id };
+    for (bool changed = true; changed;) {
+        changed = false;
+        for (const auto& [j, e] : g_ds)
+            if (!gone.count(j) && gone.count(e.parent)) { gone.insert(j); changed = true; }
+    }
+    for (uint32_t j : gone) g_ds.erase(j);
+    world_log("datastore: removed id " + std::to_string(id) + " (" + std::to_string(gone.size()) + " entries)");
 }
 
 // ---- script entity registry (_GET_REGISTERED_*, 'u>e' / 'u>i' / 'u>h'). Mock ids only, and only for a lookup of
@@ -1006,6 +1108,8 @@ bool install(const g6_host_api* mock) {
     g_time_scale = 1.f;
     g_objective.clear();
     g_objective_flag = false; g_objective_timed = false; g_objective_until = 0;
+    g_spinner_on = false; g_spinner_text.clear();
+    g_ds.clear(); g_ds_next = 1; g_ds_open = true;
     g_blackboard.clear(); g_decor_types.clear(); g_decors.clear(); g_relationship_groups.clear();
     g_draw_last_rect.clear(); g_draw_last_sprite.clear();
     g_in_held.clear(); g_ramps.clear(); g_gate = 0;
@@ -1062,6 +1166,14 @@ bool install(const g6_host_api* mock) {
         { 0x0CB5D1E14473D8A5ull, n_objective_set }, { 0xE9990552DEC71600ull, n_objective_print },
         { 0xDFF0D417277B41F8ull, n_objective_clear }, { 0x7F78CD75CC4539E4ull, n_busyspinner_text },
         { 0xB6969AE552C6E537ull, n_objective_displayed },
+        // busy spinner (G-087) and DATABINDING under ScriptDatastoreRoot (G-121)
+        { 0x58F441B90EA84D06ull, n_busyspinner_off },  { 0x823BF7B1DF613A21ull, n_busyspinner_is_on },
+        { 0xD7DB94AB78E8EBE4ull, n_ds_add_from_path }, { 0x98BB14345BB68257ull, n_ds_add_container },
+        { 0x267F9527F4350ADEull, n_ds_add_int },       { 0xEEE019373C7A9589ull, n_ds_add_float },
+        { 0xBC95D3AE2ECA70D6ull, n_ds_add_bool },      { 0x335C3F6B3766B8D9ull, n_ds_write_int },
+        { 0xDF504BECEB15DA93ull, n_ds_write_float },   { 0xAB888B4B91046770ull, n_ds_write_bool },
+        { 0x570784D782597512ull, n_ds_read_int },      { 0x5EEFBD4B6D7CD6EBull, n_ds_read_bool },
+        { 0x0AE9938D0541F2DAull, n_ds_remove },
         // script entity registry (findings 32): _GET_REGISTERED_PED / VEHICLE / TRAIN / PROP / PICKUP / WEAPON_PICKUP /
         // PERSCHAR_PED / PERSCHAR / VOLUME
         { 0x4CF27CB4CA538E0Dull, n_registered_ped },  { 0x756CD37D14B03371ull, n_registered_vehicle },
@@ -1270,6 +1382,7 @@ Player player() {
 int32_t wanted_level() { return g_wanted; }
 int32_t max_wanted_level() { return g_max_wanted; }
 float time_scale() { return g_time_scale; }
+void set_datastore_open(bool open) { g_ds_open = open; }
 int64_t clock_seconds() { return g_clock; }
 bool clock_paused() { return g_clock_paused; }
 

@@ -15,6 +15,12 @@
   python -m gta6mod ui-content get   <prefab> --dump <dump_dir> -o <out.zmt | out.xml>
   python -m gta6mod ui-content put   <prefab> --mods <mods_dir> --file <new.zmt | new.xml> [--original <old.zmt>]
   python -m gta6mod ui-content check --mods <mods_dir>      (what the runtime's [ui] content_overrides will load)
+  python -m gta6mod assets   name64 <dictionary>...      (the TxdStore key of a dictionary name)
+  python -m gta6mod assets   check  <package or assets folder>   (sdk/docs/assets.md)
+  python -m gta6mod assets   ls     <file.#td | file.#script>   (textures of a dictionary, or a program's summary)
+  python -m gta6mod assets   name32 <program>...         (the ScriptStore key of a program name)
+  python -m gta6mod assets   scripts <package or assets folder> --dump <dump> [--g6script PATH]
+                                                          (build the manifest's "scripts" part with g6script)
   python -m gta6mod run      <mod.py> [--ms 5000] [--backend mock|cabi:<dll>] [--press INPUT_CONTEXT@1000[+HOLD]]
                              [--damage N@MS] [--wanted N@MS] [--waypoint X,Y,Z@MS]   (scenario.py)
                              [--ui-click LABEL@MS] [--ui-set LABEL=VALUE@MS] [--ui-menu 0|1@MS] [--print-ui]
@@ -227,6 +233,62 @@ def cmd_ui_content(a) -> int:
         return 1
 
 
+def cmd_assets(a) -> int:
+    from . import assets as am
+    try:
+        if a.action == "name64":
+            for n in a.args:
+                print(f"0x{am.dictionary_key(n):016x}  {n}")
+            return 0
+        if a.action == "name32":
+            for n in a.args:
+                print(f"0x{am.script_key(n):08x}  {n}")
+            return 0
+        if a.action == "scripts":
+            repo = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "..", ".."))
+            g6s = a.g6script or os.path.join(repo, "tools", "decomp-rs", "target", "release", "g6script.exe")
+            if not os.path.isfile(g6s):
+                print(f"assets: g6script not found at {g6s} (cargo build --release in tools/decomp-rs, or --g6script)", file=sys.stderr)
+                return 1
+            index = os.path.join(repo, "sdk", "data", "generated", "natives.index.json")
+            for target in a.args:
+                folders = am.package_asset_folders(target) if os.path.isfile(os.path.join(target, "mod.json")) else [target]
+                for f in folders:
+                    for out in am.build_scripts(f, g6s, dump=a.dump, repo=repo if os.path.isdir(os.path.join(repo, "re-db")) else None,
+                                                natives_index=index):
+                        print(f"built {out}")
+            return 0
+        if a.action == "ls":
+            for f in a.args:
+                if f.lower().endswith(am.SCRIPT_EXT):
+                    with open(f, "rb") as fh:
+                        pr = am.parse_script(fh.read())
+                    print(f"{f}: program 0x{pr.hash:08x}, {pr.size:#x} bytes, pages {[hex(x) for x in pr.pages]}, "
+                          f"links {[f'0x{x:08x}' for x in pr.links]}, entries {[(hex(h), hex(o), n) for h, o, n in pr.entries]}")
+                    continue
+                with open(f, "rb") as fh:
+                    d = am.parse_txd(fh.read())
+                print(f"{f}: virtual {d.virtual_size:#x}, physical {d.physical_size:#x}, {len(d.textures)} texture(s)")
+                for t in d.textures:
+                    print(f"  {t.name}  {t.width}x{t.height} format {t.format} mips {t.mips} swizzle {t.swizzle} {t.size} bytes")
+            return 0
+        bad = 0
+        for target in a.args:
+            folders = am.package_asset_folders(target) if os.path.isfile(os.path.join(target, "mod.json")) else [target]
+            if not folders:
+                print(f"{target}: no component of type assets in mod.json")
+            for f in folders:
+                problems = am.check_assets_folder(f)
+                bad += len(problems)
+                print(f"{f}: {'ok' if not problems else f'{len(problems)} problem(s)'}")
+                for pr in problems:
+                    print(f"  {pr}")
+        return 1 if bad else 0
+    except (ValueError, OSError) as e:
+        print(f"assets: {e}", file=sys.stderr)
+        return 1
+
+
 def cmd_run(a) -> int:
     from . import runtime, script
 
@@ -297,6 +359,11 @@ def main(argv=None) -> int:
     p.add_argument("--dump"); p.add_argument("--mods"); p.add_argument("--file"); p.add_argument("--original")
     p.add_argument("-o", "--output")
     p.set_defaults(fn=cmd_ui_content)
+    p = sub.add_parser("assets", help="mod asset packages (sdk/docs/assets.md)")
+    p.add_argument("action", choices=["name64", "name32", "check", "ls", "scripts"]); p.add_argument("args", nargs="+")
+    p.add_argument("--dump", help="scripts: the dump folder (game_scarlett_master.exe, script.rpf, pack/)")
+    p.add_argument("--g6script", help="scripts: path of g6script.exe (default tools/decomp-rs/target/release)")
+    p.set_defaults(fn=cmd_assets)
     p = sub.add_parser("run"); p.add_argument("mod"); p.add_argument("--ms", type=int, default=5000)
     p.add_argument("--backend", default="mock"); p.add_argument("--allow-unverified", action="store_true")
     p.add_argument("--press", action="append", help="CONTROL@MS[+HOLD], e.g. INPUT_CONTEXT@1008 or INPUT_CONTEXT@1008+600, or a "

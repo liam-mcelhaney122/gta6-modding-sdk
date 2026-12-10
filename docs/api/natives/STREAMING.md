@@ -66,6 +66,7 @@ Python: `from gta6mod import natives as N`. Luau: `local N = require("@gta6/nati
 - C: `int G6_STREAMING_HAS_MODEL_LOADED(const g6_host_api* api, uint32_t model)`
 - Python: `N.STREAMING.HAS_MODEL_LOADED(model: int | str) -> bool`
 - Luau: `N.STREAMING.HAS_MODEL_LOADED(model: number | string): boolean`
+- note: GTA V hash, absent in 1.0.2.1 (no wrapper carries its self-id). The GTA VI native is STREAMING.HAS_MODEL_LOADED_D1B6 (0x1283B8B89DD5D1B6, handler 0x1444695e0, signature m>b).
 
 ### HAS_MODEL_LOADED_D1B6
 
@@ -393,6 +394,7 @@ Python: `from gta6mod import natives as N`. Luau: `local N = require("@gta6/nati
 - C: `void G6_STREAMING_REQUEST_MODEL(const g6_host_api* api, uint32_t model)`
 - Python: `N.STREAMING.REQUEST_MODEL(model: int | str) -> None`
 - Luau: `N.STREAMING.REQUEST_MODEL(model: number | string): ()`
+- note: GTA V hash, absent in 1.0.2.1 (no wrapper carries its self-id). The GTA VI native is STREAMING.REQUEST_MODEL_FC30 (0xFA28FE3A6246FC30, handler 0x144461060, signature mb>n).
 
 ### REQUEST_MODEL_FC30
 
@@ -451,6 +453,7 @@ Python: `from gta6mod import natives as N`. Luau: `local N = require("@gta6/nati
 - C: `void G6_STREAMING_SET_MODEL_AS_NO_LONGER_NEEDED(const g6_host_api* api, uint32_t model)`
 - Python: `N.STREAMING.SET_MODEL_AS_NO_LONGER_NEEDED(model: int | str) -> None`
 - Luau: `N.STREAMING.SET_MODEL_AS_NO_LONGER_NEEDED(model: number | string): ()`
+- note: GTA V hash, absent in 1.0.2.1 (no wrapper carries its self-id). The GTA VI native is STREAMING.SET_MODEL_AS_NO_LONGER_NEEDED_4F9A (0x4AD96EF928BD4F9A, handler 0x144460770, signature m>n).
 
 ### SET_MODEL_AS_NO_LONGER_NEEDED_4F9A
 

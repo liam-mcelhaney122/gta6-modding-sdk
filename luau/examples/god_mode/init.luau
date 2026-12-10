@@ -4,8 +4,8 @@
 
 local game = require("@gta6/game")
 
--- Config: a GTA VI input action (sdk/docs/api/controls.md). Default GTA VI bindings are not known yet.
-local KEY_TOGGLE = game.Control.DETONATE -- GTA V default key G
+-- Config: a GTA VI input action (sdk/docs/api/controls.md). Default pad buttons: sdk/docs/api/control_bindings.md (no keyboard defaults in this build).
+local KEY_TOGGLE = game.Control.DETONATE -- D-pad right (PAD_LRIGHT) in all three layouts; INPUT_CONTEXT is on D-pad right too
 local CHECK_MS = 250
 
 local m = game.mod("god_mode")

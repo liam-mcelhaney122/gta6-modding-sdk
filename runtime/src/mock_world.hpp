@@ -81,6 +81,8 @@ Player player();
 std::int32_t wanted_level();
 std::int32_t max_wanted_level();
 float        time_scale();
+// The DATABINDING store (G-121): closed, every add returns 0 as the game's do while [0x149e24980] is null.
+void         set_datastore_open(bool open);
 std::int64_t clock_seconds();       // since midnight
 bool         clock_paused();
 

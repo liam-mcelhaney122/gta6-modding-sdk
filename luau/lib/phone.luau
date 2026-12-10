@@ -32,8 +32,9 @@ phone.APP_SHOP_MENU = 0x4CE02008 -- joaat("shop_menu")
 phone.PHONE_STATE_CAMERA = 0x4AA67983 -- joaat("phone_app_camera")
 
 -- Candidate state and link names of the phone flow (findings/phone/01 §2, 02 §3/§5); the same list as gta6mod.ui_apps.
+-- home_screen (0xEDD9ECCD) is the state after a launch at the default entry (live, 2026-12-09).
 local NAMES = {
-	"phone_app_camera", "phone_launcher", "app_homescreen_view", "phone_host", "disable_back_on_exit",
+	"phone_app_camera", "home_screen", "phone_launcher", "app_homescreen_view", "phone_host", "disable_back_on_exit",
 	"contacts_main", "contacts_all", "contacts_dial", "contact_details",
 	"text_messenger_chat_list", "text_messenger_chat", "text_messenger_media_modal",
 	"app_calls", "load_into_phone_host", "exit_app", "code_generated_resource_loader",

@@ -49,9 +49,10 @@ STATUS_TEXT = {0: "ok", 1: "invalid argument", 5: "not on script thread", 6: "un
 
 # Names for state_name(): the phone flow's state ids and link keys (findings/phone/01 §2, findings/phone/02 §3/§5).
 # Hashing a name is exact; whether the game ever puts that hash on the phone app's state stack is NOT confirmed,
-# except for phone_app_camera.
+# except for phone_app_camera (compared by the game's code) and home_screen (0xEDD9ECCD: the state after a launch at
+# the default entry, live run lc3 2026-12-09, findings/live/2026-12-09_larp_live_checks.md).
 _STATE_NAME_LIST = (
-    "phone_app_camera", "phone_launcher", "app_homescreen_view", "phone_host", "disable_back_on_exit",
+    "phone_app_camera", "home_screen", "phone_launcher", "app_homescreen_view", "phone_host", "disable_back_on_exit",
     "contacts_main", "contacts_all", "contacts_dial", "contact_details",
     "text_messenger_chat_list", "text_messenger_chat", "text_messenger_media_modal",
     "app_calls", "load_into_phone_host", "exit_app", "code_generated_resource_loader",

@@ -1,0 +1,19 @@
+{
+  "format": 1,
+  "txd": [
+    {
+      "name": "loading_screen_spinner",
+      "mode": "replace",
+      "textures": [
+        { "name": "loading_screen_spinner_i1", "image": "src/spinner.png" }
+      ]
+    },
+    {
+      "name": "g6_example_icons",
+      "mode": "add",
+      "textures": [
+        { "name": "g6_example_badge", "image": "src/badge.png", "format": "BC7_UNORM" }
+      ]
+    }
+  ]
+}

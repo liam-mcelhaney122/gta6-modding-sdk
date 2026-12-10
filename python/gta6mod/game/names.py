@@ -109,7 +109,7 @@ class builtin:
     set_this_thread_priority = staticmethod(_N.BUILTIN.SET_THIS_THREAD_PRIORITY)
 
 class camera:
-    """CAMERA (63 names)."""
+    """CAMERA (65 names)."""
 
     allow_motion_blur_decay = staticmethod(_N.CAMERA.ALLOW_MOTION_BLUR_DECAY)
     attach_cam_to_entity = staticmethod(_N.CAMERA.ATTACH_CAM_TO_ENTITY)
@@ -119,6 +119,8 @@ class camera:
     destroy_cam = staticmethod(_N.CAMERA.DESTROY_CAM)
     detach_cam = staticmethod(_N.CAMERA.DETACH_CAM)
     does_cam_exist = staticmethod(_N.CAMERA.DOES_CAM_EXIST)
+    do_screen_fade_in = staticmethod(_N.CAMERA._DO_SCREEN_FADE_IN)
+    do_screen_fade_out = staticmethod(_N.CAMERA._DO_SCREEN_FADE_OUT)
     get_cam_coord = staticmethod(_N.CAMERA.GET_CAM_COORD)
     get_cam_fov = staticmethod(_N.CAMERA.GET_CAM_FOV)
     get_cam_rot = staticmethod(_N.CAMERA.GET_CAM_ROT)
@@ -996,7 +998,7 @@ class path:
     update_navmesh_blocking_object = staticmethod(_N.PATH.UPDATE_NAVMESH_BLOCKING_OBJECT)
 
 class ped:
-    """PED (354 names)."""
+    """PED (355 names)."""
 
     add_relationship_group = staticmethod(_N.PED.ADD_RELATIONSHIP_GROUP)
     add_scenario_blocking_volume = staticmethod(_N.PED._ADD_SCENARIO_BLOCKING_VOLUME)
@@ -1024,6 +1026,7 @@ class ped:
     compute_move_blend_ratio_for_max_speed = staticmethod(_N.PED._COMPUTE_PED_MOVE_BLEND_RATIO_FOR_MAX_SPEED)
     count_peds_in_combat_with_target = staticmethod(_N.PED.COUNT_PEDS_IN_COMBAT_WITH_TARGET)
     count_peds_in_combat_with_target_within_radius = staticmethod(_N.PED.COUNT_PEDS_IN_COMBAT_WITH_TARGET_WITHIN_RADIUS)
+    create_async = staticmethod(_N.PED._CREATE_PED_ASYNC)
     create_group = staticmethod(_N.PED.CREATE_GROUP)
     delete = staticmethod(_N.PED.DELETE_PED)
     detach_carriable_entity = staticmethod(_N.PED.DETACH_CARRIABLE_ENTITY)
@@ -1908,11 +1911,12 @@ class unlock:
     is_visible = staticmethod(_N.UNLOCK.UNLOCK_IS_VISIBLE)
 
 class vehicle:
-    """VEHICLE (135 names)."""
+    """VEHICLE (136 names)."""
 
     are_any_vehicle_seats_free = staticmethod(_N.VEHICLE.ARE_ANY_VEHICLE_SEATS_FREE)
     bring_to_halt = staticmethod(_N.VEHICLE.BRING_VEHICLE_TO_HALT)
     create = staticmethod(_N.VEHICLE.CREATE_VEHICLE)  # unverified (GTA V seed hash)
+    create_async = staticmethod(_N.VEHICLE._CREATE_VEHICLE_ASYNC)
     delete = staticmethod(_N.VEHICLE.DELETE_VEHICLE)
     delete_all_trains = staticmethod(_N.VEHICLE.DELETE_ALL_TRAINS)
     delete_mission_train = staticmethod(_N.VEHICLE.DELETE_MISSION_TRAIN)
@@ -2077,7 +2081,7 @@ class water:
     test_vertical_probe_against_all_water = staticmethod(_N.WATER.TEST_VERTICAL_PROBE_AGAINST_ALL_WATER)
 
 class weapon:
-    """WEAPON (62 names)."""
+    """WEAPON (63 names)."""
 
     clear_ped_last_weapon_damage = staticmethod(_N.WEAPON._CLEAR_PED_LAST_WEAPON_DAMAGE)
     get_ammo_in_clip_by_inventory_uid = staticmethod(_N.WEAPON._GET_AMMO_IN_CLIP_BY_INVENTORY_UID)
@@ -2102,6 +2106,7 @@ class weapon:
     get_ped_weapon_guid_at_attach_point = staticmethod(_N.WEAPON.GET_PED_WEAPON_GUID_AT_ATTACH_POINT)
     get_weapontype_group = staticmethod(_N.WEAPON.GET_WEAPONTYPE_GROUP)
     give_collection_to_ped = staticmethod(_N.WEAPON._GIVE_WEAPON_COLLECTION_TO_PED)
+    give_collection_to_ped_async = staticmethod(_N.WEAPON._GIVE_WEAPON_COLLECTION_TO_PED_ASYNC)
     has_ped_got_weapon = staticmethod(_N.WEAPON.HAS_PED_GOT_WEAPON)
     hide_ped_weapons = staticmethod(_N.WEAPON._HIDE_PED_WEAPONS)
     is_a_gun = staticmethod(_N.WEAPON.IS_WEAPON_A_GUN)
@@ -2277,6 +2282,8 @@ RAW_TO_CLEAN = {
     'CAMERA.STOP_CAM_SHAKING': 'camera.stop_cam_shaking',
     'CAMERA.STOP_GAMEPLAY_CAM_SHAKING': 'camera.stop_gameplay_cam_shaking',
     'CAMERA.STOP_RENDERING_SCRIPT_CAMS_USING_CATCH_UP': 'camera.stop_rendering_script_cams_using_catch_up',
+    'CAMERA._DO_SCREEN_FADE_IN': 'camera.do_screen_fade_in',
+    'CAMERA._DO_SCREEN_FADE_OUT': 'camera.do_screen_fade_out',
     'CAMERA._IS_CAM_DATA_DICT_LOADED': 'camera.is_cam_data_dict_loaded',
     'CAMERA._LOAD_CAMERA_DATA_DICT': 'camera.load_data_dict',
     'CAMERA._REACTIVATE_PED_HEADSHOT_EXECUTE_SLOWCAM': 'camera.reactivate_ped_headshot_execute_slowcam',
@@ -3242,6 +3249,7 @@ RAW_TO_CLEAN = {
     'PED._CLEAR_PED_COMBAT_STYLE_MOD': 'ped.clear_combat_style_mod',
     'PED._CLEAR_PED_DESIRED_LOCO_MOTION_TYPE': 'ped.clear_desired_loco_motion_type',
     'PED._COMPUTE_PED_MOVE_BLEND_RATIO_FOR_MAX_SPEED': 'ped.compute_move_blend_ratio_for_max_speed',
+    'PED._CREATE_PED_ASYNC': 'ped.create_async',
     'PED._DETACH_VOLUME_FROM_ENTITY': 'ped.detach_volume_from_entity',
     'PED._FAKE_SET_PED_LOCO_INJURED': 'ped.fake_set_ped_loco_injured',
     'PED._FORCE_PED_DEATH': 'ped.force_death',
@@ -3961,6 +3969,7 @@ RAW_TO_CLEAN = {
     'VEHICLE.SET_VEHICLE_WHEELS_CAN_BREAK': 'vehicle.set_wheels_can_break',
     'VEHICLE.SET_VEHICLE_WHEELS_CAN_BREAK_OFF_WHEN_BLOW_UP': 'vehicle.set_wheels_can_break_off_when_blow_up',
     'VEHICLE.STOP_BRINGING_VEHICLE_TO_HALT': 'vehicle.stop_bringing_vehicle_to_halt',
+    'VEHICLE._CREATE_VEHICLE_ASYNC': 'vehicle.create_async',
     'VEHICLE._GET_NUM_CARS_FROM_TRAIN_CONFIG': 'vehicle.get_num_cars_from_train_config',
     'VEHICLE._GET_TRAIN_CAR': 'vehicle.get_train_car',
     'VEHICLE._GET_TRAIN_CARRIAGE_TRAILER_NUMBER': 'vehicle.get_train_carriage_trailer_number',
@@ -4044,6 +4053,7 @@ RAW_TO_CLEAN = {
     'WEAPON._GET_PED_CURRENT_HELD_WEAPON': 'weapon.get_ped_current_held_weapon',
     'WEAPON._GET_WEAPON_OBJECT_FROM_PED': 'weapon.get_object_from_ped',
     'WEAPON._GIVE_WEAPON_COLLECTION_TO_PED': 'weapon.give_collection_to_ped',
+    'WEAPON._GIVE_WEAPON_COLLECTION_TO_PED_ASYNC': 'weapon.give_collection_to_ped_async',
     'WEAPON._HIDE_PED_WEAPONS': 'weapon.hide_ped_weapons',
     'WEAPON._IS_PED_CURRENT_WEAPON_HOLSTERED': 'weapon.is_ped_current_weapon_holstered',
     'WEAPON._IS_WEAPON_BINOCULARS': 'weapon.is_binoculars',

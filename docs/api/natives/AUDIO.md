@@ -960,12 +960,13 @@ Python: `from gta6mod import natives as N`. Luau: `local N = require("@gta6/nati
 
 ### PLAY_PED_AMBIENT_SPEECH_NATIVE
 
-`0x8E04FEDD28D42462` · sig `eI>b` · params 2, argc_inferred 3, arg slots 3 · returns `BOOL` · name: nativedb hash match (rdr3+gta5_gen9+gta5) · confidence **high** · status observed · handler RVA `0x4BF3050`
+`0x8E04FEDD28D42462` · sig `eq>b` · params 2, argc_inferred 3, arg slots 3 · returns `BOOL` · name: nativedb hash match (rdr3+gta5_gen9+gta5) · confidence **high** · status observed · handler RVA `0x4BF3050`
 
-- nativedb form: `BOOL PLAY_PED_AMBIENT_SPEECH_NATIVE(Ped speaker, Any* params)`
-- C: `int G6_AUDIO_PLAY_PED_AMBIENT_SPEECH_NATIVE(const g6_host_api* api, g6_entity speaker, int64_t* params)`
-- Python: `N.AUDIO.PLAY_PED_AMBIENT_SPEECH_NATIVE(speaker: int) -> tuple[bool, int]`
-- Luau: `N.AUDIO.PLAY_PED_AMBIENT_SPEECH_NATIVE(speaker: buffer | number): (boolean, number)`
+- nativedb form: `BOOL PLAY_PED_AMBIENT_SPEECH_NATIVE(Ped speaker, uint64_t params)`
+- C: `int G6_AUDIO_PLAY_PED_AMBIENT_SPEECH_NATIVE(const g6_host_api* api, g6_entity speaker, uint64_t params)`
+- Python: `N.AUDIO.PLAY_PED_AMBIENT_SPEECH_NATIVE(speaker: int, params: int) -> bool`
+- Luau: `N.AUDIO.PLAY_PED_AMBIENT_SPEECH_NATIVE(speaker: buffer | number, params: number?): boolean`
+- provenance: nativedb hash match (rdr3+gta5_gen9+gta5); param 1 is the address of a script struct the caller fills (nativedb Any*, not a one-value out-param): the handler reads +0x14 (4 bytes, 0x144c0d31d: mov ecx, dword ptr [rdi + 0x14]) before any write; args block read before any write; script-vm.struct_params.json (G-150)
 
 ### REMOVE_ENTITY_FROM_AUDIO_MIX_GROUP
 

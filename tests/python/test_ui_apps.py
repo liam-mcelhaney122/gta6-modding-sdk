@@ -47,6 +47,7 @@ class TestConstants(unittest.TestCase):
         self.assertEqual(joaat("phone_app_camera"), PHONE_STATE_CAMERA)
         self.assertEqual(ui.APP_CELLPHONE, APP_CELLPHONE)
         self.assertEqual(ui_apps.state_name(PHONE_STATE_CAMERA), "phone_app_camera")
+        self.assertEqual(ui_apps.state_name(0xEDD9ECCD), "home_screen")  # seen live after launch(cellphone, 0)
         self.assertEqual(ui_apps.state_name(APP_CELLPHONE), "cellphone")
         self.assertEqual(ui_apps.state_name(joaat("to_app_contacts")), "to_app_contacts")
         self.assertIsNone(ui_apps.state_name(0x12345678))

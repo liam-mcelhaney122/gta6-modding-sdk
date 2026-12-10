@@ -5,8 +5,8 @@
 
 local game = require("@gta6/game")
 
--- Config: a GTA VI input action (sdk/docs/api/controls.md). Default GTA VI bindings are not known yet.
-local KEY_TOGGLE = game.Control.VEH_HEADLIGHT -- GTA V default key H
+-- Config: a GTA VI input action (sdk/docs/api/controls.md). Default pad buttons: sdk/docs/api/control_bindings.md (no keyboard defaults in this build).
+local KEY_TOGGLE = game.Control.VEH_HEADLIGHT -- D-pad right (PAD_LRIGHT) in all three layouts
 local CHECK_MS = 500
 
 local m = game.mod("never_wanted")

@@ -26,6 +26,10 @@ src/guard.*                  single-player guard: address classifier, gate, GetE
 src/game_clock.*             game_time_ms: clock block from the GET_GAME_TIMER handler, validator/mixer
 src/vfs.*                    mods/ overlay: ABI checks, mount-table dump, Relative device + MountAs on the script thread
 src/ui_content.*             UI content overrides (G-119): RBF0 validator, path -> name32, MetaDataStore::Load detour
+src/assets.*, assets_consts.hpp  asset overlay (G-140): #td reader, name64, TxdStore::Load detour (same-surface
+                             texture copy), loose-file registration of new dictionaries; script programs (G-141):
+                             #script reader, name32, ScriptStore::Load detour (request log, page-exact program copy),
+                             loose-file registration of new programs
 src/vehicle_state.*          player seat / vehicle / aircraft / pause / cinematic readers (no natives, any thread); not
                              bound by runtime.cpp yet (sdk/docs/vehicle_state_abi.md, findings/vehicle/05)
 tests/vehicle_state_test.cpp its offline test on a fake 1.0.2.1 image arena (vehicle_state_test.exe)
@@ -349,6 +353,38 @@ on all 1,168 ui_content rows of the dump and compares them with `gta6mod.ui_cont
 ui_content rows after the runtime is injected (a prefab loaded before the hook keeps the original until the game
 loads it again), on which thread, that the replacement line appears, and that the edited prefab is visible.
 
+## Asset overlay (`[assets] replace=1`, `add_new=1`, G-140; `scripts=1`, `scripts_add=1`, G-141)
+
+User guide: `sdk/docs/assets.md`; evidence: `findings/phase3/27_custom_assets.md`. Both switches are off by default
+and refused outside `mode=full`. Init step 4d' runs the engine checks read-only in every mode (`assets: engine checks
+passed (Load rva 0x23c5540, store rva 0xab42e88, FindSlot (u64 keys) pinned, store constructed; add-new path pinned)`).
+
+- **replace**: `<folder>\replace\txd\<stem | 0x name64>.#td`, folders = `[assets] root` (default `<mods>\assets`)
+  then every enabled package's `assets` component. Detour on TxdStore::Load (hook::InlineHook, 15 relocated bytes):
+  for the TxdStore object and a slot whose name64 has a replacement (walk of the store's own u64 map), with the
+  guard open, each replacement texture whose descriptor equals the game texture's is copied over the game's surface
+  in the game's still unplaced physical chunk; then the original Load runs on the original LoadInfo. Faults while
+  deciding turn the feature off (SEH); `assets::stop` is the shared stop path (failed start, teardown).
+- **add_new**: once, on the first script tick with the guard open: for `add\txd\<stem>.#td` whose name64 TxdStore does
+  not hold (a second registration traps in RegisterFile), `streaming.register_file_by_path(&index, game_path)` with
+  `game_path = vfs::map_path(host_path, [vfs] path_map)`. Refused while `path_map` is empty (G-008).
+- **scripts** (`[assets] scripts=1`, G-141, `findings/phase4/13_script_store.md`): detour on ScriptStore::Load
+  `0x142994aa0` (vtable `0x146309050` slot 3 only; the whole 0x58-byte function is pinned, with its calls to
+  `resource.ctor` and `script.program.place`). Every Load of the ScriptStore object is logged (`request N: ScriptStore
+  Load name32 0x..., slot 0x..., chunks, bytes, thread: source`; every line up to 4096, then powers of two). For a slot
+  whose name32 has a file `replace\script\<stem | 0x name32>.#script`, with the guard open, the replacement is copied
+  over the unplaced original in the map's chunks when it fits: same page count, same first page, each page inside its
+  chunk, the original's header is the 0x6f program of that hash, and every link of the replacement is a link of the
+  original (the slot's dependencies were registered for the original at mount). Then the game's Load places it.
+  With no file the hook only logs. `assets::stop_scripts` is the shared stop path.
+- **scripts_add** (`[assets] scripts_add=1`): once, on the first script tick with the guard open:
+  `add\script\<stem>.#script` whose name32 the ScriptStore does not hold and that links no other program is registered
+  with `streaming.register_file_by_path` (game path with '/' separators); the slot is looked up again afterwards to
+  prove the game keyed it by the expected name32.
+- **test**: `build\assets_test.exe [file.#td | file.#script ...]` (fake maps and stores, real hooks on fake TxdStore
+  and ScriptStore Loads, the pins on the exe with `G6_DUMP`; files named on the command line must pass the runtime's
+  parser).
+
 ## Identity check (why it is not `sha256(image)`)
 
 A full-image SHA cannot work on the live image, for three reasons:
@@ -389,6 +425,8 @@ corroborates instead.
 | `[vfs] mount_points` | `platform:/,common:/` | Only existing entries are overlaid, at most 4. |
 | `[vfs] root` | *(empty)* | Host folder the runtime queues itself at start. |
 | `[ui] content_overrides` | `0`, `1` | UI content overrides (G-119); needs `mode=full`. |
+| `[assets] replace`, `add_new`, `root` | `0`, `1`, folder | Asset overlay (G-140, `sdk/docs/assets.md`); needs `mode=full`; `add_new` also `[vfs] path_map`. |
+| `[assets] scripts`, `scripts_add` | `0`, `0` | Script programs (G-141, `sdk/docs/assets.md`): request log and replacement; new programs. Need `mode=full`; `scripts_add` also `[vfs] path_map`. |
 | `[ui] content_root` | *(empty)* | Mods folder for them; empty = `[vfs] root`, else `<runtime folder>\mods`. |
 | `[input] xinput` | `1`, `0` | Mod input layer (`g6_host_api.input`, `sdk/docs/input.md`): read XInput pads. Started with `mode=full`. |
 | `[drivetrain] enable` | `0`, `1` | Drivetrain reads and targets (`g6_host_api.drivetrain`, `sdk/docs/vehicle.md`); needs `mode=full`. `0` (default until live check 1): the API answers unavailable with a reason. Hooks install on the first accepted target, teardown restores and removes them. |

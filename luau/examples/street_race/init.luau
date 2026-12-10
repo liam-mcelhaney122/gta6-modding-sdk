@@ -15,8 +15,8 @@ local ui = require("@gta6/ui")
 local race = require("@gta6/race")
 local route, ai, blip = game.route, game.ai, game.blip
 
--- Config. GTA VI input action (sdk/docs/api/controls.md); default bindings are not known yet.
-local KEY_START = game.Control.CONTEXT -- GTA V default key E
+-- Config. GTA VI input action (sdk/docs/api/controls.md); Default pad buttons: sdk/docs/api/control_bindings.md (no keyboard defaults in this build).
+local KEY_START = game.Control.CONTEXT -- D-pad right (PAD_LRIGHT) in all three layouts
 local ROUTE = game.hashOf("g6_mock_race_loop") -- mock-only recording (a closed 300 m loop)
 local RACERS = { { 0xA101, 0xA111, 20.0 }, { 0xA102, 0xA112, 22.0 }, { 0xA103, 0xA113, 25.0 } } -- mock-only, m/s
 local BLIP_STYLE = game.hashOf("g6_mock_blip_style") -- mock-only: the game's blip styles were not read

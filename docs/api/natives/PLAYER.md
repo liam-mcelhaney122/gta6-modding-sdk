@@ -1869,6 +1869,7 @@ Python: `from gta6mod import natives as N`. Luau: `local N = require("@gta6/nati
 - C: `int32_t G6_PLAYER_PLAYER_ID(const g6_host_api* api)`
 - Python: `N.PLAYER.PLAYER_ID() -> int`
 - Luau: `N.PLAYER.PLAYER_ID(): number`
+- note: GTA V hash, absent in 1.0.2.1: no GTA VI handler under the GTA V or the RDR3 hash (217E9DC48139933D); the role is GET_PLAYER_INDEX (47E385B0D957C8D4, handler 0x144501320, returns 0; findings/phase5/30), which player.id() calls.
 
 ### PLAYER_PED_ID **unverified**
 
@@ -1878,6 +1879,7 @@ Python: `from gta6mod import natives as N`. Luau: `local N = require("@gta6/nati
 - C: `g6_entity G6_PLAYER_PLAYER_PED_ID(const g6_host_api* api)`
 - Python: `N.PLAYER.PLAYER_PED_ID() -> int`
 - Luau: `N.PLAYER.PLAYER_PED_ID(): buffer`
+- note: GTA V hash, absent in 1.0.2.1 (no wrapper carries its self-id). The GTA VI native is PLAYER.PLAYER_PED_ID_0EE0 (0x096275889B8E0EE0, handler 0x144504480, signature >e).
 
 ### PLAYER_PED_ID_0EE0
 

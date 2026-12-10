@@ -604,7 +604,9 @@ class TestAgainstDump(unittest.TestCase):
         self.assertEqual([r["name"] for r in rows if r["status"] not in ("ok", "no-signature")], [])
         # Unsigned by design: offline-decoder data tables with no direct RIP-relative reference, so
         # neither a reference signature nor a cheap chain exists. The runtime never resolves them.
-        unsigned = []  # the public anchor set has no unsigned anchors
+        # script.store.load: a body shared by four other store Loads, reached only as a vtable slot; the
+        # runtime takes it from slot 3 of script.store.vtable and pins the whole body (assets.cpp).
+        unsigned = ["script.store.load"]  # the only unsigned anchor in the public set
         self.assertEqual(sorted(r["name"] for r in rows if r["status"] == "no-signature"), unsigned)
         by = {a.name: a for a in items}
         for name in unsigned:

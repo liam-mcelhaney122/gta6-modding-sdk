@@ -12,30 +12,33 @@ Python: `from gta6mod import natives as N`. Luau: `local N = require("@gta6/nati
 
 ### INVENTORY_GET_CHILDREN_IN_SLOT_COUNT
 
-`0x033EE4B89F3AC545` · sig `iIu>i` · params 3, argc_inferred 3, arg slots 3 · returns `int` · name: nativedb hash match (rdr3) · confidence **high** · status observed · handler RVA `0x3E8A0D0`
+`0x033EE4B89F3AC545` · sig `iqu>i` · params 3, argc_inferred 3, arg slots 3 · returns `int` · name: nativedb hash match (rdr3) · confidence **high** · status observed · handler RVA `0x3E8A0D0`
 
-- nativedb form: `int INVENTORY_GET_CHILDREN_IN_SLOT_COUNT(int inventoryId, Any* guid, Hash slotId)`
-- C: `int32_t G6_INVENTORY_INVENTORY_GET_CHILDREN_IN_SLOT_COUNT(const g6_host_api* api, int32_t inventoryId, int64_t* guid, uint32_t slotId)`
-- Python: `N.INVENTORY.INVENTORY_GET_CHILDREN_IN_SLOT_COUNT(inventoryId: int, slotId: int | str) -> tuple[int, int]`
-- Luau: `N.INVENTORY.INVENTORY_GET_CHILDREN_IN_SLOT_COUNT(inventoryId: number, slotId: number | string): (number, number)`
+- nativedb form: `int INVENTORY_GET_CHILDREN_IN_SLOT_COUNT(int inventoryId, uint64_t guid, Hash slotId)`
+- C: `int32_t G6_INVENTORY_INVENTORY_GET_CHILDREN_IN_SLOT_COUNT(const g6_host_api* api, int32_t inventoryId, uint64_t guid, uint32_t slotId)`
+- Python: `N.INVENTORY.INVENTORY_GET_CHILDREN_IN_SLOT_COUNT(inventoryId: int, guid: int, slotId: int | str) -> int`
+- Luau: `N.INVENTORY.INVENTORY_GET_CHILDREN_IN_SLOT_COUNT(inventoryId: number, guid: number?, slotId: number | string): number`
+- provenance: nativedb hash match (rdr3); param 1 is the address of a script struct the caller fills (nativedb Any*, not a one-value out-param): the handler reads +0x4 (4 bytes, 0x1410ff7b6: mov edx, dword ptr [rcx + 4]) before any write; inventory GUID: 0x1410ff7b0 reads four dwords at +0, +4, +8, +0xc as the key; script-vm.struct_params.json (G-150)
 
 ### INVENTORY_GET_GUID_FROM_ITEMID
 
-`0x886DFD3E185C8A89` · sig `iIuuI>b` · params 5, argc_inferred 5, arg slots 5 · returns `BOOL` · name: nativedb hash match (rdr3) · confidence **high** · status observed · handler RVA `0x3E8A200`
+`0x886DFD3E185C8A89` · sig `iquuI>b` · params 5, argc_inferred 5, arg slots 5 · returns `BOOL` · name: nativedb hash match (rdr3) · confidence **high** · status observed · handler RVA `0x3E8A200`
 
-- nativedb form: `BOOL INVENTORY_GET_GUID_FROM_ITEMID(int inventoryId, Any* guid, Hash p2, Hash slotId, Any* outGuid)`
-- C: `int G6_INVENTORY_INVENTORY_GET_GUID_FROM_ITEMID(const g6_host_api* api, int32_t inventoryId, int64_t* guid, uint32_t p2, uint32_t slotId, int64_t* outGuid)`
-- Python: `N.INVENTORY.INVENTORY_GET_GUID_FROM_ITEMID(inventoryId: int, p2: int | str, slotId: int | str) -> tuple[bool, int, int]`
-- Luau: `N.INVENTORY.INVENTORY_GET_GUID_FROM_ITEMID(inventoryId: number, p2: number | string, slotId: number | string): (boolean, number, number)`
+- nativedb form: `BOOL INVENTORY_GET_GUID_FROM_ITEMID(int inventoryId, uint64_t guid, Hash p2, Hash slotId, Any* outGuid)`
+- C: `int G6_INVENTORY_INVENTORY_GET_GUID_FROM_ITEMID(const g6_host_api* api, int32_t inventoryId, uint64_t guid, uint32_t p2, uint32_t slotId, int64_t* outGuid)`
+- Python: `N.INVENTORY.INVENTORY_GET_GUID_FROM_ITEMID(inventoryId: int, guid: int, p2: int | str, slotId: int | str) -> tuple[bool, int]`
+- Luau: `N.INVENTORY.INVENTORY_GET_GUID_FROM_ITEMID(inventoryId: number, guid: number?, p2: number | string, slotId: number | string): (boolean, number)`
+- provenance: nativedb hash match (rdr3); param 1 is the address of a script struct the caller fills (nativedb Any*, not a one-value out-param): the handler reads +0x4 (4 bytes, 0x1410ff7b6: mov edx, dword ptr [rcx + 4]) before any write; inventory GUID: 0x1410ff7b0 reads four dwords at +0, +4, +8, +0xc as the key; script-vm.struct_params.json (G-150)
 
 ### INVENTORY_GET_INVENTORY_ITEM
 
-`0x9700E8EFC4AB9089` · sig `iIIb>b` · params 4, argc_inferred 3, arg slots 4 · returns `BOOL` · name: nativedb hash match (rdr3) · confidence **high** · status observed · handler RVA `0x3E8A4B0`
+`0x9700E8EFC4AB9089` · sig `iqIb>b` · params 4, argc_inferred 3, arg slots 4 · returns `BOOL` · name: nativedb hash match (rdr3) · confidence **high** · status observed · handler RVA `0x3E8A4B0`
 
-- nativedb form: `BOOL INVENTORY_GET_INVENTORY_ITEM(int inventoryId, Any* inData, Any* outData, BOOL p3)`
-- C: `int G6_INVENTORY_INVENTORY_GET_INVENTORY_ITEM(const g6_host_api* api, int32_t inventoryId, int64_t* inData, int64_t* outData, int p3)`
-- Python: `N.INVENTORY.INVENTORY_GET_INVENTORY_ITEM(inventoryId: int, p3: bool) -> tuple[bool, int, int]`
-- Luau: `N.INVENTORY.INVENTORY_GET_INVENTORY_ITEM(inventoryId: number, p3: boolean): (boolean, number, number)`
+- nativedb form: `BOOL INVENTORY_GET_INVENTORY_ITEM(int inventoryId, uint64_t inData, Any* outData, BOOL p3)`
+- C: `int G6_INVENTORY_INVENTORY_GET_INVENTORY_ITEM(const g6_host_api* api, int32_t inventoryId, uint64_t inData, int64_t* outData, int p3)`
+- Python: `N.INVENTORY.INVENTORY_GET_INVENTORY_ITEM(inventoryId: int, inData: int, p3: bool) -> tuple[bool, int]`
+- Luau: `N.INVENTORY.INVENTORY_GET_INVENTORY_ITEM(inventoryId: number, inData: number?, p3: boolean): (boolean, number)`
+- provenance: nativedb hash match (rdr3); param 1 is the address of a script struct the caller fills (nativedb Any*, not a one-value out-param): the handler reads +0x4 (4 bytes, 0x1410ff7b6: mov edx, dword ptr [rcx + 4]) before any write; inventory GUID: 0x1410ff7b0 reads four dwords at +0, +4, +8, +0xc as the key; script-vm.struct_params.json (G-150)
 
 ### N_035AA70E20807FDB
 
@@ -489,12 +492,13 @@ Python: `from gta6mod import natives as N`. Luau: `local N = require("@gta6/nati
 
 ### _0xB1DD74A1F5536622
 
-`0xB1DD74A1F5536622` · sig `iI>b` · params 2, argc_inferred 2, arg slots 2 · returns `BOOL` · name: nativedb hash match (rdr3) · confidence **high** · status observed · handler RVA `0x3E8A6A0`
+`0xB1DD74A1F5536622` · sig `iq>b` · params 2, argc_inferred 2, arg slots 2 · returns `BOOL` · name: nativedb hash match (rdr3) · confidence **high** · status observed · handler RVA `0x3E8A6A0`
 
-- nativedb form: `BOOL _0xB1DD74A1F5536622(int inventoryId, Any* itemGUID)`
-- C: `int G6_INVENTORY__0xB1DD74A1F5536622(const g6_host_api* api, int32_t inventoryId, int64_t* itemGUID)`
-- Python: `N.INVENTORY._0xB1DD74A1F5536622(inventoryId: int) -> tuple[bool, int]`
-- Luau: `N.INVENTORY._0xB1DD74A1F5536622(inventoryId: number): (boolean, number)`
+- nativedb form: `BOOL _0xB1DD74A1F5536622(int inventoryId, uint64_t itemGUID)`
+- C: `int G6_INVENTORY__0xB1DD74A1F5536622(const g6_host_api* api, int32_t inventoryId, uint64_t itemGUID)`
+- Python: `N.INVENTORY._0xB1DD74A1F5536622(inventoryId: int, itemGUID: int) -> bool`
+- Luau: `N.INVENTORY._0xB1DD74A1F5536622(inventoryId: number, itemGUID: number?): boolean`
+- provenance: nativedb hash match (rdr3); param 1 is the address of a script struct the caller fills (nativedb Any*, not a one-value out-param): the handler reads +0x4 (4 bytes, 0x1410ff7b6: mov edx, dword ptr [rcx + 4]) before any write; inventory GUID: 0x1410ff7b0 reads four dwords at +0, +4, +8, +0xc as the key; script-vm.struct_params.json (G-150)
 
 ### _GET_DEFAULT_ITEM_SLOT_INFO
 
@@ -534,21 +538,23 @@ Python: `from gta6mod import natives as N`. Luau: `local N = require("@gta6/nati
 
 ### _INVENTORY_EQUIP_ITEM_WITH_GUID
 
-`0x734311E2852760D0` · sig `iIbq>b` · params 4, argc_inferred 4, arg slots 4 · returns `BOOL` · name: nativedb hash match (rdr3) · confidence **high** · status observed · handler RVA `0x3E89DC0`
+`0x734311E2852760D0` · sig `iqbq>b` · params 4, argc_inferred 4, arg slots 4 · returns `BOOL` · name: nativedb hash match (rdr3) · confidence **high** · status observed · handler RVA `0x3E89DC0`
 
-- nativedb form: `BOOL _INVENTORY_EQUIP_ITEM_WITH_GUID(int inventoryId, Any* guid, BOOL bEquipped)`
-- C: `int G6_INVENTORY__INVENTORY_EQUIP_ITEM_WITH_GUID(const g6_host_api* api, int32_t inventoryId, int64_t* guid, int bEquipped, uint64_t a3)`
-- Python: `N.INVENTORY._INVENTORY_EQUIP_ITEM_WITH_GUID(inventoryId: int, bEquipped: bool, a3: int = 0) -> tuple[bool, int]`
-- Luau: `N.INVENTORY._INVENTORY_EQUIP_ITEM_WITH_GUID(inventoryId: number, bEquipped: boolean, a3: number?): (boolean, number)`
+- nativedb form: `BOOL _INVENTORY_EQUIP_ITEM_WITH_GUID(int inventoryId, uint64_t guid, BOOL bEquipped)`
+- C: `int G6_INVENTORY__INVENTORY_EQUIP_ITEM_WITH_GUID(const g6_host_api* api, int32_t inventoryId, uint64_t guid, int bEquipped, uint64_t a3)`
+- Python: `N.INVENTORY._INVENTORY_EQUIP_ITEM_WITH_GUID(inventoryId: int, guid: int, bEquipped: bool, a3: int = 0) -> bool`
+- Luau: `N.INVENTORY._INVENTORY_EQUIP_ITEM_WITH_GUID(inventoryId: number, guid: number?, bEquipped: boolean, a3: number?): boolean`
+- provenance: nativedb hash match (rdr3); param 1 is the address of a script struct the caller fills (nativedb Any*, not a one-value out-param): the handler reads +0x4 (4 bytes, 0x1410ff7b6: mov edx, dword ptr [rcx + 4]) before any write; inventory GUID: 0x1410ff7b0 reads four dwords at +0, +4, +8, +0xc as the key; script-vm.struct_params.json (G-150)
 
 ### _INVENTORY_GET_FULL_INVENTORY_ITEM_DATA
 
-`0x025A1B1FB03FBF61` · sig `iIIii>b` · params 5, argc_inferred 2, arg slots 5 · returns `BOOL` · name: nativedb hash match (rdr3) · confidence **high** · status observed · handler RVA `0x3E8A5D0`
+`0x025A1B1FB03FBF61` · sig `iqIii>b` · params 5, argc_inferred 2, arg slots 5 · returns `BOOL` · name: nativedb hash match (rdr3) · confidence **high** · status observed · handler RVA `0x3E8A5D0`
 
-- nativedb form: `BOOL _INVENTORY_GET_FULL_INVENTORY_ITEM_DATA(int inventoryId, Any* guid, Any* p2, int p3, int p4)`
-- C: `int G6_INVENTORY__INVENTORY_GET_FULL_INVENTORY_ITEM_DATA(const g6_host_api* api, int32_t inventoryId, int64_t* guid, int64_t* p2, int32_t p3, int32_t p4)`
-- Python: `N.INVENTORY._INVENTORY_GET_FULL_INVENTORY_ITEM_DATA(inventoryId: int, p3: int, p4: int) -> tuple[bool, int, int]`
-- Luau: `N.INVENTORY._INVENTORY_GET_FULL_INVENTORY_ITEM_DATA(inventoryId: number, p3: number, p4: number): (boolean, number, number)`
+- nativedb form: `BOOL _INVENTORY_GET_FULL_INVENTORY_ITEM_DATA(int inventoryId, uint64_t guid, Any* p2, int p3, int p4)`
+- C: `int G6_INVENTORY__INVENTORY_GET_FULL_INVENTORY_ITEM_DATA(const g6_host_api* api, int32_t inventoryId, uint64_t guid, int64_t* p2, int32_t p3, int32_t p4)`
+- Python: `N.INVENTORY._INVENTORY_GET_FULL_INVENTORY_ITEM_DATA(inventoryId: int, guid: int, p3: int, p4: int) -> tuple[bool, int]`
+- Luau: `N.INVENTORY._INVENTORY_GET_FULL_INVENTORY_ITEM_DATA(inventoryId: number, guid: number?, p3: number, p4: number): (boolean, number)`
+- provenance: nativedb hash match (rdr3); param 1 is the address of a script struct the caller fills (nativedb Any*, not a one-value out-param): the handler reads +0x4 (4 bytes, 0x1410ff7b6: mov edx, dword ptr [rcx + 4]) before any write; inventory GUID: 0x1410ff7b0 reads four dwords at +0, +4, +8, +0xc as the key; script-vm.struct_params.json (G-150)
 
 ### _INVENTORY_GET_INVENTORY_ID_FROM_PED
 
@@ -561,12 +567,13 @@ Python: `from gta6mod import natives as N`. Luau: `local N = require("@gta6/nati
 
 ### _INVENTORY_GET_INVENTORY_ITEM_CHILD
 
-`0xCD9A485F2B383B44` · sig `iIiI>b` · params 4, argc_inferred 4, arg slots 4 · returns `BOOL` · name: nativedb hash match (rdr3) · confidence **high** · status observed · handler RVA `0x3E8A3F0`
+`0xCD9A485F2B383B44` · sig `iqiI>b` · params 4, argc_inferred 4, arg slots 4 · returns `BOOL` · name: nativedb hash match (rdr3) · confidence **high** · status observed · handler RVA `0x3E8A3F0`
 
-- nativedb form: `BOOL _INVENTORY_GET_INVENTORY_ITEM_CHILD(int inventoryId, Any* parentGuid, Any childIndex, Any* outInventoryItem)`
-- C: `int G6_INVENTORY__INVENTORY_GET_INVENTORY_ITEM_CHILD(const g6_host_api* api, int32_t inventoryId, int64_t* parentGuid, int32_t childIndex, int64_t* outInventoryItem)`
-- Python: `N.INVENTORY._INVENTORY_GET_INVENTORY_ITEM_CHILD(inventoryId: int, childIndex: int) -> tuple[bool, int, int]`
-- Luau: `N.INVENTORY._INVENTORY_GET_INVENTORY_ITEM_CHILD(inventoryId: number, childIndex: number): (boolean, number, number)`
+- nativedb form: `BOOL _INVENTORY_GET_INVENTORY_ITEM_CHILD(int inventoryId, uint64_t parentGuid, Any childIndex, Any* outInventoryItem)`
+- C: `int G6_INVENTORY__INVENTORY_GET_INVENTORY_ITEM_CHILD(const g6_host_api* api, int32_t inventoryId, uint64_t parentGuid, int32_t childIndex, int64_t* outInventoryItem)`
+- Python: `N.INVENTORY._INVENTORY_GET_INVENTORY_ITEM_CHILD(inventoryId: int, parentGuid: int, childIndex: int) -> tuple[bool, int]`
+- Luau: `N.INVENTORY._INVENTORY_GET_INVENTORY_ITEM_CHILD(inventoryId: number, parentGuid: number?, childIndex: number): (boolean, number)`
+- provenance: nativedb hash match (rdr3); param 1 is the address of a script struct the caller fills (nativedb Any*, not a one-value out-param): the handler reads +0x4 (4 bytes, 0x1410ff7b6: mov edx, dword ptr [rcx + 4]) before any write; inventory GUID: 0x1410ff7b0 reads four dwords at +0, +4, +8, +0xc as the key; script-vm.struct_params.json (G-150)
 
 ### _INVENTORY_GET_INVENTORY_ITEM_COMPATIBLE_SLOTS
 
@@ -579,12 +586,13 @@ Python: `from gta6mod import natives as N`. Luau: `local N = require("@gta6/nati
 
 ### _INVENTORY_GET_INVENTORY_ITEM_COUNT_WITH_GUID
 
-`0xC97E0D2302382211` · sig `iIb>i` · params 3, argc_inferred 3, arg slots 3 · returns `int` · name: nativedb hash match (rdr3) · confidence **high** · status observed · handler RVA `0x3E8A760`
+`0xC97E0D2302382211` · sig `iqb>i` · params 3, argc_inferred 3, arg slots 3 · returns `int` · name: nativedb hash match (rdr3) · confidence **high** · status observed · handler RVA `0x3E8A760`
 
-- nativedb form: `int _INVENTORY_GET_INVENTORY_ITEM_COUNT_WITH_GUID(int inventoryId, Any* guid, BOOL p2)`
-- C: `int32_t G6_INVENTORY__INVENTORY_GET_INVENTORY_ITEM_COUNT_WITH_GUID(const g6_host_api* api, int32_t inventoryId, int64_t* guid, int p2)`
-- Python: `N.INVENTORY._INVENTORY_GET_INVENTORY_ITEM_COUNT_WITH_GUID(inventoryId: int, p2: bool) -> tuple[int, int]`
-- Luau: `N.INVENTORY._INVENTORY_GET_INVENTORY_ITEM_COUNT_WITH_GUID(inventoryId: number, p2: boolean): (number, number)`
+- nativedb form: `int _INVENTORY_GET_INVENTORY_ITEM_COUNT_WITH_GUID(int inventoryId, uint64_t guid, BOOL p2)`
+- C: `int32_t G6_INVENTORY__INVENTORY_GET_INVENTORY_ITEM_COUNT_WITH_GUID(const g6_host_api* api, int32_t inventoryId, uint64_t guid, int p2)`
+- Python: `N.INVENTORY._INVENTORY_GET_INVENTORY_ITEM_COUNT_WITH_GUID(inventoryId: int, guid: int, p2: bool) -> int`
+- Luau: `N.INVENTORY._INVENTORY_GET_INVENTORY_ITEM_COUNT_WITH_GUID(inventoryId: number, guid: number?, p2: boolean): number`
+- provenance: nativedb hash match (rdr3); param 1 is the address of a script struct the caller fills (nativedb Any*, not a one-value out-param): the handler reads +0x4 (4 bytes, 0x1410ff7b6: mov edx, dword ptr [rcx + 4]) before any write; inventory GUID: 0x1410ff7b0 reads four dwords at +0, +4, +8, +0xc as the key; script-vm.struct_params.json (G-150)
 
 ### _INVENTORY_GET_INVENTORY_ITEM_COUNT_WITH_ITEMID
 
@@ -597,12 +605,13 @@ Python: `from gta6mod import natives as N`. Luau: `local N = require("@gta6/nati
 
 ### _INVENTORY_GET_INVENTORY_ITEM_EQUIPPED_IN_SLOT
 
-`0xBE012571B25F5ACA` · sig `iIuiI>i` · params 5, argc_inferred 5, arg slots 5 · returns `int` · name: nativedb hash match (rdr3) · confidence **high** · status observed · handler RVA `0x3E8A130`
+`0xBE012571B25F5ACA` · sig `iquiI>i` · params 5, argc_inferred 5, arg slots 5 · returns `int` · name: nativedb hash match (rdr3) · confidence **high** · status observed · handler RVA `0x3E8A130`
 
-- nativedb form: `int _INVENTORY_GET_INVENTORY_ITEM_EQUIPPED_IN_SLOT(int inventoryId, Any* guid, Hash slotId, int p3, Any* p4)`
-- C: `int32_t G6_INVENTORY__INVENTORY_GET_INVENTORY_ITEM_EQUIPPED_IN_SLOT(const g6_host_api* api, int32_t inventoryId, int64_t* guid, uint32_t slotId, int32_t p3, int64_t* p4)`
-- Python: `N.INVENTORY._INVENTORY_GET_INVENTORY_ITEM_EQUIPPED_IN_SLOT(inventoryId: int, slotId: int | str, p3: int) -> tuple[int, int, int]`
-- Luau: `N.INVENTORY._INVENTORY_GET_INVENTORY_ITEM_EQUIPPED_IN_SLOT(inventoryId: number, slotId: number | string, p3: number): (number, number, number)`
+- nativedb form: `int _INVENTORY_GET_INVENTORY_ITEM_EQUIPPED_IN_SLOT(int inventoryId, uint64_t guid, Hash slotId, int p3, Any* p4)`
+- C: `int32_t G6_INVENTORY__INVENTORY_GET_INVENTORY_ITEM_EQUIPPED_IN_SLOT(const g6_host_api* api, int32_t inventoryId, uint64_t guid, uint32_t slotId, int32_t p3, int64_t* p4)`
+- Python: `N.INVENTORY._INVENTORY_GET_INVENTORY_ITEM_EQUIPPED_IN_SLOT(inventoryId: int, guid: int, slotId: int | str, p3: int) -> tuple[int, int]`
+- Luau: `N.INVENTORY._INVENTORY_GET_INVENTORY_ITEM_EQUIPPED_IN_SLOT(inventoryId: number, guid: number?, slotId: number | string, p3: number): (number, number)`
+- provenance: nativedb hash match (rdr3); param 1 is the address of a script struct the caller fills (nativedb Any*, not a one-value out-param): the handler reads +0x4 (4 bytes, 0x1410ff7b6: mov edx, dword ptr [rcx + 4]) before any write; inventory GUID: 0x1410ff7b0 reads four dwords at +0, +4, +8, +0xc as the key; script-vm.struct_params.json (G-150)
 
 ### _INVENTORY_GET_INVENTORY_ITEM_FIT_SLOT
 

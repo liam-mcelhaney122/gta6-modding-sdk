@@ -19,21 +19,23 @@ Python: `from gta6mod import natives as N`. Luau: `local N = require("@gta6/nati
 
 ### _INVERSE_KINEMATICS_POINT_AT
 
-`0x0B9F7A01EC50448D` · sig `eI>n` · params 2, argc_inferred 3, arg slots 3 · returns `void` · name: nativedb hash match (rdr3) · confidence **high** · status observed · handler RVA `0x3E933F0`
+`0x0B9F7A01EC50448D` · sig `eq>n` · params 2, argc_inferred 3, arg slots 3 · returns `void` · name: nativedb hash match (rdr3) · confidence **high** · status observed · handler RVA `0x3E933F0`
 
-- nativedb form: `void _INVERSE_KINEMATICS_POINT_AT(Ped ped, Any* args)`
-- C: `void G6_IK__INVERSE_KINEMATICS_POINT_AT(const g6_host_api* api, g6_entity ped, int64_t* args)`
-- Python: `N.IK._INVERSE_KINEMATICS_POINT_AT(ped: int) -> tuple[int]`
-- Luau: `N.IK._INVERSE_KINEMATICS_POINT_AT(ped: buffer | number): number`
+- nativedb form: `void _INVERSE_KINEMATICS_POINT_AT(Ped ped, uint64_t args)`
+- C: `void G6_IK__INVERSE_KINEMATICS_POINT_AT(const g6_host_api* api, g6_entity ped, uint64_t args)`
+- Python: `N.IK._INVERSE_KINEMATICS_POINT_AT(ped: int, args: int) -> None`
+- Luau: `N.IK._INVERSE_KINEMATICS_POINT_AT(ped: buffer | number, args: number?): ()`
+- provenance: nativedb hash match (rdr3); param 1 is the address of a script struct the caller fills (nativedb Any*, not a one-value out-param): the handler reads +0x38 (4 bytes, 0x143e93cf2: cmp dword ptr [rdx + 0x38], 0) before any write; args block read before any write; script-vm.struct_params.json (G-150)
 
 ### _INVERSE_KINEMATICS_REQUEST_LOOK_AT
 
-`0x66F9EB44342BB4C5` · sig `eI>n` · params 2, argc_inferred 3, arg slots 3 · returns `void` · name: nativedb hash match (rdr3) · confidence **high** · status observed · handler RVA `0x3E93450`
+`0x66F9EB44342BB4C5` · sig `eq>n` · params 2, argc_inferred 3, arg slots 3 · returns `void` · name: nativedb hash match (rdr3) · confidence **high** · status observed · handler RVA `0x3E93450`
 
-- nativedb form: `void _INVERSE_KINEMATICS_REQUEST_LOOK_AT(Ped ped, Any* args)`
-- C: `void G6_IK__INVERSE_KINEMATICS_REQUEST_LOOK_AT(const g6_host_api* api, g6_entity ped, int64_t* args)`
-- Python: `N.IK._INVERSE_KINEMATICS_REQUEST_LOOK_AT(ped: int) -> tuple[int]`
-- Luau: `N.IK._INVERSE_KINEMATICS_REQUEST_LOOK_AT(ped: buffer | number): number`
+- nativedb form: `void _INVERSE_KINEMATICS_REQUEST_LOOK_AT(Ped ped, uint64_t args)`
+- C: `void G6_IK__INVERSE_KINEMATICS_REQUEST_LOOK_AT(const g6_host_api* api, g6_entity ped, uint64_t args)`
+- Python: `N.IK._INVERSE_KINEMATICS_REQUEST_LOOK_AT(ped: int, args: int) -> None`
+- Luau: `N.IK._INVERSE_KINEMATICS_REQUEST_LOOK_AT(ped: buffer | number, args: number?): ()`
+- provenance: nativedb hash match (rdr3); param 1 is the address of a script struct the caller fills (nativedb Any*, not a one-value out-param): the handler reads +0x10 (16 bytes, 0x14340196b: vmovdqa xmm0, xmmword ptr [rdx + 0x10]) before any write; args block read before any write; script-vm.struct_params.json (G-150)
 
 ### _INVERSE_KINEMATICS_SET_DISABLED_FOR_PED
 

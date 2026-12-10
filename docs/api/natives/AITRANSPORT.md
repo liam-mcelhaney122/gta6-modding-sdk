@@ -55,21 +55,23 @@ Python: `from gta6mod import natives as N`. Luau: `local N = require("@gta6/nati
 
 ### TASK_ENTER_TRANSPORT
 
-`0xAEE3ADD08829CB6F` · sig `I>n` · params 1, argc_inferred 1, arg slots 1 · returns `void` · name: nativedb hash match (rdr3) · confidence **high** · status observed · handler RVA `0x4BF9FD0`
+`0xAEE3ADD08829CB6F` · sig `q>n` · params 1, argc_inferred 1, arg slots 1 · returns `void` · name: nativedb hash match (rdr3) · confidence **high** · status observed · handler RVA `0x4BF9FD0`
 
-- nativedb form: `void TASK_ENTER_TRANSPORT(Any* args)`
-- C: `void G6_AITRANSPORT_TASK_ENTER_TRANSPORT(const g6_host_api* api, int64_t* args)`
-- Python: `N.AITRANSPORT.TASK_ENTER_TRANSPORT() -> tuple[int]`
-- Luau: `N.AITRANSPORT.TASK_ENTER_TRANSPORT(): number`
+- nativedb form: `void TASK_ENTER_TRANSPORT(uint64_t args)`
+- C: `void G6_AITRANSPORT_TASK_ENTER_TRANSPORT(const g6_host_api* api, uint64_t args)`
+- Python: `N.AITRANSPORT.TASK_ENTER_TRANSPORT(args: int) -> None`
+- Luau: `N.AITRANSPORT.TASK_ENTER_TRANSPORT(args: number?): ()`
+- provenance: nativedb hash match (rdr3); param 0 is the address of a script struct the caller fills (nativedb Any*, not a one-value out-param): the handler reads +0x28 (8 bytes, 0x145803799: mov rax, qword ptr [rcx + 0x28]) before any write; args block read before any write; script-vm.struct_params.json (G-150)
 
 ### TASK_EXIT_TRANSPORT
 
-`0xC273A5B8488F7838` · sig `I>n` · params 1, argc_inferred 1, arg slots 1 · returns `void` · name: nativedb hash match (rdr3) · confidence **high** · status observed · handler RVA `0x4BFA0A0`
+`0xC273A5B8488F7838` · sig `q>n` · params 1, argc_inferred 1, arg slots 1 · returns `void` · name: nativedb hash match (rdr3) · confidence **high** · status observed · handler RVA `0x4BFA0A0`
 
-- nativedb form: `void TASK_EXIT_TRANSPORT(Any* args)`
-- C: `void G6_AITRANSPORT_TASK_EXIT_TRANSPORT(const g6_host_api* api, int64_t* args)`
-- Python: `N.AITRANSPORT.TASK_EXIT_TRANSPORT() -> tuple[int]`
-- Luau: `N.AITRANSPORT.TASK_EXIT_TRANSPORT(): number`
+- nativedb form: `void TASK_EXIT_TRANSPORT(uint64_t args)`
+- C: `void G6_AITRANSPORT_TASK_EXIT_TRANSPORT(const g6_host_api* api, uint64_t args)`
+- Python: `N.AITRANSPORT.TASK_EXIT_TRANSPORT(args: int) -> None`
+- Luau: `N.AITRANSPORT.TASK_EXIT_TRANSPORT(args: number?): ()`
+- provenance: nativedb hash match (rdr3); param 0 is the address of a script struct the caller fills (nativedb Any*, not a one-value out-param): the handler reads +0x28 (8 bytes, 0x144bfbf06: mov rax, qword ptr [rcx + 0x28]) before any write; args block read before any write; script-vm.struct_params.json (G-150)
 
 ### _CLEAR_ALL_SEAT_PREFERENCE_SLOTS
 

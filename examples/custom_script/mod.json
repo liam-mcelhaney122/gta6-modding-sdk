@@ -1,0 +1,14 @@
+{
+  "format": 1,
+  "id": "custom_script_example",
+  "name": "Custom Script Example",
+  "version": "0.1.0",
+  "authors": ["gta6mod SDK"],
+  "description": "Adds a tiny hand-written script program (g6_example_hello) and serves the game's own 'gym' program unchanged through the ScriptStore redirect (live check 1 of G-141).",
+  "license": "MIT",
+  "game": { "builds": ["1.0.2.1"] },
+  "requires": { "api": { "major": 0, "minor": 4 } },
+  "components": [
+    { "type": "assets", "path": "assets" }
+  ]
+}

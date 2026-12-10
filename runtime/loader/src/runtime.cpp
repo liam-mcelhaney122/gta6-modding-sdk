@@ -23,6 +23,7 @@
 #include "settings_core.hpp"
 #include "script_objects.hpp"
 #include "ui_content.hpp"
+#include "assets.hpp"
 #include "ui_retained.h"
 #include "vehicle_state.hpp"
 #include "ui_apps.hpp"
@@ -77,6 +78,11 @@ struct Config {
     std::uint32_t ui_queue = G6UI_QUEUE_AUTO;  // [ui] queue=auto|ecl
     bool ui_content = false;                   // [ui] content_overrides=1: replace ui_content rows (G-119, needs mode=full)
     wchar_t ui_content_root[1024] = {};        // [ui] content_root: mods folder; empty = [vfs] root, else <runtime>\mods
+    bool assets_replace = false;               // [assets] replace=1: texture replacements (G-140, needs mode=full)
+    bool assets_add = false;                   // [assets] add_new=1: register new dictionaries (G-140, needs [vfs] path_map)
+    wchar_t assets_root[1024] = {};            // [assets] root: folder holding replace\ and add\; empty = <mods folder>\assets
+    bool assets_scripts = false;               // [assets] scripts=1: ScriptStore Load hook: request log + program replacement (G-141)
+    bool assets_scripts_add = false;           // [assets] scripts_add=1: register new programs (G-141, needs [vfs] path_map)
     bool input_xinput = true;                  // [input] xinput=0: no XInput
     bool input_page = true;                    // [input] page=off: ignore LarpCity's input page
     bool dt_enable = false;                    // [drivetrain] enable=1: drivetrain reads and targets (default off until
@@ -143,6 +149,11 @@ void read_config() noexcept {
     g_cfg.ui_queue = _wcsicmp(v, L"ecl") == 0 ? G6UI_QUEUE_ECL : G6UI_QUEUE_AUTO;
     g_cfg.ui_content = GetPrivateProfileIntW(L"ui", L"content_overrides", 0, ini) == 1;
     GetPrivateProfileStringW(L"ui", L"content_root", L"", g_cfg.ui_content_root, 1024, ini);
+    g_cfg.assets_replace = GetPrivateProfileIntW(L"assets", L"replace", 0, ini) == 1;
+    g_cfg.assets_add = GetPrivateProfileIntW(L"assets", L"add_new", 0, ini) == 1;
+    GetPrivateProfileStringW(L"assets", L"root", L"", g_cfg.assets_root, 1024, ini);
+    g_cfg.assets_scripts = GetPrivateProfileIntW(L"assets", L"scripts", 0, ini) == 1;
+    g_cfg.assets_scripts_add = GetPrivateProfileIntW(L"assets", L"scripts_add", 0, ini) == 1;
     g_cfg.input_xinput = GetPrivateProfileIntW(L"input", L"xinput", 1, ini) != 0;
     GetPrivateProfileStringW(L"input", L"page", L"auto", v, 1024, ini);
     g_cfg.input_page = _wcsicmp(v, L"off") != 0;
@@ -193,6 +204,11 @@ struct AnchorResult {
 std::vector<AnchorResult> g_anchors;
 const std::uint8_t* g_run = nullptr;
 ui_content::Engine g_uc_eng;   // G-119: derived read-only in init; used only with [ui] content_overrides=1 and mode=full
+assets::Engine g_as_eng;       // G-140: derived read-only in init; used only with [assets] replace/add_new=1 and mode=full
+std::vector<std::wstring> g_as_folders;   // [assets] root (or <mods>\assets), then every enabled package's assets component
+std::atomic<bool> g_as_add_pending{ false };
+assets::ScriptEngine g_sc_eng;   // G-141: derived read-only in init; used only with [assets] scripts/scripts_add=1 and mode=full
+std::atomic<bool> g_sc_add_pending{ false };
 
 // ------------------------------------------------------------------ anchors
 std::int64_t manifest_anchor_rva(const char* name) noexcept {
@@ -461,6 +477,43 @@ ui_content::Anchors ui_content_anchors(const std::vector<AnchorResult>& v) noexc
     a.is_resource = get("streaming.info.is_resource");
     a.resource_bits = get("streaming.info.resource_bits");
     a.load_object_memory = get("parser.load_object_memory");
+    return a;
+}
+
+// G-140: TxdStore Load, its FindSlot and the loose-file registration (assets.hpp).
+assets::Anchors assets_anchors(const std::vector<AnchorResult>& v) noexcept {
+    auto get = [&](const char* n) -> const std::uint8_t* {
+        const AnchorResult* r = find_result(v, n);
+        return r && r->count == 1 ? r->addr : nullptr;
+    };
+    assets::Anchors a;
+    a.load = get("streaming.txd.load");
+    a.vtable = get("streaming.txd.vtable");
+    a.store = get("streaming.store.txd");
+    a.find_slot = get("streaming.txd.find_slot");
+    a.resource_ctor = get("resource.ctor");
+    a.placement = get("resource.pgbase.placement_ctor");
+    a.fixup = get("resource.fixup.pointer");
+    a.register_by_path = get("streaming.register_file_by_path");
+    a.rawstreamer = get("fs.rawstreamer.instance");
+    return a;
+}
+
+// G-141: ScriptStore Load, its FindSlot, the program placement and the loose-file registration (assets.hpp).
+assets::ScriptAnchors script_anchors(const std::vector<AnchorResult>& v) noexcept {
+    auto get = [&](const char* n) -> const std::uint8_t* {
+        const AnchorResult* r = find_result(v, n);
+        return r && r->count == 1 ? r->addr : nullptr;
+    };
+    assets::ScriptAnchors a;
+    a.load = get("script.store.load");
+    a.vtable = get("script.store.vtable");
+    a.store = get("streaming.store.script");
+    a.find_slot = get("script.store.find_slot");
+    a.resource_ctor = get("resource.ctor");
+    a.place = get("script.program.place");
+    a.register_by_path = get("streaming.register_file_by_path");
+    a.rawstreamer = get("fs.rawstreamer.instance");
     return a;
 }
 
@@ -783,6 +836,20 @@ void after_run(void* ctx) {
     *slot = ctx;                       // natives see this script's exec context, as inside Run
     guard_evaluate();
     vfs::process_pending(guard_open());
+    if (g_as_add_pending.load(std::memory_order_acquire) && guard_open()) {   // G-140 add-new: once, on the script thread
+        g_as_add_pending.store(false);
+        char rep[400];
+        const unsigned n = assets::register_new(g_as_eng, g_as_folders, g_cfg.vfs.path_map, rep, sizeof rep);
+        if (n) G6LOG_I("assets: %s", rep);
+        else G6LOG_W("assets: add-new: %s", rep);
+    }
+    if (g_sc_add_pending.load(std::memory_order_acquire) && guard_open()) {   // G-141 new programs: once, on the script thread
+        g_sc_add_pending.store(false);
+        char rep[400];
+        const unsigned n = assets::register_new_scripts(g_sc_eng, g_as_folders, g_cfg.vfs.path_map, rep, sizeof rep);
+        if (n) G6LOG_I("assets: scripts: %s", rep);
+        else G6LOG_W("assets: scripts add-new: %s", rep);
+    }
     input::tick_begin(g_game_ms.load());   // the frame's one input snapshot, before any plugin script
     draw::tick_begin();                    // a new draw frame: budget reset, unused images released
     sched::tick_all(g_game_ms.load());
@@ -1599,6 +1666,8 @@ void teardown(const char* why) noexcept {
         else G6LOG_E("Run hook removal failed: %s (left installed, inert)", err);
     }
     ui_content::stop("teardown");   // shared with a failed start; restores the Load bytes, keeps the buffers
+    assets::stop("teardown");       // likewise for the TxdStore Load hook
+    assets::stop_scripts("teardown");   // and the ScriptStore Load hook
     if (g_ui_running.exchange(false)) {   // no frame callback runs after g6ui_stop returns: plugins can unload
         g_ui_stop();
         G6LOG_I("ui: overlay stopped (hooks removed, window procedure restored; g6ui.dll stays loaded)");
@@ -1748,6 +1817,18 @@ g6_status run_init() {
     else
         G6LOG_W("ui_content: engine not established: %s; [ui] content_overrides will refuse", g_uc_eng.why);
 
+    // 4d'. asset overlay (G-140): engine checks only (read-only); started in step 7
+    if (assets::derive(assets_anchors(g_anchors), gm.base, gm.size, g_text_lo, g_text_hi, true, g_as_eng))
+        G6LOG_I("assets: engine checks passed (%s); [assets] replace=%d add_new=%d", g_as_eng.why, g_cfg.assets_replace ? 1 : 0,
+                g_cfg.assets_add ? 1 : 0);
+    else
+        G6LOG_W("assets: engine not established: %s; [assets] replace/add_new will refuse", g_as_eng.why);
+    if (assets::derive_scripts(script_anchors(g_anchors), gm.base, gm.size, g_text_lo, g_text_hi, true, g_sc_eng))
+        G6LOG_I("assets: script engine checks passed (%s); [assets] scripts=%d scripts_add=%d", g_sc_eng.why, g_cfg.assets_scripts ? 1 : 0,
+                g_cfg.assets_scripts_add ? 1 : 0);
+    else
+        G6LOG_W("assets: script engine not established: %s; [assets] scripts/scripts_add will refuse", g_sc_eng.why);
+
     // 4e. vehicle-state readers (bound now: identity accepted the build) and the drivetrain sites (read-only checks;
     //     the module starts in step 7 only with [drivetrain] enable=1)
     vehicle_wire(gm.base, gm.size, g_text_lo, g_text_hi);
@@ -1804,6 +1885,10 @@ g6_status run_init() {
     if (g_cfg.ui_content && g_cfg.mode != Mode::full)
         G6LOG_W("ui_content: [ui] content_overrides=1 refused in mode=%s: game data is replaced only with [runtime] mode=full "
                 "(nothing hooked)", mode_str(g_cfg.mode));
+    if ((g_cfg.assets_replace || g_cfg.assets_add) && g_cfg.mode != Mode::full)
+        G6LOG_W("assets: [assets] replace/add_new refused in mode=%s: game data is changed only with [runtime] mode=full", mode_str(g_cfg.mode));
+    if ((g_cfg.assets_scripts || g_cfg.assets_scripts_add) && g_cfg.mode != Mode::full)
+        G6LOG_W("assets: [assets] scripts/scripts_add refused in mode=%s: game data is changed only with [runtime] mode=full", mode_str(g_cfg.mode));
     if (g_cfg.ui_apps_calls && g_cfg.mode != Mode::full)
         G6LOG_W("ui apps: [ui_apps] calls=1 is ignored in mode=%s: launch/close need [runtime] mode=full", mode_str(g_cfg.mode));
     if (g_cfg.mode != Mode::full && g_dt_sites.ok)
@@ -1863,6 +1948,41 @@ g6_status run_init() {
     } else {
         G6LOG_I("ui_content: [ui] content_overrides=0 (the default): ui_content rows load unchanged");
     }
+    if (g_cfg.assets_replace || g_cfg.assets_add || g_cfg.assets_scripts || g_cfg.assets_scripts_add) {
+        try {
+            wchar_t root[1100];
+            if (g_cfg.assets_root[0]) std::swprintf(root, 1100, L"%ls", g_cfg.assets_root);
+            else { ui_content_root(root, 1100); wcscat_s(root, L"\\assets"); }
+            g_as_folders.assign(1, root);
+            for (const std::wstring& f : g6settings::package_assets(g_dir, G6_API_VERSION_MAJOR, G6_API_VERSION_MINOR)) g_as_folders.push_back(f);
+            G6LOG_I("assets: %zu folder(s): '%ls' and %zu package component(s)", g_as_folders.size(), root, g_as_folders.size() - 1);
+        } catch (...) {
+            G6LOG_W("assets: listing the asset folders failed");
+        }
+    }
+    if (g_cfg.assets_replace) {
+        char rep[600];
+        const assets::Start r = assets::start(g_as_eng, g_as_folders, []() noexcept { return guard_open(); }, rep, sizeof rep);
+        if (r == assets::Start::active)
+            G6LOG_I("assets: %s; replacements apply to dictionaries loaded after this point, only while the single-player guard is open", rep);
+        else
+            G6LOG_W("assets: %s; game textures unchanged", rep);
+    } else {
+        G6LOG_I("assets: [assets] replace=0 (the default): game texture dictionaries load unchanged");
+    }
+    if (g_cfg.assets_add) g_as_add_pending.store(true, std::memory_order_release);   // registered on the next open tick
+    if (g_cfg.assets_scripts) {
+        char rep[600];
+        const assets::Start r = assets::start_scripts(g_sc_eng, g_as_folders, []() noexcept { return guard_open(); }, rep, sizeof rep);
+        if (r == assets::Start::active)
+            G6LOG_I("assets: scripts: %s; every ScriptStore Load is logged; replacements apply to programs loaded after this point, only "
+                    "while the single-player guard is open", rep);
+        else
+            G6LOG_W("assets: scripts: %s; programs load unchanged, no request log", rep);
+    } else {
+        G6LOG_I("assets: [assets] scripts=0 (the default): script programs load unchanged, no request log");
+    }
+    if (g_cfg.assets_scripts_add) g_sc_add_pending.store(true, std::memory_order_release);   // registered on the next open tick
     if (g_cfg.ui_overlay) load_ui();   // before the plugins, so they can register frames in g6_plugin_load
     else G6LOG_I("ui: [ui] overlay=0 (the default): no overlay; frame_register returns G6_E_NOT_IMPLEMENTED");
     // Retained UI for hosts that must not run on the render thread (g6_python: exports g6_ui_retained_*,

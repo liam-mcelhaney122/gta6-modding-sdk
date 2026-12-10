@@ -26,8 +26,8 @@ from gta6mod import ui
 from gta6mod.game import Control, Mod, ai, blip, hash_of, now, player, registry, route, wait
 from gta6mod.race import RaceProgress, Route
 
-# Config. GTA VI input action (sdk/docs/api/controls.md); default bindings are not known yet.
-KEY_START = Control.CONTEXT                      # GTA V default key E
+# Config. GTA VI input action (sdk/docs/api/controls.md); Default pad buttons: sdk/docs/api/control_bindings.md (no keyboard defaults in this build).
+KEY_START = Control.CONTEXT                      # D-pad right (PAD_LRIGHT) in all three layouts
 ROUTE = hash_of("g6_mock_race_loop")             # mock-only recording (a closed 300 m loop)
 RACERS = ((0xA101, 0xA111, 20.0), (0xA102, 0xA112, 22.0), (0xA103, 0xA113, 25.0))  # mock-only ids, m/s
 BLIP_STYLE = hash_of("g6_mock_blip_style")       # mock-only: the game's blip styles were not read

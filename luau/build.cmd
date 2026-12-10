@@ -97,6 +97,11 @@ rem gta6mod/menu.hpp needs C++20: the C++ menu's checks and the native_menu exam
 if errorlevel 1 (echo BUILD FAILED: menu_mock_test.exe & exit /b 1)
 "%CXX%" /nologo /std:c++20 /O2 /W4 /WX /EHsc /MT /D_CRT_SECURE_NO_WARNINGS /I"%SDK%\include" /I"%SDK%\runtime\src" "%SDK%\tests\c\menu_draw_log.cpp" "%OBJ%\host\mock_world.obj" "%OUT%\gta6mod_mock.lib" /Fo"%OBJ%\host\\" /Fe"%OUT%\menu_draw_log.exe" -fuse-ld=lld
 if errorlevel 1 (echo BUILD FAILED: menu_draw_log.exe & exit /b 1)
+rem gta6mod/datastore.h (G-121): its C half compiled as C11, the C++ half against the mock world.
+"%CXX%" /nologo /O2 /W4 /WX /std:c11 /MT /I"%SDK%\include" /c "%SDK%\tests\c\datastore_check_c.c" /Fo"%OBJ%\host\\"
+if errorlevel 1 (echo BUILD FAILED: datastore_check_c.obj & exit /b 1)
+"%CXX%" /nologo /std:c++20 /O2 /W4 /WX /EHsc /MT /D_CRT_SECURE_NO_WARNINGS /I"%SDK%\include" /I"%SDK%\runtime\src" "%SDK%\tests\c\datastore_check.cpp" "%OBJ%\host\datastore_check_c.obj" "%OBJ%\host\mock_world.obj" "%OUT%\gta6mod_mock.lib" /Fo"%OBJ%\host\\" /Fe"%OUT%\datastore_check.exe" -fuse-ld=lld
+if errorlevel 1 (echo BUILD FAILED: datastore_check.exe & exit /b 1)
 
 echo built: %OUT%\g6_luau.dll %OUT%\g6_luau_runner.exe
 if "%TEST%"=="0" exit /b 0
@@ -113,6 +118,9 @@ if errorlevel 1 (echo FAILED: inventory_check & exit /b 1)
 echo --- the game's UI apps of the C ABI against the mock registry (sdk\docs\ui_apps.md)
 "%OUT%\ui_apps_check.exe"
 if errorlevel 1 (echo FAILED: ui_apps_check & exit /b 1)
+echo --- ScriptDatastoreRoot values of gta6mod/datastore.h against the mock world (G-121)
+"%OUT%\datastore_check.exe"
+if errorlevel 1 (echo FAILED: datastore_check & exit /b 1)
 echo --- example: phone_log (the mock phone app; sdk\docs\ui_apps.md)
 "%OUT%\g6_luau_runner.exe" "%HERE%lib" "%HERE%examples\phone_log\init.luau" 2500 --phone open@496 --phone contacts_main@1008 --phone phone_app_camera@1504 --phone close@2000 --expect-clean --expect-log "ui apps: read yes, launch yes, close yes; phone registered (why ok)" --expect-log "phone opened on cellphone" --expect-log "phone screen cellphone -> contacts_main" --expect-log "phone screen contacts_main -> phone_app_camera" --expect-log "phone closed (last screen phone_app_camera)"
 if errorlevel 1 (echo FAILED: phone_log example & exit /b 1)
@@ -185,6 +193,8 @@ if errorlevel 1 (echo FAILED: hotkeys_hold scenario & exit /b 1)
 echo --- scenario: objective (script String / text arguments, ui.objective)
 "%OUT%\g6_luau_runner.exe" "%HERE%lib" "%HERE%tests\scenarios\objective.luau" 1500 --expect-clean --expect-log "busyspinner: Saving..." --expect-log "objective shown: Lose the cops (500 ms)" --expect-log "objective shown: Second (-1 ms)" --expect-log "objective cleared" --expect-log "PASS objective"
 if errorlevel 1 (echo FAILED: objective scenario & exit /b 1)
+"%OUT%\g6_luau_runner.exe" "%HERE%lib" "%HERE%tests\scenarios\ui_feedback.luau" 800 --expect-clean --expect-log "busyspinner: Saving..." --expect-log "busyspinner off" --expect-log "datastore: add container 0x69D6EAA4 under root = id 1" --expect-log "datastore: id 2 = 42.5" --expect-log "datastore: removed id 1 (6 entries)" --expect-log "PASS ui_feedback"
+if errorlevel 1 (echo FAILED: ui_feedback scenario & exit /b 1)
 echo --- scenario: script_helpers (registry, draw, objectiveDisplayed, hashed-name natives)
 "%OUT%\g6_luau_runner.exe" "%HERE%lib" "%HERE%tests\scenarios\script_helpers.luau" 1500 --expect-clean --expect-log "draw rect 0.500 0.080 0.320 0.050 heading 0.0 rgba 0 0 0 160 p0 -1" --expect-log "draw rect 0.250 0.750 0.100 0.200 heading 45.0 rgba 255 0 10 255 p0 -1" --expect-log "draw sprite 0x1 0x2 0.100 0.200 0.300 0.400 heading 0.0 rgba 255 255 255 128 uv 0.000 0.000 1.000 0.500" --expect-log "objective shown: Hold the line (200 ms)" --expect-log "objective cleared" --expect-log "objective shown: Forever (-1 ms)" --expect-log "blackboard hash on 0x100: 0x9f361a6c = 0x1081ee65 (remove timer -1)" --expect-log "decor string on 0x100: 0xbe70acad = 0x88f29488" --expect-log "task react 0x100: to 0x2001 at 1.0 2.0 3.0 reaction 0x88ff21d9 p6 0.50 p7 1.50 p8 2" --expect-log "relationship group added 0xd06c2511" --expect-log "relationship group removed 0xd06c2511" --expect-log "PASS script_helpers"
 if errorlevel 1 (echo FAILED: script_helpers scenario & exit /b 1)

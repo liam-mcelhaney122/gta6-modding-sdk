@@ -1,0 +1,16 @@
+{
+  "format": 1,
+  "scripts": [
+    {
+      "name": "g6_example_hello",
+      "mode": "add",
+      "listing": "scripts/g6_example_hello.g6s",
+      "entry_args": 0
+    },
+    {
+      "name": "gym",
+      "mode": "replace",
+      "original": true
+    }
+  ]
+}

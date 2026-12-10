@@ -3,30 +3,68 @@
     "schema": "alloc8or nativedb natives.json, extended with a per-entry 'g6' block",
     "game_build": "1.0.2.1",
     "purpose": "Seed data so the bindings generator, Python and Luau layers can be built and tested before re-db/builds/<build>/natives.json exists. When re-db provides natives.json, the generator prefers it.",
-    "WARNING": "Every hash below is a GTA V (nativedb) hash. Whether GTA VI keeps these hashes is the Phase-4 hypothesis 'shared natives keep their 64-bit hash' (research/01). All entries are status=unverified; real backends refuse to call unverified natives unless explicitly allowed."
+    "WARNING": "Every hash below is a GTA V (nativedb) hash. Whether GTA VI keeps these hashes is the Phase-4 hypothesis 'shared natives keep their 64-bit hash' (research/01). All entries are status=unverified; real backends refuse to call unverified natives unless explicitly allowed.",
+    "verdicts": "G-025 (2026-12-09): every unverified seed carries g6.gta6: absent in 1.0.2.1, with its GTA VI twin or role; checked by tools/phase5/natives_seed_verdicts.py; findings/phase5/45_natives_binding.md section 2"
   },
   "SYSTEM": {
     "0x4EDE34FBADD967A6": {
       "name": "WAIT",
-      "params": [{ "type": "int", "name": "ms" }],
+      "params": [
+        {
+          "type": "int",
+          "name": "ms"
+        }
+      ],
       "return_type": "void",
-      "comment": "Yields the current script. In this SDK use script.wait()/runtime.wait(); the runtime maps it to its scheduler.",
-      "g6": { "status": "unverified", "source": "gta5-nativedb; same hash in RDR3 nativedb (research/01)", "handler_rva": null }
+      "comment": "Yields the current script. In this SDK use script.wait()/runtime.wait(); the runtime maps it to its scheduler. GTA V hash, absent in 1.0.2.1: not a native in GTA VI: no handler, no builtin; the interpreter has no yield and scripts wait through async Task objects (findings/phase5/26 section 2); the SDK runtime maps script.wait() to its scheduler.",
+      "g6": {
+        "status": "unverified",
+        "source": "gta5-nativedb; same hash in RDR3 nativedb (research/01)",
+        "handler_rva": null,
+        "gta6": {
+          "verdict": "absent",
+          "role": "not a native in GTA VI: no handler, no builtin; the interpreter has no yield and scripts wait through async Task objects (findings/phase5/26 section 2); the SDK runtime maps script.wait() to its scheduler"
+        }
+      }
     }
   },
   "MISC": {
     "0xD24D37CC275948CC": {
       "name": "GET_HASH_KEY",
-      "params": [{ "type": "const char*", "name": "string" }],
+      "params": [
+        {
+          "type": "const char*",
+          "name": "string"
+        }
+      ],
       "return_type": "Hash",
-      "comment": "joaat(lowercase(string)). The SDK computes this locally (gta6mod.joaat) without a native call.",
-      "g6": { "status": "unverified", "source": "gta5-nativedb", "handler_rva": null }
+      "comment": "joaat(lowercase(string)). The SDK computes this locally (gta6mod.joaat) without a native call. GTA V hash, absent in 1.0.2.1: no GTA VI handler under the GTA V or the RDR3 hash (FD340785ADF8CFB7); not found in the builtin path either (findings/phase5/26); the SDK computes joaat locally (gta6mod.joaat), and model keys are 64-bit Murmur3 (gta6mod.model_key, G-131).",
+      "g6": {
+        "status": "unverified",
+        "source": "gta5-nativedb",
+        "handler_rva": null,
+        "gta6": {
+          "verdict": "absent",
+          "role": "no GTA VI handler under the GTA V or the RDR3 hash (FD340785ADF8CFB7); not found in the builtin path either (findings/phase5/26); the SDK computes joaat locally (gta6mod.joaat), and model keys are 64-bit Murmur3 (gta6mod.model_key, G-131)"
+        }
+      }
     },
     "0x9CD27B0045628463": {
       "name": "GET_GAME_TIMER",
       "params": [],
       "return_type": "int",
-      "g6": { "status": "unverified", "source": "gta5-nativedb", "handler_rva": null }
+      "g6": {
+        "status": "unverified",
+        "source": "gta5-nativedb",
+        "handler_rva": null,
+        "gta6": {
+          "verdict": "absent",
+          "twin": "4F67E8ECA7D3F667",
+          "twin_handler": "0x143e85810",
+          "twin_sdk_name": "MISC.GET_GAME_TIMER_F667"
+        }
+      },
+      "comment": "GTA V hash, absent in 1.0.2.1 (no wrapper carries its self-id). The GTA VI native is MISC.GET_GAME_TIMER_F667 (0x4F67E8ECA7D3F667, handler 0x143e85810, signature >i)."
     }
   },
   "PLAYER": {
@@ -34,91 +72,309 @@
       "name": "PLAYER_PED_ID",
       "params": [],
       "return_type": "Ped",
-      "g6": { "status": "unverified", "source": "gta5-nativedb", "handler_rva": null }
+      "g6": {
+        "status": "unverified",
+        "source": "gta5-nativedb",
+        "handler_rva": null,
+        "gta6": {
+          "verdict": "absent",
+          "twin": "096275889B8E0EE0",
+          "twin_handler": "0x144504480",
+          "twin_sdk_name": "PLAYER.PLAYER_PED_ID_0EE0"
+        }
+      },
+      "comment": "GTA V hash, absent in 1.0.2.1 (no wrapper carries its self-id). The GTA VI native is PLAYER.PLAYER_PED_ID_0EE0 (0x096275889B8E0EE0, handler 0x144504480, signature >e)."
     },
     "0x4F8644AF03D0E0D6": {
       "name": "PLAYER_ID",
       "params": [],
       "return_type": "Player",
-      "g6": { "status": "unverified", "source": "gta5-nativedb", "handler_rva": null }
+      "g6": {
+        "status": "unverified",
+        "source": "gta5-nativedb",
+        "handler_rva": null,
+        "gta6": {
+          "verdict": "absent",
+          "role": "no GTA VI handler under the GTA V or the RDR3 hash (217E9DC48139933D); the role is GET_PLAYER_INDEX (47E385B0D957C8D4, handler 0x144501320, returns 0; findings/phase5/30), which player.id() calls"
+        }
+      },
+      "comment": "GTA V hash, absent in 1.0.2.1: no GTA VI handler under the GTA V or the RDR3 hash (217E9DC48139933D); the role is GET_PLAYER_INDEX (47E385B0D957C8D4, handler 0x144501320, returns 0; findings/phase5/30), which player.id() calls."
     }
   },
   "ENTITY": {
     "0x7239B21A38F536BA": {
       "name": "DOES_ENTITY_EXIST",
-      "params": [{ "type": "Entity", "name": "entity" }],
+      "params": [
+        {
+          "type": "Entity",
+          "name": "entity"
+        }
+      ],
       "return_type": "BOOL",
-      "g6": { "status": "unverified", "source": "gta5-nativedb", "handler_rva": null }
+      "g6": {
+        "status": "unverified",
+        "source": "gta5-nativedb",
+        "handler_rva": null,
+        "gta6": {
+          "verdict": "absent",
+          "twin": "D42BD6EB2E0F1677",
+          "twin_handler": "0x143c07510",
+          "twin_sdk_name": "ENTITY.DOES_ENTITY_EXIST_1677"
+        }
+      },
+      "comment": "GTA V hash, absent in 1.0.2.1 (no wrapper carries its self-id). The GTA VI native is ENTITY.DOES_ENTITY_EXIST_1677 (0xD42BD6EB2E0F1677, handler 0x143c07510, signature e>b)."
     },
     "0x3FEF770D40960D5A": {
       "name": "GET_ENTITY_COORDS",
-      "params": [{ "type": "Entity", "name": "entity" }, { "type": "BOOL", "name": "alive" }],
+      "params": [
+        {
+          "type": "Entity",
+          "name": "entity"
+        },
+        {
+          "type": "BOOL",
+          "name": "alive"
+        }
+      ],
       "return_type": "Vector3",
-      "g6": { "status": "unverified", "source": "gta5-nativedb", "handler_rva": null }
+      "g6": {
+        "status": "unverified",
+        "source": "gta5-nativedb",
+        "handler_rva": null,
+        "gta6": {
+          "verdict": "absent",
+          "twin": "A86D5F069399F44D",
+          "twin_handler": "0x143c09d00",
+          "twin_sdk_name": "ENTITY.GET_ENTITY_COORDS_F44D"
+        }
+      },
+      "comment": "GTA V hash, absent in 1.0.2.1 (no wrapper carries its self-id). The GTA VI native is ENTITY.GET_ENTITY_COORDS_F44D (0xA86D5F069399F44D, handler 0x143c09d00, signature ebb>w)."
     },
     "0x06843DA7060A026B": {
       "name": "SET_ENTITY_COORDS",
       "params": [
-        { "type": "Entity", "name": "entity" },
-        { "type": "float", "name": "xPos" }, { "type": "float", "name": "yPos" }, { "type": "float", "name": "zPos" },
-        { "type": "BOOL", "name": "xAxis" }, { "type": "BOOL", "name": "yAxis" }, { "type": "BOOL", "name": "zAxis" },
-        { "type": "BOOL", "name": "clearArea" }
+        {
+          "type": "Entity",
+          "name": "entity"
+        },
+        {
+          "type": "float",
+          "name": "xPos"
+        },
+        {
+          "type": "float",
+          "name": "yPos"
+        },
+        {
+          "type": "float",
+          "name": "zPos"
+        },
+        {
+          "type": "BOOL",
+          "name": "xAxis"
+        },
+        {
+          "type": "BOOL",
+          "name": "yAxis"
+        },
+        {
+          "type": "BOOL",
+          "name": "zAxis"
+        },
+        {
+          "type": "BOOL",
+          "name": "clearArea"
+        }
       ],
       "return_type": "void",
-      "g6": { "status": "unverified", "source": "gta5-nativedb", "handler_rva": null }
+      "g6": {
+        "status": "unverified",
+        "source": "gta5-nativedb",
+        "handler_rva": null
+      }
     },
     "0xE83D4F9BA2A38914": {
       "name": "GET_ENTITY_HEADING",
-      "params": [{ "type": "Entity", "name": "entity" }],
+      "params": [
+        {
+          "type": "Entity",
+          "name": "entity"
+        }
+      ],
       "return_type": "float",
-      "g6": { "status": "unverified", "source": "gta5-nativedb", "handler_rva": null }
+      "g6": {
+        "status": "unverified",
+        "source": "gta5-nativedb",
+        "handler_rva": null,
+        "gta6": {
+          "verdict": "absent",
+          "twin": "C230DD956E2F5507",
+          "twin_handler": "0x143c09ed0",
+          "twin_sdk_name": "ENTITY.GET_ENTITY_HEADING_5507"
+        }
+      },
+      "comment": "GTA V hash, absent in 1.0.2.1 (no wrapper carries its self-id). The GTA VI native is ENTITY.GET_ENTITY_HEADING_5507 (0xC230DD956E2F5507, handler 0x143c09ed0, signature e>f)."
     },
     "0xEEF059FAD016D209": {
       "name": "GET_ENTITY_HEALTH",
-      "params": [{ "type": "Entity", "name": "entity" }],
+      "params": [
+        {
+          "type": "Entity",
+          "name": "entity"
+        }
+      ],
       "return_type": "int",
-      "g6": { "status": "unverified", "source": "gta5-nativedb", "handler_rva": null }
+      "g6": {
+        "status": "unverified",
+        "source": "gta5-nativedb",
+        "handler_rva": null,
+        "gta6": {
+          "verdict": "absent",
+          "twin": "82368787EA73C0F7",
+          "twin_handler": "0x143c09f50",
+          "twin_sdk_name": "ENTITY.GET_ENTITY_HEALTH_C0F7"
+        }
+      },
+      "comment": "GTA V hash, absent in 1.0.2.1 (no wrapper carries its self-id). The GTA VI native is ENTITY.GET_ENTITY_HEALTH_C0F7 (0x82368787EA73C0F7, handler 0x143c09f50, signature e>i)."
     }
   },
   "STREAMING": {
     "0x963D27A58DF860AC": {
       "name": "REQUEST_MODEL",
-      "params": [{ "type": "Hash", "name": "model" }],
+      "params": [
+        {
+          "type": "Hash",
+          "name": "model"
+        }
+      ],
       "return_type": "void",
-      "g6": { "status": "unverified", "source": "gta5-nativedb", "handler_rva": null }
+      "g6": {
+        "status": "unverified",
+        "source": "gta5-nativedb",
+        "handler_rva": null,
+        "gta6": {
+          "verdict": "absent",
+          "twin": "FA28FE3A6246FC30",
+          "twin_handler": "0x144461060",
+          "twin_sdk_name": "STREAMING.REQUEST_MODEL_FC30"
+        }
+      },
+      "comment": "GTA V hash, absent in 1.0.2.1 (no wrapper carries its self-id). The GTA VI native is STREAMING.REQUEST_MODEL_FC30 (0xFA28FE3A6246FC30, handler 0x144461060, signature mb>n)."
     },
     "0x98A4EB5D89A0C952": {
       "name": "HAS_MODEL_LOADED",
-      "params": [{ "type": "Hash", "name": "model" }],
+      "params": [
+        {
+          "type": "Hash",
+          "name": "model"
+        }
+      ],
       "return_type": "BOOL",
-      "g6": { "status": "unverified", "source": "gta5-nativedb", "handler_rva": null }
+      "g6": {
+        "status": "unverified",
+        "source": "gta5-nativedb",
+        "handler_rva": null,
+        "gta6": {
+          "verdict": "absent",
+          "twin": "1283B8B89DD5D1B6",
+          "twin_handler": "0x1444695e0",
+          "twin_sdk_name": "STREAMING.HAS_MODEL_LOADED_D1B6"
+        }
+      },
+      "comment": "GTA V hash, absent in 1.0.2.1 (no wrapper carries its self-id). The GTA VI native is STREAMING.HAS_MODEL_LOADED_D1B6 (0x1283B8B89DD5D1B6, handler 0x1444695e0, signature m>b)."
     },
     "0xE532F5D78798DAAB": {
       "name": "SET_MODEL_AS_NO_LONGER_NEEDED",
-      "params": [{ "type": "Hash", "name": "model" }],
+      "params": [
+        {
+          "type": "Hash",
+          "name": "model"
+        }
+      ],
       "return_type": "void",
-      "g6": { "status": "unverified", "source": "gta5-nativedb", "handler_rva": null }
+      "g6": {
+        "status": "unverified",
+        "source": "gta5-nativedb",
+        "handler_rva": null,
+        "gta6": {
+          "verdict": "absent",
+          "twin": "4AD96EF928BD4F9A",
+          "twin_handler": "0x144460770",
+          "twin_sdk_name": "STREAMING.SET_MODEL_AS_NO_LONGER_NEEDED_4F9A"
+        }
+      },
+      "comment": "GTA V hash, absent in 1.0.2.1 (no wrapper carries its self-id). The GTA VI native is STREAMING.SET_MODEL_AS_NO_LONGER_NEEDED_4F9A (0x4AD96EF928BD4F9A, handler 0x144460770, signature m>n)."
     }
   },
   "VEHICLE": {
     "0xAF35D0D2583051B0": {
       "name": "CREATE_VEHICLE",
       "params": [
-        { "type": "Hash", "name": "modelHash" },
-        { "type": "float", "name": "x" }, { "type": "float", "name": "y" }, { "type": "float", "name": "z" },
-        { "type": "float", "name": "heading" },
-        { "type": "BOOL", "name": "isNetwork" }, { "type": "BOOL", "name": "bScriptHostVeh" }, { "type": "BOOL", "name": "p7" }
+        {
+          "type": "Hash",
+          "name": "modelHash"
+        },
+        {
+          "type": "float",
+          "name": "x"
+        },
+        {
+          "type": "float",
+          "name": "y"
+        },
+        {
+          "type": "float",
+          "name": "z"
+        },
+        {
+          "type": "float",
+          "name": "heading"
+        },
+        {
+          "type": "BOOL",
+          "name": "isNetwork"
+        },
+        {
+          "type": "BOOL",
+          "name": "bScriptHostVeh"
+        },
+        {
+          "type": "BOOL",
+          "name": "p7"
+        }
       ],
       "return_type": "Vehicle",
-      "g6": { "status": "unverified", "source": "gta5-nativedb", "handler_rva": null }
+      "g6": {
+        "status": "unverified",
+        "source": "gta5-nativedb",
+        "handler_rva": null,
+        "gta6": {
+          "verdict": "absent",
+          "role": "no GTA VI handler; the game's vehicle creator is the async A721084C169B6AD6 (handler 0x144a80260): one 0x60-byte spawn descriptor in, a Task object out, the handle read after the await (findings/phase5/42); not wrapped by the SDK. Vehicle.spawn keeps this seed and is refused on a real backend unless allow_unverified"
+        }
+      },
+      "comment": "GTA V hash, absent in 1.0.2.1: no GTA VI handler; the game's vehicle creator is the async A721084C169B6AD6 (handler 0x144a80260): one 0x60-byte spawn descriptor in, a Task object out, the handle read after the await (findings/phase5/42); not wrapped by the SDK. Vehicle.spawn keeps this seed and is refused on a real backend unless allow_unverified."
     }
   },
   "PAD": {
     "0x580417101DDB492F": {
       "name": "IS_CONTROL_JUST_PRESSED",
-      "params": [{ "type": "int", "name": "control" }, { "type": "int", "name": "action" }],
+      "params": [
+        {
+          "type": "int",
+          "name": "control"
+        },
+        {
+          "type": "int",
+          "name": "action"
+        }
+      ],
       "return_type": "BOOL",
-      "g6": { "status": "unverified", "source": "gta5-nativedb", "handler_rva": null }
+      "g6": {
+        "status": "unverified",
+        "source": "gta5-nativedb",
+        "handler_rva": null
+      }
     }
   }
 }

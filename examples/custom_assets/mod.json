@@ -1,0 +1,14 @@
+{
+  "format": 1,
+  "id": "custom_assets_example",
+  "name": "Custom Assets Example",
+  "version": "0.1.0",
+  "authors": ["gta6mod SDK"],
+  "description": "Replaces the loading-screen spinner texture and adds a new texture dictionary (g6_example_icons).",
+  "license": "MIT",
+  "game": { "builds": ["1.0.2.1"] },
+  "requires": { "api": { "major": 0, "minor": 4 } },
+  "components": [
+    { "type": "assets", "path": "assets" }
+  ]
+}

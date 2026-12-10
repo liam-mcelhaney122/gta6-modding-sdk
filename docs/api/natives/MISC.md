@@ -50,12 +50,13 @@ Python: `from gta6mod import natives as N`. Luau: `local N = require("@gta6/nati
 
 ### FIRE_SINGLE_BULLET
 
-`0xCBC9A21F6A2A679C` · sig `I>n` · params 1, argc_inferred 1, arg slots 1 · returns `void` · name: nativedb hash match (rdr3) · confidence **high** · status observed · handler RVA `0x3E84560`
+`0xCBC9A21F6A2A679C` · sig `q>n` · params 1, argc_inferred 1, arg slots 1 · returns `void` · name: nativedb hash match (rdr3) · confidence **high** · status observed · handler RVA `0x3E84560`
 
-- nativedb form: `void FIRE_SINGLE_BULLET(Any* args)`
-- C: `void G6_MISC_FIRE_SINGLE_BULLET(const g6_host_api* api, int64_t* args)`
-- Python: `N.MISC.FIRE_SINGLE_BULLET() -> tuple[int]`
-- Luau: `N.MISC.FIRE_SINGLE_BULLET(): number`
+- nativedb form: `void FIRE_SINGLE_BULLET(uint64_t args)`
+- C: `void G6_MISC_FIRE_SINGLE_BULLET(const g6_host_api* api, uint64_t args)`
+- Python: `N.MISC.FIRE_SINGLE_BULLET(args: int) -> None`
+- Luau: `N.MISC.FIRE_SINGLE_BULLET(args: number?): ()`
+- provenance: nativedb hash match (rdr3); param 0 is the address of a script struct the caller fills (nativedb Any*, not a one-value out-param): the handler reads +0x10 (16 bytes, 0x143eb3acb: vmovaps xmm0, xmmword ptr [rcx + 0x10]) before any write; args block read before any write; script-vm.struct_params.json (G-150)
 
 ### FORCE_LIGHTNING_FLASH
 
@@ -132,6 +133,7 @@ Python: `from gta6mod import natives as N`. Luau: `local N = require("@gta6/nati
 - C: `int32_t G6_MISC_GET_GAME_TIMER(const g6_host_api* api)`
 - Python: `N.MISC.GET_GAME_TIMER() -> int`
 - Luau: `N.MISC.GET_GAME_TIMER(): number`
+- note: GTA V hash, absent in 1.0.2.1 (no wrapper carries its self-id). The GTA VI native is MISC.GET_GAME_TIMER_F667 (0x4F67E8ECA7D3F667, handler 0x143e85810, signature >i).
 
 ### GET_GAME_TIMER_F667
 
@@ -162,7 +164,7 @@ Python: `from gta6mod import natives as N`. Luau: `local N = require("@gta6/nati
 - C: `uint32_t G6_MISC_GET_HASH_KEY(const g6_host_api* api, const char* string)`
 - Python: `N.MISC.GET_HASH_KEY(string: str | None) -> int`
 - Luau: `N.MISC.GET_HASH_KEY(string: string?): number`
-- note: joaat(lowercase(string)). The SDK computes this locally (gta6mod.joaat) without a native call.
+- note: joaat(lowercase(string)). The SDK computes this locally (gta6mod.joaat) without a native call. GTA V hash, absent in 1.0.2.1: no GTA VI handler under the GTA V or the RDR3 hash (FD340785ADF8CFB7); not found in the builtin path either (findings/phase5/26); the SDK computes joaat locally (gta6mod.joaat), and model keys are 64-bit Murmur3 (gta6mod.model_key, G-131).
 
 ### GET_HEADING_FROM_VECTOR_2D
 

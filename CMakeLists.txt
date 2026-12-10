@@ -96,6 +96,14 @@ if(WIN32)
   target_link_libraries(g6_menu_draw_log PRIVATE gta6mod_mock)
   g6_strict(g6_menu_draw_log)
   add_test(NAME menu_draw_log COMMAND g6_menu_draw_log "${CMAKE_CURRENT_SOURCE_DIR}/tests/draw/native_menu.draw.txt")
+  # gta6mod/datastore.h (G-121): the header compiled as C and run against the mock world's DATABINDING store
+  add_executable(g6_datastore_check tests/c/datastore_check.cpp tests/c/datastore_check_c.c runtime/src/mock_world.cpp)
+  set_target_properties(g6_datastore_check PROPERTIES OUTPUT_NAME datastore_check CXX_STANDARD 20 CXX_STANDARD_REQUIRED ON)
+  target_include_directories(g6_datastore_check PRIVATE runtime/src)
+  target_compile_definitions(g6_datastore_check PRIVATE _CRT_SECURE_NO_WARNINGS)
+  target_link_libraries(g6_datastore_check PRIVATE gta6mod_mock)
+  g6_strict(g6_datastore_check)
+  add_test(NAME datastore_check COMMAND g6_datastore_check)
 endif()
 
 # generated control-action header: constants vs g6_joaat, the index table, C and C++ linkage
@@ -251,6 +259,9 @@ if(G6_WITH_LUAU)
   add_test(NAME luau_scenario_objective
            COMMAND g6_luau_runner "${_g6_luau_lib}" "${CMAKE_CURRENT_SOURCE_DIR}/luau/tests/scenarios/objective.luau"
                    1500 --expect-clean --expect-log "busyspinner: Saving..." --expect-log "objective shown: Lose the cops (500 ms)" --expect-log "objective shown: Second (-1 ms)" --expect-log "objective cleared" --expect-log "PASS objective")
+  add_test(NAME luau_scenario_ui_feedback
+           COMMAND g6_luau_runner "${_g6_luau_lib}" "${CMAKE_CURRENT_SOURCE_DIR}/luau/tests/scenarios/ui_feedback.luau"
+                   800 --expect-clean --expect-log "busyspinner: Saving..." --expect-log "busyspinner off" --expect-log "datastore: add container 0x69D6EAA4 under root = id 1" --expect-log "datastore: id 2 = 42.5" --expect-log "datastore: removed id 1 (6 entries)" --expect-log "PASS ui_feedback")
   add_test(NAME luau_scenario_script_helpers
            COMMAND g6_luau_runner "${_g6_luau_lib}" "${CMAKE_CURRENT_SOURCE_DIR}/luau/tests/scenarios/script_helpers.luau"
                    1500 --expect-clean --expect-log "draw rect 0.500 0.080 0.320 0.050 heading 0.0 rgba 0 0 0 160 p0 -1" --expect-log "draw rect 0.250 0.750 0.100 0.200 heading 45.0 rgba 255 0 10 255 p0 -1" --expect-log "draw sprite 0x1 0x2 0.100 0.200 0.300 0.400 heading 0.0 rgba 255 255 255 128 uv 0.000 0.000 1.000 0.500" --expect-log "objective shown: Hold the line (200 ms)" --expect-log "objective cleared" --expect-log "objective shown: Forever (-1 ms)" --expect-log "blackboard hash on 0x100: 0x9f361a6c = 0x1081ee65 (remove timer -1)" --expect-log "decor string on 0x100: 0xbe70acad = 0x88f29488" --expect-log "task react 0x100: to 0x2001 at 1.0 2.0 3.0 reaction 0x88ff21d9 p6 0.50 p7 1.50 p8 2" --expect-log "relationship group added 0xd06c2511" --expect-log "relationship group removed 0xd06c2511" --expect-log "PASS script_helpers")
@@ -370,7 +381,7 @@ if(G6_WITH_RUNTIME_LOADER)
     runtime/loader/src/pattern_scan.cpp runtime/loader/src/identity.cpp runtime/loader/src/natives.cpp
     runtime/loader/src/script_objects.cpp
     runtime/loader/src/scheduler.cpp runtime/loader/src/log.cpp runtime/loader/src/game_clock.cpp
-    runtime/loader/src/vfs.cpp runtime/loader/src/guard.cpp runtime/loader/src/binder.cpp runtime/loader/src/ui_content.cpp
+    runtime/loader/src/vfs.cpp runtime/loader/src/guard.cpp runtime/loader/src/binder.cpp runtime/loader/src/ui_content.cpp runtime/loader/src/assets.cpp
     runtime/loader/src/input.cpp
     runtime/loader/src/vehicle_state.cpp
     runtime/loader/src/inventory.cpp
@@ -440,6 +451,18 @@ if(G6_WITH_RUNTIME_LOADER)
     target_compile_options(g6_ui_apps_test PRIVATE /EHsc)
   endif()
   add_test(NAME ui_apps_test COMMAND g6_ui_apps_test)
+  # Asset overlay (assets.cpp): fake resource maps and stores, a real hook on a fake TxdStore Load.
+  add_executable(g6_assets_test runtime/loader/tests/assets_test.cpp runtime/loader/src/assets.cpp runtime/loader/src/hook.cpp
+    runtime/loader/src/x64_decode.cpp runtime/loader/src/identity.cpp runtime/loader/src/log.cpp runtime/loader/src/vfs.cpp)
+  set_target_properties(g6_assets_test PROPERTIES CXX_STANDARD 20 CXX_STANDARD_REQUIRED ON OUTPUT_NAME assets_test)
+  target_include_directories(g6_assets_test PRIVATE runtime/loader/src include)
+  target_compile_definitions(g6_assets_test PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX)
+  target_link_libraries(g6_assets_test PRIVATE bcrypt)
+  g6_strict(g6_assets_test)
+  if(MSVC)
+    target_compile_options(g6_assets_test PRIVATE /EHsc)
+  endif()
+  add_test(NAME assets_test COMMAND g6_assets_test)
 
   # Mod settings core (runtime/src/settings_core.cpp) on its own: JSON, settings.json checks, values, files, events.
   add_executable(g6_settings_test runtime/loader/tests/settings_test.cpp runtime/src/settings_core.cpp)

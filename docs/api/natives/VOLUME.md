@@ -4,7 +4,7 @@
 
 [API index](../index.md) · [ABI and marshalling](../abi.md)
 
-47 natives in re-db namespace `VOLUME`: 27 named, 20 unnamed. Confidence: high 27, low 20.
+46 natives in re-db namespace `VOLUME`: 27 named, 19 unnamed. Confidence: high 27, low 19.
 
 Unnamed natives have no cross-title name. The bindings expose them as `N.RAW.N_<hash>` (C `G6_N_<hash>`), and the namespace shown here is the re-db namespace, inferred from handler clustering where the provenance says `cluster:`. Their parameters are synthesised from the observed slot reads (`Any` = an untyped 8-byte slot, `float` where a 32-bit float load was seen).
 
@@ -199,15 +199,6 @@ Python: `from gta6mod import natives as N`. Luau: `local N = require("@gta6/nati
 - C: `int32_t G6_N_9431D050E2879556(const g6_host_api* api, int32_t p0, int32_t p1)`
 - Python: `N.RAW.N_9431D050E2879556(p0: int, p1: int) -> int`
 - Luau: `N.RAW.N_9431D050E2879556(p0: number, p1: number): number`
-- provenance: cluster:3nn_unanimous
-
-### N_A721084C169B6AD6
-
-`0xA721084C169B6AD6` · sig `iiiiiiiiiiiiii>i` · params 14, argc_inferred 14, arg slots 14 · returns `int` · name: unnamed · confidence **low** · status observed · handler RVA `0x4A80260`
-
-- C: `int32_t G6_N_A721084C169B6AD6(const g6_host_api* api, int32_t p0, int32_t p1, int32_t p2, int32_t p3, int32_t p4, int32_t p5, int32_t p6, int32_t p7, int32_t p8, int32_t p9, int32_t p10, int32_t p11, int32_t p12, int32_t p13)`
-- Python: `N.RAW.N_A721084C169B6AD6(p0: int, p1: int, p2: int, p3: int, p4: int, p5: int, p6: int, p7: int, p8: int, p9: int, p10: int, p11: int, p12: int, p13: int) -> int`
-- Luau: `N.RAW.N_A721084C169B6AD6(p0: number, p1: number, p2: number, p3: number, p4: number, p5: number, p6: number, p7: number, p8: number, p9: number, p10: number, p11: number, p12: number, p13: number): number`
 - provenance: cluster:3nn_unanimous
 
 ### N_BFB9E4D1C0503AB5

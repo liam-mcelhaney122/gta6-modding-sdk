@@ -113,6 +113,16 @@ class MockWorld:
     decors: dict[tuple[int, int], int] = field(default_factory=dict)  # DECOR_SET_STRING: (entity, name) -> value
     relationship_groups: set[int] = field(default_factory=set)
     draw_last: dict[str, str] = field(default_factory=dict)  # "rect" / "sprite" -> the last item logged
+    # busy spinner (G-087): slot 8 of the loading-indicator manager; the text the game copied (at most 127 bytes)
+    busy_spinner_on: bool = False
+    busy_spinner_text: str = ""
+    # DATABINDING under ScriptDatastoreRoot (G-121): id -> [parent id, key, kind, value]; kind "container" / "int" /
+    # "float" / "bool". datastore_open False: every add returns 0, as the game's adds do while [0x149e24980] is null.
+    # A second add of an existing (parent, key) returns the existing id: a MOCK ASSUMPTION (the game's behaviour is
+    # not read); gta6mod.datastore never makes one.
+    datastore_open: bool = True
+    datastore: dict[int, list] = field(default_factory=dict)
+    datastore_next_id: int = 1
 
     def objective_displayed(self, now_ms: int) -> bool:
         return bool(self.objective_text) and self.objective_flag and (
@@ -602,13 +612,101 @@ class MockBackend(Backend):
             r[0] = 1 if w.objective_displayed(b.clock_ms) else 0
 
         def busyspinner_text(b, s, r):  # _BUSYSPINNER_SET_TEXT ('S>n'): the String read the game's way
-            b.log("INFO", "mock", f"busyspinner: {read_script_string(s[0])}")
+            raw = (read_script_string(s[0]) or "").encode("utf-8")[:127]
+            w.busy_spinner_on = True
+            w.busy_spinner_text = raw.decode("utf-8", "ignore")
+            b.log("INFO", "mock", f"busyspinner: {w.busy_spinner_text}")
 
         def objective_clear(b, s, r):
             if w.objective_text:
                 b.log("INFO", "mock", "objective cleared")
             w.objective_text = ""
             w.objective_flag = False
+
+        # Busy spinner (findings 43 §1): SET turns slot 8 on now and copies at most 127 bytes, dropping a UTF-8
+        # sequence cut at the end (0x144dac8f0 + 0x1454f9210); OFF clears it; IS_ON reads it.
+        def busyspinner_off(b, s, r):
+            if w.busy_spinner_on:
+                b.log("INFO", "mock", "busyspinner off")
+            w.busy_spinner_on = False
+
+        def busyspinner_is_on(b, s, r):
+            r[0] = 1 if w.busy_spinner_on else 0
+
+        # DATABINDING under ScriptDatastoreRoot (findings 37 §G-121, 43 §3): path 0 (None) is the default parent,
+        # every other path object is refused here (the mock has no script uint[] arrays). Adds return 0 while the
+        # store is closed or the parent is not a container.
+        def ds_add(b, parent: int, key: int, kind: str, value) -> int:
+            key &= 0xFFFFFFFF
+            if not w.datastore_open:
+                return 0
+            if parent and (parent not in w.datastore or w.datastore[parent][2] != "container"):
+                b.log("WARN", "mock", f"datastore: add under {parent} refused (not a container)")
+                return 0
+            for i, e in w.datastore.items():
+                if e[0] == parent and e[1] == key:
+                    return i  # mock assumption: an existing key returns its id
+            i = w.datastore_next_id
+            w.datastore_next_id += 1
+            w.datastore[i] = [parent, key, kind, value]
+            b.log("INFO", "mock", f"datastore: add {kind} 0x{key:08X} under {parent or 'root'} = id {i}"
+                  + ("" if kind == "container" else f" ({ds_fmt(kind, value)})"))
+            return i
+
+        def ds_fmt(kind: str, value) -> str:
+            return f"{value:g}" if kind == "float" else ("true" if value else "false") if kind == "bool" else str(value)
+
+        def ds_add_from_path(b, s, r):
+            if s[0]:
+                b.log("WARN", "mock", "datastore: a path object is not modelled; use path 0")
+                r[0] = 0
+                return
+            r[0] = ds_add(b, 0, s[1], "container", None)
+
+        def ds_add_container(b, s, r):
+            r[0] = ds_add(b, s[0] & 0xFFFFFFFF, s[1], "container", None)
+
+        def ds_add_int(b, s, r):
+            r[0] = ds_add(b, s[0] & 0xFFFFFFFF, s[1], "int", slot_int(s[2]))
+
+        def ds_add_float(b, s, r):
+            r[0] = ds_add(b, s[0] & 0xFFFFFFFF, s[1], "float", slot_float(s[2]))
+
+        def ds_add_bool(b, s, r):
+            r[0] = ds_add(b, s[0] & 0xFFFFFFFF, s[1], "bool", bool(s[2] & 0xFF))
+
+        def ds_write(kind: str, conv):
+            def h(b, s, r):
+                i = s[0] & 0xFFFFFFFF
+                e = w.datastore.get(i)
+                if e is None or e[2] != kind:
+                    b.log("WARN", "mock", f"datastore: write {kind} to id {i} ignored (no such {kind} entry)")
+                    return
+                e[3] = conv(s[1])
+                b.log("INFO", "mock", f"datastore: id {i} = {ds_fmt(kind, e[3])}")
+            return h
+
+        def ds_read(kind: str):
+            def h(b, s, r):
+                e = w.datastore.get(s[0] & 0xFFFFFFFF)
+                r[0] = (int(e[3]) & 0xFFFFFFFF) if e is not None and e[2] == kind else 0
+            return h
+
+        def ds_remove(b, s, r):
+            i = s[0] & 0xFFFFFFFF
+            if i not in w.datastore:
+                return
+            gone = {i}
+            changed = True
+            while changed:
+                changed = False
+                for j, e in w.datastore.items():
+                    if j not in gone and e[0] in gone:
+                        gone.add(j)
+                        changed = True
+            for j in gone:
+                del w.datastore[j]
+            b.log("INFO", "mock", f"datastore: removed id {i} ({len(gone)} entries)")
 
         # Script entity registry (_GET_REGISTERED_*, 'u>e' / 'u>i' / 'u>h'): MOCK_REGISTRY ids only, and only for a
         # lookup of the id's type (the game's typed builder returns a null handle otherwise). The ped lookup also
@@ -794,6 +892,19 @@ class MockBackend(Backend):
             0xE9990552DEC71600: objective_print,    # _UILOG_PRINT_CACHED_OBJECTIVE ('q>n')
             0xDFF0D417277B41F8: objective_clear,    # _UILOG_CLEAR_CACHED_OBJECTIVE ('>n')
             0x7F78CD75CC4539E4: busyspinner_text,   # _BUSYSPINNER_SET_TEXT ('S>n')
+            0x58F441B90EA84D06: busyspinner_off,    # BUSYSPINNER_OFF ('>n')
+            0x823BF7B1DF613A21: busyspinner_is_on,  # BUSYSPINNER_IS_ON ('>b')
+            0xD7DB94AB78E8EBE4: ds_add_from_path,   # _DATABINDING_ADD_DATA_CONTAINER_FROM_PATH_BY_HASH ('su>i')
+            0x98BB14345BB68257: ds_add_container,   # _DATABINDING_ADD_DATA_CONTAINER_BY_HASH ('iu>i')
+            0x267F9527F4350ADE: ds_add_int,         # _DATABINDING_ADD_DATA_INT_BY_HASH ('iui>i')
+            0xEEE019373C7A9589: ds_add_float,       # _DATABINDING_ADD_DATA_FLOAT_BY_HASH ('iuf>i')
+            0xBC95D3AE2ECA70D6: ds_add_bool,        # _DATABINDING_ADD_DATA_BOOL_BY_HASH ('iub>i')
+            0x335C3F6B3766B8D9: ds_write("int", slot_int),               # _DATABINDING_WRITE_DATA_INT ('ii>n')
+            0xDF504BECEB15DA93: ds_write("float", slot_float),           # _DATABINDING_WRITE_DATA_FLOAT ('if>n')
+            0xAB888B4B91046770: ds_write("bool", lambda v: bool(v & 0xFF)),  # _DATABINDING_WRITE_DATA_BOOL ('ib>n')
+            0x570784D782597512: ds_read("int"),     # DATABINDING_READ_INT ('i>i')
+            0x5EEFBD4B6D7CD6EB: ds_read("bool"),    # _DATABINDING_READ_DATA_BOOL ('i>i')
+            0x0AE9938D0541F2DA: ds_remove,          # _DATABINDING_REMOVE_DATA_ENTRY ('u>n')
             0xB6969AE552C6E537: objective_displayed,  # _UILOG_IS_CACHED_OBJECTIVE_DISPLAYED ('>b')
             0x4CF27CB4CA538E0D: registered("ped", "perschar"),  # _GET_REGISTERED_PED
             0x756CD37D14B03371: registered("vehicle"),           # _GET_REGISTERED_VEHICLE

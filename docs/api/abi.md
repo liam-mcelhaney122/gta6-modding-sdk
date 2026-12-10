@@ -8,23 +8,23 @@ Summary of [`sdk/docs/native-signatures.md`](../native-signatures.md), which is 
 
 | Code | nativedb types | Slots | C | Python | Luau | Natives using it |
 |---|---|---|---|---|---|---|
-| `i` | int, Any, Player, Cam, Blip, ScrHandle, ... | 1 (sign-extended int32) | `int32_t` | `int` | `number` | 5087 |
-| `e` | Entity, Ped, Vehicle, Object, Pickup, PersChar | 2 (16-byte opaque handle lo, hi) | `g6_entity` | `int` | `buffer \| number` | 1069 |
+| `i` | int, Any, Player, Cam, Blip, ScrHandle, ... | 1 (sign-extended int32) | `int32_t` | `int` | `number` | 5086 |
+| `e` | Entity, Ped, Vehicle, Object, Pickup, PersChar | 2 (16-byte opaque handle lo, hi) | `g6_entity` | `int` | `buffer \| number` | 1070 |
 | `h` | ScenarioPoint (16-byte non-entity handle, from handler evidence) | 2 (16-byte opaque handle lo, hi) | `g6_handle16` | `int` | `buffer` | 16 |
 | `u` | Hash, unsigned int | 1 (zero-extended uint32) | `uint32_t` | `int \| str` | `number \| string` | 415 |
 | `f` | float | 1 (IEEE-754 bits in the low 32) | `float` | `float` | `number` | 739 |
-| `b` | BOOL, bool | 1 (0/1) | `int` | `bool` | `boolean` | 453 |
+| `b` | BOOL, bool | 1 (0/1) | `int` | `bool` | `boolean` | 454 |
 | `s` | const char*, char* | 1 (pointer; caller keeps it alive) | `const char*` | `str \| None` | `string?` | 14 |
-| `q` | uint64_t, argc_inferred filler slot | 1 (raw u64) | `uint64_t` | `int` | `number` | 279 |
-| `m` | 64-bit model key (Hash where the handler compares the full qword with the model-info keys; `script-vm.model_keys.json`, G-131) | 1 (raw u64: MurmurHash3 h1 of the lower-cased name) | `uint64_t` | `int \| str` | `string \| number` | 23 |
+| `q` | uint64_t, argc_inferred filler slot | 1 (raw u64) | `uint64_t` | `int` | `number` | 315 |
+| `m` | 64-bit model key (Hash where the handler compares the full qword with the model-info keys; `script-vm.model_keys.json`, G-131) | 1 (raw u64: MurmurHash3 h1 of the lower-cased name) | `uint64_t` | `int \| str` | `string \| number` | 25 |
 | `w` | Vector3 parameter measured as packed (nativedb float x, y, z) | 2 (one 16-byte {x, y, z, w}: x, y in the first slot, z in the low half of the second) | `g6_vec3` | `Vector3` | `vector` | 204 |
 | `v` | Vector3 parameter without handler evidence (legacy) | 3 (x, y, z floats) | `g6_vec3` | `Vector3` | `vector` | 0 |
 | `S` | ScriptString: the handler reads a script String object (from handler evidence, G-120) | 1 (pointer to UTF-8 + its string_slots bit; the runtime passes a String built from it) | `const char*` | `str \| None` | `string?` | 31 |
 | `T` | ScriptText: the handler reads a script text object (from handler evidence, G-120) | 1 (pointer to UTF-8 + its text_slots bit; the runtime passes a text object built from it) | `const char*` | `str \| None` | `string?` | 9 |
-| `I` | int* out-param | 1 (pointer to scratch) | `int64_t*` | `int` appended to the returned tuple | `number` extra return value | 106 |
+| `I` | int* out-param | 1 (pointer to scratch) | `int64_t*` | `int` appended to the returned tuple | `number` extra return value | 76 |
 | `F` | float* out-param | 1 (pointer to scratch) | `float*` | `float` appended to the returned tuple | `number` extra return value | 18 |
 | `B` | BOOL* out-param | 1 (pointer to scratch) | `int64_t*` | `bool` appended to the returned tuple | `boolean` extra return value | 4 |
-| `V` | Vector3* (16-byte aligned Vec3V) out-param | 1 (pointer to scratch) | `g6_vec3_packed*` | `Vector3` appended to the returned tuple | `vector` extra return value | 19 |
+| `V` | Vector3* (16-byte aligned Vec3V) out-param | 1 (pointer to scratch) | `g6_vec3_packed*` | `Vector3` appended to the returned tuple | `vector` extra return value | 18 |
 | `E` | Entity*-family out-param | 1 (pointer to scratch) | `g6_entity*` | `int` appended to the returned tuple | `buffer` extra return value | 10 |
 | `X` | Entity*-family in/out param (the handler reads the handle and writes it back; `script-vm.inout_params.json`) | 1 (pointer to scratch filled from the argument) | `g6_entity*` (caller fills it) | `int` argument, value read back appended to the returned tuple | `buffer \| number` argument, `buffer` extra return value | 11 |
 | `J` | int*-family in/out param (int*, Blip*, ...: the handler reads the int before it writes it; `script-vm.inout_int_params.json`) | 1 (pointer to 8-byte scratch holding the sign-extended int32) | `int64_t*` (caller fills it) | `int` argument, int32 read back appended to the returned tuple | `number` argument, `number` extra return value | 2 |
