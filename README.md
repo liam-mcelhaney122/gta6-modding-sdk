@@ -8,10 +8,6 @@ A single-player modding SDK for popular retail title: a stable C ABI, generated 
 ![in-game](https://img.shields.io/badge/in--game-read--only%20under%20DexNom-b26b00)
 ![license](https://img.shields.io/badge/license-not%20yet%20chosen-898781)
 
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/overview-dark.svg">
-  <img alt="Pipeline: a private research pipeline produces the generated data in this repository, which feeds the C ABI, C++, Python and Luau bindings and the runtime DLL. Tiles: 6,829 native handlers, 426 engine anchors, 896 struct fields, 19,662 PSO structures, 571/571 runtime self-tests passed offline, 56 native namespace pages." src="docs/assets/overview-light.svg">
-</picture>
 
 > [!IMPORTANT]
 > **Status: built and self-tested offline; first in-game runs were read-only.** Mods can be written and unit-tested today against the mock runtime. The runtime DLL has been loaded into the running game under the [DexNom/VIctory](https://github.com/DexNom/VIctory) host: it passed its identity and anchor checks, installed the script-thread tick hook, ticked a plugin on the script thread and read the player's handle, coordinates, heading and health through natives. Nothing that **writes** game state, the UI overlay, the embedded Python host and the script-string natives has run in game yet.
