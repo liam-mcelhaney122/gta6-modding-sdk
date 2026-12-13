@@ -1,6 +1,6 @@
-# gta6-modding-sdk
+# VI - Modding SDK
 
-A single-player modding SDK for **GTA VI build 1.0.2.1** (Xbox Series dump): a stable C ABI, generated C, C++, Python and Luau bindings, an in-process runtime DLL, an API reference and a PSO schema. Every address and layout was verified offline against your own copy of the game executable.
+A single-player modding SDK for popular retail title: a stable C ABI, generated C, C++, Python and Luau bindings, an in-process runtime DLL, an API reference and a PSO schema. Every address and layout was verified offline against your own copy of the game executable.
 
 ![build 1.0.2.1](https://img.shields.io/badge/game%20build-1.0.2.1-2a78d6)
 ![single-player only](https://img.shields.io/badge/scope-single--player%20only-52514e)
